@@ -99,28 +99,43 @@ Offline, before touching the device:
 
 Then write the staged tree onto the iOS 6 root slice over SSH.
 
-### 2.4 First kernel patches (mount path)
+### 2.4 First kernel patches (mount path) — patcher **built**
 A minimal patch set, far smaller than Skeuse's, because the page-size family is
-gone. Expected for stage 2:
+gone. The patcher (`n0ir/kernel/`) is a pure-Python arm64 Mach-O patcher that
+finds sites by string cross-reference (ADRP/ADD/LDR/ADR resolution), not fixed
+offsets, verifies the original word before writing, and is idempotent. Run
+`n0ir kernel <decrypted-kernelcache>` to scan sites.
 
-- **boot-args**: `rd=disk0sN -v` (plus `cs_enforcement_disable=1
-  amfi_get_out_of_my_way=1` while bringing up).
-- **root remount read-write**: iOS 6 `launchctl` remounts `/`; iOS 10 refuses
-  `MNT_UPDATE` on `MNT_ROOTFS` (Skeuse patch 16). Check whether iOS 8.4 has the
-  same guard; patch if so.
-- the first 32-bit `exec` (fsck_hfs/mount_hfs) crosses into the ABI patches
-  (commpage, pthread/TSD, syscall args) — this is the **stage 2 → 3 boundary**.
+Validated against the real iOS 8.4 `T7000` kernelcache (4K-paged, xnu-2784):
 
-These live in a new `n0ir/kernel/` patcher module (see below). Each site is
-verified before it is written, Skeuse-style, so a wrong offset fails loudly.
+- **AMFI `amfi_get_out_of_my_way`** — *implemented*. The boot-arg gate at the
+  `PE_parse_boot_argn` site is forced so AMFI always takes the relaxed path when
+  the arg is present (n0ir passes it in the ramdisk boot-args). The exact edit
+  (one `CBNZ`→`B`) is derived from the instructions at the site and asserts the
+  original word `0x35000068`.
+- **`cs_enforcement_disable`** — *anchor located*; the precise edit is designed
+  from the surrounding code and confirmed on hardware, so the scanner reports
+  the site but writes nothing yet.
+- **root remount read-write / 32-bit `exec`** — not yet located. iOS 6
+  `launchctl` remounts `/`; whether iOS 8.4 has iOS 10's `MNT_UPDATE` guard
+  (Skeuse patch 16) needs RE. The first 32-bit `exec` crosses into the ABI
+  patches (commpage, pthread/TSD, syscall args) — the **stage 2 → 3 boundary**.
+
+Locating and asserting a site is verified here; whether a patched kernel *boots*
+as intended is proven on hardware (see AI_POLICY.md), not claimed from the scan.
 
 ### 2.5 n0ir code for stage 2
 - `n0ir/ramdisk.py` — build/boot the SSH ramdisk (extends `images.Preparer`).
 - `n0ir/rootfs.py` — VFDecrypt, mount, stage, push over SSH.
-- `n0ir/kernel/` — the arm64 kernelcache patcher (find-by-pattern, verify,
-  write; emits a `.bpatch` for `img4 -P`, matching stage 1's `--patch-kernel`).
-- CLI: `n0ir ramdisk`, `n0ir rootfs`, and `prepare --patch-kernel` wired to the
-  real patcher.
+- `n0ir/kernel/` — the arm64 kernelcache patcher. **Built**: `macho.py`
+  (Mach-O parse, va/off, verified write), `arm64.py` (ADRP/ADD/LDR/ADR string
+  xref), `patches.py` (patch registry), `__init__.py` (`KernelPatcher`). It
+  patches in-process and writes a full patched kernelcache (no external
+  `Kernel64Patcher`); `images._prep_kernel(patch=True)` stitches it with
+  `img4 -T rkrn`.
+- `n0ir/rootfs.py` — VFDecrypt, mount, stage, push over SSH (pending).
+- CLI: `n0ir kernel <kc>` (scan) **built**; `n0ir ramdisk` built;
+  `prepare --patch-kernel` wired to the real patcher.
 
 ## Risks and unknowns
 

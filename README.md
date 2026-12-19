@@ -67,6 +67,9 @@ n0ir boot --from work/boot                # send the chain and bootx
 n0ir ramdisk --ipsw ...ipsw --shsh blob.shsh --payload ssh.tar.gz --out work/ramdisk
 n0ir boot --from work/ramdisk             # boot the ramdisk
 n0ir ssh                                  # root shell over USB (iproxy + ssh)
+
+# Scan a decrypted kernelcache for patch sites (stage 2.4 patcher):
+n0ir kernel work/kernelcache.raw          # locate AMFI/cs sites, show edits
 ```
 
 `prepare` decrypts the firmware offline from published keys (no device needed to

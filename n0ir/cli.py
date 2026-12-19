@@ -190,6 +190,28 @@ def cmd_ssh(args) -> int:
     return ramdisk.ssh(args.command, port=args.port)
 
 
+def cmd_kernel(args) -> int:
+    from .kernel import KernelPatcher
+    if not os.path.isfile(args.kernelcache):
+        raise N0irError(f"no such kernelcache: {args.kernelcache}")
+    data = open(args.kernelcache, "rb").read()
+    kp = KernelPatcher(data)
+    console.step(f"Kernel patch scan ({os.path.basename(args.kernelcache)})")
+    console.field("page size", f"{kp.page_size:#x}")
+    console.info("")
+    for r in kp.scan():
+        mark = {"applied": console.GREEN + "applied", "located": console.YELLOW + "located",
+                "not_found": console.RED + "missing"}.get(r.status, r.status)
+        at = f"  @ {r.anchor_va:#x}" if r.anchor_va else ""
+        console.info(f"  [{mark}{console.RESET}] {console.BOLD}{r.name}{console.RESET}{at}")
+        console.info(f"        {console.GREY}{r.description}{console.RESET}")
+        for e in r.edits:
+            console.info(f"        {e.va:#x}: {e.old:#010x} -> {e.new:#010x}  {console.GREY}{e.note}{console.RESET}")
+        if r.note:
+            console.info(f"        {console.GREY}{r.note}{console.RESET}")
+    return 0
+
+
 # --------------------------------------------------------------------- menu
 _MENU = [
     ("Show device info", cmd_info),
@@ -269,6 +291,10 @@ def build_parser() -> argparse.ArgumentParser:
     sh.add_argument("-c", "--command", help="run a command instead of an interactive shell")
     sh.add_argument("--port", type=int, default=2222, help="local forward port (default: 2222)")
     sh.set_defaults(func=cmd_ssh)
+
+    kn = sub.add_parser("kernel", help="scan a decrypted kernelcache for patch sites")
+    kn.add_argument("kernelcache", help="path to a decrypted, decompressed arm64 kernelcache")
+    kn.set_defaults(func=cmd_kernel)
 
     bt = sub.add_parser("boot", help="send a prepared IMG4 chain and bootx")
     bt.add_argument("--from", dest="from_dir", help="a directory prepared by `n0ir prepare`")

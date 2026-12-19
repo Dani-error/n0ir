@@ -154,14 +154,29 @@ class Preparer:
             self.plan.run("img4", ["-i", im4p, "-o", out, "-M", im4m, "-T", "rkrn"],
                           desc="stitching stock kernelcache")
             return out
-        # Patched kernel (later stages): decrypt, patch, diff, stitch with bpatch.
+        # Patched kernel: decrypt, apply n0ir's pure-Python patches, stitch.
         raw = os.path.join(self.work, "kernelcache.raw")
         patched = os.path.join(self.work, "kernelcache.patched")
-        self.plan.run("img4", ["-i", im4p, "-o", raw], desc="extracting kernelcache")
-        self.plan.run("Kernel64Patcher", [raw, patched, "-a"], desc="patching kernelcache (AMFI)")
-        self.plan.run("img4", ["-i", im4p, "-o", out, "-M", im4m, "-T", "rkrn",
-                               "-P", patched], desc="stitching patched kernelcache")
+        self._decrypt(firmware.KERNELCACHE, im4p, raw)
+        self._py_patch_kernel(raw, patched)
+        self.plan.run("img4", ["-i", patched, "-o", out, "-M", im4m, "-T", "rkrn"],
+                      desc="stitching patched kernelcache")
         return out
+
+    def _py_patch_kernel(self, raw_path: str, out_path: str) -> None:
+        """Apply n0ir's in-Python kernel patches (see n0ir.kernel)."""
+        from .kernel import KernelPatcher
+        if self.plan.dry_run:
+            console.info(f"{console.GREY}$ (n0ir kernel patcher: scan + apply AMFI etc.){console.RESET}")
+            self.plan.commands.append("n0ir kernel patch (in-process)")
+            return
+        console.info("· patching kernelcache (n0ir kernel patcher)")
+        kp = KernelPatcher(open(raw_path, "rb").read())
+        data = kp.apply()
+        with open(out_path, "wb") as f:
+            f.write(data)
+        applied = ", ".join(kp.last_applied) or "none"
+        console.info(f"  applied: {applied}")
 
     # -------------------------------------------------------------- build
     def core_chain(self, shsh: str, *, boot_args: str, patch_kernel: bool) -> BootImages:
