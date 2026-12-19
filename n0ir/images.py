@@ -157,7 +157,14 @@ class Preparer:
         im4p = self._src(firmware.DEVICETREE)
         out = os.path.join(self.work, "devicetree.img4")
         im4m = os.path.join(self.work, "IM4M")
-        self.plan.run("img4", ["-i", im4p, "-o", out, "-M", im4m, "-T", "rdtr"],
+        # The stock DeviceTree (in all_flash) is encrypted. Stitching it raw
+        # shipped ciphertext with no keybag, so iBEC handed the kernel a garbage
+        # DeviceTree and it died in early init (a blank, pre-console hang).
+        # Decrypt it first and stitch the plaintext, exactly as iBSS/iBEC and the
+        # patched kernelcache are handled.
+        dec = os.path.join(self.work, "devicetree.raw")
+        self._decrypt(firmware.DEVICETREE, im4p, dec)
+        self.plan.run("img4", ["-i", dec, "-o", out, "-M", im4m, "-A", "-T", "rdtr"],
                       desc="stitching DeviceTree")
         return out
 
