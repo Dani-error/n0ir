@@ -60,6 +60,15 @@ This is real iOS 6 — Apple's own armv7 userland binaries, booting on the A8 �
 not a theme or a compatibility skin over a newer iOS. See
 [ios6-bringup.md](ios6-bringup.md) for the staged plan.
 
+### The iOS 8.4 kernel is 4K-paged (measured)
+
+The decrypted iOS 8.4 `RELEASE_ARM64_T7000` kernelcache has all segments aligned
+to 0x1000 — `__TEXT 0x…02002000`, `__DATA 0x…02496000` (not 16K-aligned). So the
+host kernel uses **4K pages**, the same as iOS 6 armv7. This is a major
+advantage over the A9/iOS-10.2.1 route (16K pages), which must carry a large set
+of 16K-on-4K dyld/mmap/alignment patches that this route does not need. See
+[stage2-plan.md](stage2-plan.md) for the table of what that eliminates.
+
 ## What n0ir reuses
 
 | Piece | From | Why |

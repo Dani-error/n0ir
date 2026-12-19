@@ -53,10 +53,16 @@ Remaining to close stage 1: an APTicket (SHSH) for the iPod, the patch/stitch
 tools installed, and a real `n0ir prepare --boot` run **on the device** — the
 honest proof the chain boots.
 
-### 2. Mount an iOS 6 root filesystem
+### 2. Mount an iOS 6 root filesystem — **planned**
 Lay down a real iOS 6.1.x armv7 root filesystem on a dedicated partition
 (leaving the stock OS untouched, as Skeuse does), and get the iOS 8.4 kernel to
 mount it. First patches: root device / `rd=`, filesystem mount, boot-args.
+
+Full plan: [stage2-plan.md](stage2-plan.md). Key finding: the iOS 8.4 T7000
+kernel is **4K-paged** (segments 4K-aligned), matching iOS 6 armv7 — so the
+entire 16K-page-on-4K patch family that dominates Skeuse's A9 work is **not
+needed** here. New n0ir pieces: SSH-ramdisk boot, rootfs staging (VFDecrypt),
+and the arm64 kernel patcher.
 
 ### 3. Make the arm64 kernel host armv7 userland
 The heart of the project. Patch the iOS 8.4 `T7000` kernel for the iOS 6 ABI,

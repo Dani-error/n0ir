@@ -1,0 +1,138 @@
+# Stage 2 plan — mount a real iOS 6 root filesystem
+
+Goal: get the iOS 8.4 arm64 kernel (from stage 1) to **mount a genuine iOS 6.1.x
+armv7 root filesystem** and begin executing its binaries. This is the first step
+where iOS 6's own code runs on the iPod touch 6G.
+
+**Done** means: the kernel boots with `rd=` pointing at the iOS 6 slice, mounts
+it as `/`, runs the iOS 6 `fsck_hfs`/`mount_hfs`, and reaches the attempt to
+exec `launchd` (PID 1). Getting launchd and SpringBoard to stay up is stage 3.
+
+This is a plan, not finished work. Nothing below has run on hardware yet.
+
+## The finding that shapes stage 2: 4K pages
+
+The decrypted iOS 8.4 `RELEASE_ARM64_T7000` kernelcache has every segment
+aligned to **0x1000 (4K)** — `__TEXT 0x…02002000`, `__DATA 0x…02496000`, which
+is not 16K-aligned. So the iOS 8.4 kernel is **4K-paged**.
+
+iOS 6 armv7 userland is also 4K-paged. They match. This removes the single
+hardest part of the Skeuse (A9 / iOS 10.2.1) route, whose kernel uses **16K**
+pages and therefore needs a large family of 16K-on-4K compatibility patches:
+
+| Skeuse patch (A9, 16K kernel) | Needed on A8 / iOS 8.4 (4K kernel)? |
+|---|---|
+| dyld_shared_cache 16K re-mapping (`patch_dyld_cache_16k.py`) | **No** — cache is already 4K |
+| `/usr/lib/dyld` 4K-on-16K plugin mapping (`patch_dyld_4k.py`) | **No** |
+| sub-16KB `mprotect` no-op (patch 5) | **No** |
+| 16KB `user_stack` alignment (patch 7) | **No** |
+| `<16KB` Mach-O `load_machfile` (patch 8) | **No** |
+| mmap "fourk" for sub-16KB segments (patch 17) | **No** |
+| `<16KB` Mach-O header code-signing (patch 18) | **No** |
+| misphased `MAP_FIXED` file mappings (patch 20) | **No** |
+
+What **does** still apply (ABI, not page size), carried into stage 3:
+commpage layout, syscall argument differences, code-signing/AMFI, sandbox
+profiles, HID/multitouch, display, pthread/TSD layout.
+
+> Caveat to confirm on device: a 4K kernel strongly implies 4K userland on iOS 8,
+> but we verify empirically in stage 3 when the first dylibs map.
+
+## Which iOS 6 userland
+
+Two armv7-family candidates run on the A8 (it executes both armv7 and armv7s at
+EL0):
+
+| Source | Arch | Pros | Cons |
+|---|---|---|---|
+| **iPod touch 5G, iOS 6.1.3 (10B329)** | armv7 | same product family (an iPod); VFDecrypt key in hand; already downloaded | fewer App Store apps are armv7-only; no armv7s tuning |
+| iPhone 5, iOS 6.1.4 (10B350) | armv7s | Skeuse's proven base; broadest app compatibility | different device identity; armv7s |
+
+**Recommendation:** bring up on **iPod5,1 6.1.3** first — it is the closest
+device class, the rootfs and its VFDecrypt key are already available, and armv7
+binaries run on the A8. Once the chain boots, evaluate an armv7s iPhone 5 rootfs
+for app breadth. The device identity question (what the OS reports itself as) is
+a stage-5 concern, not a boot blocker.
+
+## Work breakdown
+
+### 2.1 SSH ramdisk boot (new n0ir capability)
+To partition the NAND and write files we need a root shell on the device. Build
+and boot an SSH ramdisk through the stage-1 chain:
+
+- extend the preparer to produce a ramdisk IMG4 (`rdsk`) and trustcache, from an
+  SSH-ramdisk tar over the stock restore ramdisk (the SSHRD_Script recipe);
+- `boot.BootImages` already carries `ramdisk`/`trustcache` fields and
+  `boot_images()` already sends them — so this is mostly preparer + a
+  `n0ir ramdisk` subcommand, then SSH over usbmux (`iproxy 2222 22`).
+
+### 2.2 Storage layout
+Over SSH on the ramdisk, add a dedicated HFS+ partition for iOS 6 without
+touching the stock OS (the Skeuse approach):
+
+- keep stock `disk0s1` (system) and `disk0s2` (data) intact;
+- add an iOS 6 root slice and a small iOS 6 data slice;
+- record the exact slice names the kernel will use in `rd=`.
+
+Decision to make on device: resize/add via the GPT, or repurpose free space.
+Back up the stock partition map first; every write is checked and read back.
+
+### 2.3 Prepare the iOS 6 root filesystem
+Offline, before touching the device:
+
+- VFDecrypt the iOS 6 rootfs DMG (`048-2630-005.dmg`) with its RootFS key
+  (reuse the vfdecrypt logic; the iPod5,1 6.1.3 key is published);
+- mount it read-only on the Mac, stage a writable copy;
+- set `/etc/fstab` for the new slice layout;
+- leave the binaries untouched (patching the dyld cache / binaries is stage 3,
+  and may be unnecessary given 4K pages — to be measured).
+
+Then write the staged tree onto the iOS 6 root slice over SSH.
+
+### 2.4 First kernel patches (mount path)
+A minimal patch set, far smaller than Skeuse's, because the page-size family is
+gone. Expected for stage 2:
+
+- **boot-args**: `rd=disk0sN -v` (plus `cs_enforcement_disable=1
+  amfi_get_out_of_my_way=1` while bringing up).
+- **root remount read-write**: iOS 6 `launchctl` remounts `/`; iOS 10 refuses
+  `MNT_UPDATE` on `MNT_ROOTFS` (Skeuse patch 16). Check whether iOS 8.4 has the
+  same guard; patch if so.
+- the first 32-bit `exec` (fsck_hfs/mount_hfs) crosses into the ABI patches
+  (commpage, pthread/TSD, syscall args) — this is the **stage 2 → 3 boundary**.
+
+These live in a new `n0ir/kernel/` patcher module (see below). Each site is
+verified before it is written, Skeuse-style, so a wrong offset fails loudly.
+
+### 2.5 n0ir code for stage 2
+- `n0ir/ramdisk.py` — build/boot the SSH ramdisk (extends `images.Preparer`).
+- `n0ir/rootfs.py` — VFDecrypt, mount, stage, push over SSH.
+- `n0ir/kernel/` — the arm64 kernelcache patcher (find-by-pattern, verify,
+  write; emits a `.bpatch` for `img4 -P`, matching stage 1's `--patch-kernel`).
+- CLI: `n0ir ramdisk`, `n0ir rootfs`, and `prepare --patch-kernel` wired to the
+  real patcher.
+
+## Risks and unknowns
+
+- **Kernel offsets are per-build.** All patch sites must be found in the iOS 8.4
+  `T7000` kernel specifically; Skeuse's offsets are for iOS 10.2.1 and do not
+  transfer. The patcher finds sites by instruction pattern, not fixed address.
+- **SEP / keybag.** Stage 2 only mounts a plain HFS+ slice; data-protection and
+  SEP matching are deferred (stage 5). The stock OS and SEP are untouched.
+- **8.4 may lack some structure iOS 6 expects** that iOS 10 happened to have.
+  Found empirically as binaries start to run (stage 3).
+- **Storage write is the only irreversible step.** Mitigated by: ramdisk-only
+  changes, partition-map backup and read-back, leaving stock slices intact. A
+  full DFU restore always recovers the device.
+
+## Verification
+
+1. SSH ramdisk: `ssh root@localhost` over `iproxy` returns a shell; `diskutil`/
+   `gpt` shows the stock map.
+2. New slice created and visible; stock slices unchanged (compare before/after).
+3. iOS 6 rootfs written; `ls /mnt/ios6root` over SSH matches the staged tree.
+4. Boot with `rd=` at the new slice: serial/`-v` log shows the iOS 6 rootfs
+   mounted as `/` and the first `exec`. Capture the log as evidence.
+
+"Mounted and reached exec launchd" closes stage 2. The result is recorded here
+with the boot log, per AI_POLICY.md (hardware claims need hardware evidence).
