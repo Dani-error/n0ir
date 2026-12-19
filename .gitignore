@@ -20,3 +20,6 @@ work/
 
 # OS cruft
 .DS_Store
+
+# Vendored third-party tool binaries (gaster, img4, iBoot64Patcher, ...)
+vendor/
