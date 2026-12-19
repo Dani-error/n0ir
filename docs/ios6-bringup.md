@@ -37,11 +37,21 @@ one intact. "Done" means verified on the device, not just built.
 checkm8, PongoOS, tethered boot, device detection, the CLI. A signed image
 boots through `n0ir boot`; PongoOS is scriptable through the client.
 
-### 1. Boot a stock image, tethered
+### 1. Boot a stock image, tethered — **in progress**
 Prepare and `bootx` the stock iOS 8.4 kernelcache/DeviceTree for `iPod7,1` via
-checkm8, to prove the full chain end-to-end on the device (IMG4 stitching
-against the device APTicket, iBSS/iBEC patching). Output: `BootImages` the
-framework already knows how to send.
+checkm8, to prove the full chain end-to-end on the device. Output: `BootImages`
+the framework already knows how to send.
+
+Built (`n0ir prepare` / `n0ir/images.py`): BuildManifest parsing, component
+extraction, and the four-image pipeline (decrypt → iBoot64Patcher → img4
+stitch). Decryption runs **offline** from the published iPod7,1 keys
+(`n0ir/keys.py`) — verified byte-for-byte against the stock iOS 8.4 iBSS, iBEC,
+DeviceTree and kernelcache. The patch and stitch steps are driven through
+`iBoot64Patcher` and `img4`; `--dry-run` prints the exact plan without them.
+
+Remaining to close stage 1: an APTicket (SHSH) for the iPod, the patch/stitch
+tools installed, and a real `n0ir prepare --boot` run **on the device** — the
+honest proof the chain boots.
 
 ### 2. Mount an iOS 6 root filesystem
 Lay down a real iOS 6.1.x armv7 root filesystem on a dedicated partition

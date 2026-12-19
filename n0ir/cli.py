@@ -17,10 +17,11 @@ Subcommands:
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 
 from . import boot as boot_mod
-from . import checkm8, console, device, dfu, pongo, toolchain
+from . import checkm8, console, device, dfu, firmware, images, pongo, targets, toolchain
 from . import usb
 from .console import VERSION
 from .device import Mode
@@ -101,14 +102,67 @@ def cmd_pongo(args) -> int:
     return 0
 
 
-def cmd_boot(args) -> int:
-    images = boot_mod.BootImages(
-        ibss=args.ibss, ibec=args.ibec, devicetree=args.devicetree,
-        kernelcache=args.kernelcache, trustcache=args.trustcache,
-        ramdisk=args.ramdisk,
+def _resolve_target(fw: firmware.Firmware) -> targets.Target:
+    """Pick the target for a firmware: the connected device if recognised,
+    else the IPSW's product type, else the default iPod touch 6G."""
+    dev = device.detect()
+    if dev.target is not None:
+        return dev.target
+    for pt in fw.manifest.product_types:
+        t = targets.by_product_type(pt)
+        if t is not None:
+            return t
+    return targets.IPOD_TOUCH_6
+
+
+def cmd_prepare(args) -> int:
+    fw = firmware.Firmware(args.ipsw)
+    target = _resolve_target(fw)
+    if not args.dry_run and not args.shsh:
+        raise N0irError("--shsh is required (the APTicket); or use --dry-run to plan only")
+
+    prep = images.Preparer(fw, target, workdir=args.out, dry_run=args.dry_run)
+    built = prep.build(
+        args.shsh or "",
+        boot_args=args.boot_args,
+        patch_kernel=args.patch_kernel,
     )
-    boot_mod.boot_images(images)
+    if args.dry_run:
+        return 0
+
+    console.info("")
+    console.info("Boot it with:")
+    console.info(f"  {console.BOLD}n0ir boot --from {args.out}{console.RESET}")
+    if args.boot:
+        boot_mod.boot_images(built)
     return 0
+
+
+def cmd_boot(args) -> int:
+    if args.from_dir:
+        d = args.from_dir
+        imgs = boot_mod.BootImages(
+            ibss=os.path.join(d, "iBSS.img4"),
+            ibec=os.path.join(d, "iBEC.img4"),
+            devicetree=os.path.join(d, "devicetree.img4"),
+            kernelcache=os.path.join(d, "kernelcache.img4"),
+            trustcache=_opt(os.path.join(d, "trustcache.img4")),
+            ramdisk=_opt(os.path.join(d, "ramdisk.img4")),
+        )
+    else:
+        if not (args.ibss and args.ibec and args.devicetree and args.kernelcache):
+            raise N0irError("give --from <dir>, or all of --ibss/--ibec/--devicetree/--kernelcache")
+        imgs = boot_mod.BootImages(
+            ibss=args.ibss, ibec=args.ibec, devicetree=args.devicetree,
+            kernelcache=args.kernelcache, trustcache=args.trustcache,
+            ramdisk=args.ramdisk,
+        )
+    boot_mod.boot_images(imgs)
+    return 0
+
+
+def _opt(path: str) -> str | None:
+    return path if os.path.isfile(path) else None
 
 
 # --------------------------------------------------------------------- menu
@@ -164,11 +218,24 @@ def build_parser() -> argparse.ArgumentParser:
     pg.add_argument("-c", "--command", help="PongoOS command to run after boot")
     pg.set_defaults(func=cmd_pongo)
 
+    pr = sub.add_parser("prepare", help="build a patched IMG4 boot chain from an IPSW")
+    pr.add_argument("--ipsw", required=True, help="path to the stock IPSW (or an extracted dir)")
+    pr.add_argument("--shsh", help="SHSH blob for the APTicket (required unless --dry-run)")
+    pr.add_argument("--out", default="work/boot", help="output directory (default: work/boot)")
+    pr.add_argument("--boot-args", default=images.STOCK_BOOT_ARGS,
+                    help=f"kernel boot-args (default: {images.STOCK_BOOT_ARGS!r})")
+    pr.add_argument("--patch-kernel", action="store_true",
+                    help="patch the kernelcache (AMFI); off for a stock stage-1 boot")
+    pr.add_argument("--boot", action="store_true", help="send the chain to the device after building")
+    pr.add_argument("--dry-run", action="store_true", help="print the commands without running them")
+    pr.set_defaults(func=cmd_prepare)
+
     bt = sub.add_parser("boot", help="send a prepared IMG4 chain and bootx")
-    bt.add_argument("--ibss", required=True)
-    bt.add_argument("--ibec", required=True)
-    bt.add_argument("--devicetree", required=True)
-    bt.add_argument("--kernelcache", required=True)
+    bt.add_argument("--from", dest="from_dir", help="a directory prepared by `n0ir prepare`")
+    bt.add_argument("--ibss")
+    bt.add_argument("--ibec")
+    bt.add_argument("--devicetree")
+    bt.add_argument("--kernelcache")
     bt.add_argument("--trustcache")
     bt.add_argument("--ramdisk")
     bt.set_defaults(func=cmd_boot)

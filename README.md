@@ -57,9 +57,17 @@ n0ir dfu                       # guided Home + Power DFU entry
 n0ir pwn                       # checkm8: DFU -> pwned DFU
 n0ir pongo Pongo.bin           # checkm8 and boot a PongoOS image
 n0ir pongo Pongo.bin -c help   # ...and run a PongoOS command
-n0ir boot --ibss iBSS.img4 --ibec iBEC.img4 \
-          --devicetree dt.img4 --kernelcache kc.img4   # tethered boot
+
+# Build a patched boot chain from a stock IPSW, then boot it (stage 1):
+n0ir prepare --ipsw iPod7,1_8.4_12H143_Restore.ipsw --shsh blob.shsh --out work/boot
+n0ir prepare --ipsw ...ipsw --dry-run     # just print the plan
+n0ir boot --from work/boot                # send the chain and bootx
 ```
+
+`prepare` decrypts the firmware offline from published keys (no device needed to
+build), patches iBSS/iBEC, and stitches each image to your APTicket. With the
+optional `img4` extra installed (`pip install -e '.[img4]'`) decryption runs
+locally; otherwise it falls back to on-device decryption via gaster.
 
 ## How it works
 

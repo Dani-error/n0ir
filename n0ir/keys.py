@@ -1,0 +1,54 @@
+# n0ir - checkm8/PongoOS boot framework for the iPod touch 6G.
+# Copyright (C) 2026  n0ir contributors
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Published firmware decryption keys for the iPod touch 6G.
+
+These IV/key pairs are public facts about Apple's firmware, documented by the
+community (The Apple Wiki, Legacy iOS Kit) and recoverable from any device via
+the AES engine. They are *not* Apple code. Having them lets n0ir decrypt the
+iBSS/iBEC/DeviceTree/kernelcache of a user-supplied IPSW offline, without
+putting the device in pwned DFU just to run the AES engine.
+
+Keys are indexed by (build, component). A missing entry means n0ir falls back
+to on-device decryption (gaster) for that component.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class KeyPair:
+    iv: str
+    key: str
+
+
+# iPod7,1 (N102AP, T7000). Components: iBSS, iBEC, DeviceTree, KernelCache.
+KEYS: dict[str, dict[str, KeyPair]] = {
+    # iOS 8.4 (12H143)
+    "12H143": {
+        "iBSS": KeyPair("ae657a6fe05e35c399da90363525c808",
+                        "509894136e811d1c6d3f50e342a38357783fbb344a18ac12bdc410e7a247fd3f"),
+        "iBEC": KeyPair("ce9309e17db3797c3cf3bc5b914c710f",
+                        "cbf7bc8b442526e2fc71f80830baae7709e4258a85fed8b78885fe463de7cf6f"),
+        "DeviceTree": KeyPair("f707efe3f93f9af4ec47512cc1b65fca",
+                              "e09938cc0b627476f428f401a147b1894deabfe1da545205bda80de66bea3fdf"),
+        "KernelCache": KeyPair("62c8b27866d813de46ff9657c3520de7",
+                               "f2037d85ab071ac44a0e081964b37d7504521b3e81bb4234a8a4632ffab8f1c1"),
+    },
+    # iOS 8.4.1 (12H321)
+    "12H321": {
+        "iBEC": KeyPair("da3f74ed0ed87681e48a39469943b842",
+                        "c5dda39f60ad3622025e2b7e24d13bcda90806429277c0441cc1510f4a5ebcb4"),
+        "DeviceTree": KeyPair("24e089731d6544c0f088eb3071422bed",
+                              "056b1050257b5185ee0a2794a3add41007a5fc51c9e6d9911e6c665771c2f6ef"),
+        "KernelCache": KeyPair("98e517565260f82e396d5e1e1c937c17",
+                               "19782f26e724633aed12a282eea67c2ce25ce9b76b8ed7dbc5798e5495b58995"),
+        "iBSS": KeyPair("155c13a85d2a6551052215b607e3c139",
+                        "e952961edd439c0f6228833bb938b8f91d3c031f44fc932618a0105a71791486"),
+    },
+}
+
+
+def key_for(build: str, component: str) -> KeyPair | None:
+    return KEYS.get(build, {}).get(component)

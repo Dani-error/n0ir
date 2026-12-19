@@ -55,6 +55,21 @@ TOOLS = {
         "stitches IMG4 files from a payload and an APTicket",
         "build from https://github.com/xerub/img4lib, or set N0IR_IMG4",
     ),
+    "img4tool": Tool(
+        "img4tool", "N0IR_IMG4TOOL",
+        "extracts the APTicket (IM4M) from an SHSH blob",
+        "build from https://github.com/tihmstar/img4tool, or set N0IR_IMG4TOOL",
+    ),
+    "iBoot64Patcher": Tool(
+        "iBoot64Patcher", "N0IR_IBOOT64PATCHER",
+        "patches iBSS/iBEC to accept custom boot-args and skip signature checks",
+        "build from https://github.com/edghethian/iBoot64Patcher, or set N0IR_IBOOT64PATCHER",
+    ),
+    "Kernel64Patcher": Tool(
+        "Kernel64Patcher", "N0IR_KERNEL64PATCHER",
+        "patches the arm64 kernelcache (AMFI / signature) for a custom boot",
+        "build from https://github.com/Ralph0045/Kernel64Patcher, or set N0IR_KERNEL64PATCHER",
+    ),
 }
 
 
