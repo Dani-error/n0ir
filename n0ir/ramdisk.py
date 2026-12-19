@@ -23,11 +23,38 @@ from __future__ import annotations
 
 import os
 import platform
+import shutil
+import subprocess
 
 from . import boot as boot_mod
 from . import console, firmware, images, keys, toolchain
 from .errors import N0irError
 from .targets import Target
+
+
+def _gnu_tar() -> str:
+    """Path to GNU tar, which is needed for `--no-overwrite-dir` when injecting.
+
+    macOS's default tar is bsdtar and rejects that flag; the payload must be
+    extracted over the ramdisk tree without clobbering existing directories'
+    attributes (as Legacy iOS Kit / SSHRD_Script do with GNU tar).
+    """
+    for cand in ("gtar", "tar"):
+        path = shutil.which(cand)
+        if not path:
+            continue
+        try:
+            out = subprocess.run([path, "--version"], capture_output=True,
+                                 text=True, timeout=5).stdout
+        except Exception:
+            continue
+        if "GNU tar" in out:
+            return path
+    raise N0irError(
+        "GNU tar is required to inject the SSH payload (it preserves the "
+        "ramdisk's directory attributes). Install it with: brew install gnu-tar "
+        "(provides `gtar`)."
+    )
 
 # A ramdisk boot loads root from the in-memory disk (`md0`).
 RAMDISK_BOOT_ARGS = "rd=md0 -v debug=0x2014e wdt=-1 amfi_get_out_of_my_way=1 cs_enforcement_disable=1"
@@ -81,7 +108,8 @@ class RamdiskBuilder:
                         desc="resizing ramdisk")
         self.plan.shell(["hdiutil", "attach", "-mountpoint", _MOUNTPOINT, dmg, "-owners", "off"],
                         desc="mounting ramdisk")
-        self.plan.shell(["tar", "-x", "--no-overwrite-dir", "-f", payload_tar or "<payload>", "-C", _MOUNTPOINT],
+        gtar = "gtar" if self.plan.dry_run else _gnu_tar()
+        self.plan.shell([gtar, "-x", "--no-overwrite-dir", "-f", payload_tar or "<payload>", "-C", _MOUNTPOINT],
                         desc="injecting SSH payload")
         self.plan.shell(["hdiutil", "detach", "-force", _MOUNTPOINT], desc="unmounting ramdisk")
         self.plan.shell(["hdiutil", "resize", "-sectors", "min", dmg], desc="shrinking ramdisk")
