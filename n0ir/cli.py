@@ -190,6 +190,21 @@ def cmd_ssh(args) -> int:
     return ramdisk.ssh(args.command, port=args.port)
 
 
+def cmd_rootfs(args) -> int:
+    from . import rootfs
+    if not os.path.isfile(args.dmg):
+        raise N0irError(f"no such root-fs DMG: {args.dmg}")
+    stager = rootfs.RootfsStager(args.out, dry_run=args.dry_run, port=args.port)
+    decrypted = stager.decrypt(args.dmg, args.key or "")
+    if args.probe:
+        stager.probe()
+    if args.stage:
+        if not args.system_dev:
+            raise N0irError("--stage needs --system-dev (a partition node from --probe output)")
+        stager.stage(decrypted, system_dev=args.system_dev, confirm=args.write)
+    return 0
+
+
 def cmd_kernel(args) -> int:
     from .kernel import KernelPatcher
     if not os.path.isfile(args.kernelcache):
@@ -299,6 +314,18 @@ def build_parser() -> argparse.ArgumentParser:
     kn = sub.add_parser("kernel", help="scan a decrypted kernelcache for patch sites")
     kn.add_argument("kernelcache", help="path to a decrypted, decompressed arm64 kernelcache")
     kn.set_defaults(func=cmd_kernel)
+
+    rf = sub.add_parser("rootfs", help="decrypt the iOS 6 root fs and stage it on the device")
+    rf.add_argument("--dmg", required=True, help="encrypted iOS 6 root-fs DMG (encrcdsa v2)")
+    rf.add_argument("--key", help="72-hex-char RootFS key (public, device/build specific)")
+    rf.add_argument("--out", default="work/rootfs", help="work directory (default: work/rootfs)")
+    rf.add_argument("--probe", action="store_true", help="read the device partition map over SSH")
+    rf.add_argument("--stage", action="store_true", help="lay the tree onto the device (needs ramdisk)")
+    rf.add_argument("--system-dev", help="target partition node, from --probe output")
+    rf.add_argument("--write", action="store_true", help="actually format+copy (destructive)")
+    rf.add_argument("--port", type=int, default=2222, help="SSH forward port (default: 2222)")
+    rf.add_argument("--dry-run", action="store_true", help="print the plan, touch nothing")
+    rf.set_defaults(func=cmd_rootfs)
 
     bt = sub.add_parser("boot", help="send a prepared IMG4 chain and bootx")
     bt.add_argument("--from", dest="from_dir", help="a directory prepared by `n0ir prepare`")

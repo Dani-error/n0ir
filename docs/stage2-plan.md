@@ -76,28 +76,29 @@ vendored), and the kernel patcher (2.4) to produce the AMFI/signature patch the
 modified ramdisk needs. The Linux path (no `hdiutil`) defers ramdisk assembly to
 Legacy iOS Kit, then `n0ir boot --from`.
 
-### 2.2 Storage layout
-Over SSH on the ramdisk, add a dedicated HFS+ partition for iOS 6 without
-touching the stock OS (the Skeuse approach):
+### 2.2 Storage layout — `n0ir rootfs --probe/--stage` **built**
+Over SSH on the ramdisk, lay iOS 6 onto a target slice. `n0ir rootfs --probe`
+reads the device's partition map (non-destructive) so the operator picks the
+exact node; `--stage --system-dev <node>` formats it HFS+ and copies the tree.
+Nothing destructive runs without `--write`, and partition nodes are read from
+the device, never guessed. Backing up the stock partition map first is on the
+operator; a dedicated-slice layout (keep stock `disk0s1`/`disk0s2`, add an
+iOS 6 slice) is the intended end state but needs on-device GPT work to verify.
 
-- keep stock `disk0s1` (system) and `disk0s2` (data) intact;
-- add an iOS 6 root slice and a small iOS 6 data slice;
-- record the exact slice names the kernel will use in `rd=`.
+### 2.3 Prepare the iOS 6 root filesystem — VFDecrypt **built**
+Offline, before touching the device (`n0ir/rootfs.py`):
 
-Decision to make on device: resize/add via the GPT, or repurpose free space.
-Back up the stock partition map first; every write is checked and read back.
+- VFDecrypt the iOS 6 rootfs DMG (`048-2630-005.dmg`, encrcdsa v2) with its
+  published RootFS key. n0ir does this in-process (pycryptodome), like the IMG4
+  components — 512-byte AES-128-CBC chunks, per-chunk IV = HMAC-SHA1(chunk no).
+  The format handling is validated against the real 907 MB DMG and the cipher
+  against a synthetic round-trip; the iPod5,1 6.1.3 key is user-supplied
+  (`--key`), since n0ir vendors no firmware.
+- mount it read-only on the Mac (`hdiutil`); stage onto the device over SSH.
+- `/etc/fstab` for the new slice layout and binary/dyld-cache questions are
+  stage 3 (and may be moot given 4K pages — to be measured).
 
-### 2.3 Prepare the iOS 6 root filesystem
-Offline, before touching the device:
-
-- VFDecrypt the iOS 6 rootfs DMG (`048-2630-005.dmg`) with its RootFS key
-  (reuse the vfdecrypt logic; the iPod5,1 6.1.3 key is published);
-- mount it read-only on the Mac, stage a writable copy;
-- set `/etc/fstab` for the new slice layout;
-- leave the binaries untouched (patching the dyld cache / binaries is stage 3,
-  and may be unnecessary given 4K pages — to be measured).
-
-Then write the staged tree onto the iOS 6 root slice over SSH.
+The staged tree is written onto the target slice over SSH by `--stage`.
 
 ### 2.4 First kernel patches (mount path) — patcher **built**
 A minimal patch set, far smaller than Skeuse's, because the page-size family is
@@ -141,7 +142,8 @@ as intended is proven on hardware (see AI_POLICY.md), not claimed from the scan.
   patches in-process and writes a full patched kernelcache (no external
   `Kernel64Patcher`); `images._prep_kernel(patch=True)` stitches it with
   `img4 -T rkrn`.
-- `n0ir/rootfs.py` — VFDecrypt, mount, stage, push over SSH (pending).
+- `n0ir/rootfs.py` — VFDecrypt (offline), mount, probe, stage over SSH. **Built**
+  (device staging needs the ramdisk + hardware to verify).
 - CLI: `n0ir kernel <kc>` (scan) **built**; `n0ir ramdisk` built;
   `prepare --patch-kernel` wired to the real patcher.
 

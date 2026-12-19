@@ -70,6 +70,11 @@ n0ir ssh                                  # root shell over USB (iproxy + ssh)
 
 # Scan a decrypted kernelcache for patch sites (stage 2.4 patcher):
 n0ir kernel work/kernelcache.raw          # locate AMFI/cs sites, show edits
+
+# Decrypt the iOS 6 root fs offline, then stage it on the device (stage 2.2/2.3):
+n0ir rootfs --dmg 048-2630-005.dmg --key <RootFSKey> --out work/rootfs
+n0ir rootfs --dmg ...dmg --probe          # read the device partition map (SSH)
+n0ir rootfs --dmg ...dmg --key <k> --stage --system-dev /dev/diskXsY --write
 ```
 
 `prepare` decrypts the firmware offline from published keys (no device needed to
