@@ -203,12 +203,16 @@ def cmd_kernel(args) -> int:
         mark = {"applied": console.GREEN + "applied", "located": console.YELLOW + "located",
                 "not_found": console.RED + "missing"}.get(r.status, r.status)
         at = f"  @ {r.anchor_va:#x}" if r.anchor_va else ""
-        console.info(f"  [{mark}{console.RESET}] {console.BOLD}{r.name}{console.RESET}{at}")
+        console.info(f"  [{mark}{console.RESET}] {console.BOLD}{r.name}{console.RESET} "
+                     f"{console.GREY}(stage {r.stage}){console.RESET}{at}")
         console.info(f"        {console.GREY}{r.description}{console.RESET}")
         for e in r.edits:
             console.info(f"        {e.va:#x}: {e.old:#010x} -> {e.new:#010x}  {console.GREY}{e.note}{console.RESET}")
         if r.note:
             console.info(f"        {console.GREY}{r.note}{console.RESET}")
+    console.info("")
+    console.info(f"  {console.GREY}stage-3 iOS 6 ABI patches are pending hardware bring-up "
+                 f"(see docs/stage3-abi.md){console.RESET}")
     return 0
 
 

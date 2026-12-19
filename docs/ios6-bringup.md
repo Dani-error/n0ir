@@ -65,15 +65,23 @@ needed** here. New n0ir pieces: SSH-ramdisk boot, rootfs staging (VFDecrypt),
 and the arm64 kernel patcher.
 
 ### 3. Make the arm64 kernel host armv7 userland
-The heart of the project. Patch the iOS 8.4 `T7000` kernel for the iOS 6 ABI,
-one category at a time (the Skeuse patch families, re-derived for this kernel):
+The heart of the project — investigation started; see **docs/stage3-abi.md**.
+Patch the iOS 8.4 `T7000` kernel for the iOS 6 ABI, one category at a time (the
+Skeuse patch families, re-derived for this kernel):
 
-- commpage address and contents (armv7 `0xFFFF0000` layout);
+- pthread / TSD: iOS 6 expects in-kernel pthread; iOS 8.4 routes through the
+  `com.apple.kec.pthread` kext — the primary gap (measured, see stage3-abi.md);
+- commpage layout / version (32-bit `_COMM_PAGE_*` fields iOS 6 reads);
 - syscall argument shims where iOS 8 and iOS 6 differ;
-- code-signing / AMFI relaxation for the unsigned iOS 6 binaries;
-- dyld shared-cache mapping and page-size handling;
+- code-signing / AMFI relaxation — **done** in stage 2 (`amfi_get_out_of_my_way`,
+  `cs_enforcement_disable`);
 - sandbox profile compatibility;
 - HID / multitouch, display (IOMobileFramebuffer), and power.
+
+32-bit EL0 execution and a managed commpage already exist in the 8.4 kernel
+(measured), so there is no exec gate to remove. Each ABI patch is designed and
+proven by watching an iOS 6 process fault on hardware, then landed as a
+`stage=3` entry in `n0ir/kernel/patches.py`.
 
 Target milestone: `launchd` (PID 1) and then SpringBoard.
 

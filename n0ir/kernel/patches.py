@@ -41,6 +41,7 @@ class PatchResult:
     anchor_va: int | None = None
     edits: list[Edit] = field(default_factory=list)
     note: str = ""
+    stage: int = 2                    # 2 = boot/mount relaxations; 3 = iOS 6 ABI
 
 
 # ---------------------------------------------------------------- helpers
