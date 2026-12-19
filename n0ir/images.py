@@ -3,10 +3,12 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Stage 1: turn a stock IPSW into a bootable, patched IMG4 chain.
 
-Given a user-supplied IPSW and an SHSH blob (for the APTicket), this produces
-the four images a checkm8 tethered boot sends: a patched iBSS and iBEC, the
-DeviceTree, and the kernelcache — each stitched to the APTicket as IMG4. The
-result is a ``boot.BootImages`` the framework already knows how to send.
+Given a user-supplied IPSW and an APTicket (a generic per-chip IM4M, or an SHSH
+blob), this produces the four images a checkm8 tethered boot sends: a patched
+iBSS and iBEC, the DeviceTree, and the kernelcache — each stitched to the IM4M
+as IMG4. On a pwned device the signature is not enforced, so a generic A8 IM4M
+suffices (see n0ir.apticket). The result is a ``boot.BootImages`` the framework
+already knows how to send.
 
 The pipeline mirrors the established checkm8 boot flow (Legacy iOS Kit /
 SSHRD_Script):
@@ -24,7 +26,7 @@ import os
 import subprocess
 from dataclasses import dataclass, field
 
-from . import console, firmware, keys, toolchain
+from . import apticket, console, firmware, keys, toolchain
 from .boot import BootImages
 from .errors import N0irError
 from .targets import Target
@@ -89,14 +91,29 @@ class Preparer:
         return self.fw.manifest._plist.get("ProductBuildVersion") or "unknown"
 
     # -------------------------------------------------------------- APTicket
-    def apticket(self, shsh: str) -> str:
-        """Extract the IM4M (APTicket) from an SHSH blob."""
-        if not self.plan.dry_run and not os.path.isfile(shsh):
-            raise N0irError(f"SHSH blob not found: {shsh}")
-        im4m = os.path.join(self.work, "IM4M")
-        self.plan.run("img4tool", ["-e", "-s", shsh or "<shsh>", "-m", im4m],
-                      desc="extracting APTicket from SHSH")
-        return im4m
+    def apticket(self, ticket: str, *, allow_chip_mismatch: bool = False) -> str:
+        """Place the IM4M (APTicket) in the work dir, from an IM4M or SHSH file.
+
+        `ticket` is either a raw IM4M (e.g. a generic per-chip one) or an SHSH
+        blob. The IM4M is read in pure Python and checked against the target's
+        chip before use. No external tool is needed.
+        """
+        im4m_path = os.path.join(self.work, "IM4M")
+        if self.plan.dry_run:
+            console.info(f"{console.GREY}$ (load IM4M from {os.path.basename(ticket) or '<ticket>'}, "
+                         f"verify CHIP={self.target.cpid:#06x}){console.RESET}")
+            self.plan.commands.append("load + verify IM4M (in-process)")
+            return im4m_path
+        if not os.path.isfile(ticket):
+            raise N0irError(f"APTicket not found: {ticket}")
+        im4m = apticket.load_im4m(ticket)
+        apticket.ensure_for_chip(im4m, self.target.cpid, allow_mismatch=allow_chip_mismatch)
+        with open(im4m_path, "wb") as f:
+            f.write(im4m)
+        chip = apticket.chip_id(im4m)
+        console.info(f"· APTicket loaded (IM4M, chip {chip:#06x})" if chip is not None
+                     else "· APTicket loaded (IM4M)")
+        return im4m_path
 
     # -------------------------------------------------------------- decrypt
     def _decrypt(self, key: str, im4p_path: str, out_path: str) -> None:
@@ -159,7 +176,9 @@ class Preparer:
         patched = os.path.join(self.work, "kernelcache.patched")
         self._decrypt(firmware.KERNELCACHE, im4p, raw)
         self._py_patch_kernel(raw, patched)
-        self.plan.run("img4", ["-i", patched, "-o", out, "-M", im4m, "-T", "rkrn"],
+        # -A wraps the raw patched Mach-O into a fresh IM4P (as for the iBoots);
+        # without it img4 would try to read the raw file as existing ASN.1.
+        self.plan.run("img4", ["-i", patched, "-o", out, "-M", im4m, "-A", "-T", "rkrn"],
                       desc="stitching patched kernelcache")
         return out
 
@@ -179,13 +198,14 @@ class Preparer:
         console.info(f"  applied: {applied}")
 
     # -------------------------------------------------------------- build
-    def core_chain(self, shsh: str, *, boot_args: str, patch_kernel: bool) -> BootImages:
+    def core_chain(self, ticket: str, *, boot_args: str, patch_kernel: bool,
+                   allow_chip_mismatch: bool = False) -> BootImages:
         """Build the four core images (iBSS, iBEC, DeviceTree, kernelcache).
 
         Shared by the stock boot (`build`) and the SSH ramdisk, which only
         differ in boot-args and whether a ramdisk is attached.
         """
-        self.apticket(shsh)
+        self.apticket(ticket, allow_chip_mismatch=allow_chip_mismatch)
         return BootImages(
             ibss=self._prep_iboot(firmware.IBSS, "ibss", "iBSS.img4", None),
             ibec=self._prep_iboot(firmware.IBEC, "ibec", "iBEC.img4", boot_args),
@@ -193,10 +213,11 @@ class Preparer:
             kernelcache=self._prep_kernel(patch_kernel),
         )
 
-    def build(self, shsh: str, *, boot_args: str = STOCK_BOOT_ARGS,
-              patch_kernel: bool = False) -> BootImages:
+    def build(self, ticket: str, *, boot_args: str = STOCK_BOOT_ARGS,
+              patch_kernel: bool = False, allow_chip_mismatch: bool = False) -> BootImages:
         console.step(f"Preparing boot chain ({self.target.product_type}, build {self.build_version})")
-        images = self.core_chain(shsh, boot_args=boot_args, patch_kernel=patch_kernel)
+        images = self.core_chain(ticket, boot_args=boot_args, patch_kernel=patch_kernel,
+                                 allow_chip_mismatch=allow_chip_mismatch)
         if not self.plan.dry_run:
             images.validate()
             console.ok(f"Boot chain ready in {self.work}")

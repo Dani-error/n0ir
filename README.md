@@ -59,12 +59,12 @@ n0ir pongo Pongo.bin           # checkm8 and boot a PongoOS image
 n0ir pongo Pongo.bin -c help   # ...and run a PongoOS command
 
 # Build a patched boot chain from a stock IPSW, then boot it (stage 1):
-n0ir prepare --ipsw iPod7,1_8.4_12H143_Restore.ipsw --shsh blob.shsh --out work/boot
+n0ir prepare --ipsw iPod7,1_8.4_12H143_Restore.ipsw --im4m IM4M8 --out work/boot
 n0ir prepare --ipsw ...ipsw --dry-run     # just print the plan
 n0ir boot --from work/boot                # send the chain and bootx
 
 # Build and boot an SSH ramdisk, then open a root shell (stage 2.1):
-n0ir ramdisk --ipsw ...ipsw --shsh blob.shsh --payload ssh.tar.gz --out work/ramdisk
+n0ir ramdisk --ipsw ...ipsw --im4m IM4M8 --payload ssh.tar.gz --out work/ramdisk
 n0ir boot --from work/ramdisk             # boot the ramdisk
 n0ir ssh                                  # root shell over USB (iproxy + ssh)
 
@@ -78,9 +78,15 @@ n0ir rootfs --dmg ...dmg --key <k> --stage --system-dev /dev/diskXsY --write
 ```
 
 `prepare` decrypts the firmware offline from published keys (no device needed to
-build), patches iBSS/iBEC, and stitches each image to your APTicket. With the
-optional `img4` extra installed (`pip install -e '.[img4]'`) decryption runs
-locally; otherwise it falls back to on-device decryption via gaster.
+build), patches iBSS/iBEC, patches the kernelcache in pure Python, and stitches
+each image to an **APTicket (IM4M)**. A checkm8 tethered boot does not need a
+signed, per-version ticket: gaster's pwned ROM and the patched iBoots skip the
+signature, so a **generic per-chip IM4M** boots the device — pass `--im4m` with
+an A8 (`0x7000`) IM4M such as Legacy iOS Kit's `resources/sshrd/IM4M8`. (You can
+instead pass `--shsh blob.shsh`; its IM4M is used.) A signed ticket cannot be
+generated locally, and it is not required. With the optional `img4` extra
+installed (`pip install -e '.[img4]'`) decryption runs locally; otherwise it
+falls back to on-device decryption via gaster.
 
 ## Tests
 

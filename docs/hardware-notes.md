@@ -41,9 +41,18 @@ Guidance now in practice:
 
 Apple stopped signing iOS 8.4 years ago (`signed: false` from the ipsw.me API),
 so SHSH2 blobs for it **cannot be fetched** and almost certainly were never
-saved for this device. For a checkm8 tethered boot this is not a blocker: the
-boot chain is sent through a **pwned iBoot/iBEC** (patched by `iBoot64Patcher`
-to skip signature checks), so the images can be stitched against a **locally
-generated APTicket** rather than an Apple-signed one. n0ir's `prepare` currently
-requires `--shsh`; adding local APTicket generation (img4tool / a generated
-IM4M) is the open item before a hardware boot. See docs/ios6-bringup.md.
+saved for this device. A signed APTicket also **cannot be generated locally**
+(it needs Apple's private key). For a checkm8 tethered boot neither is required:
+the chain is sent through a **pwned iBoot/iBEC** (patched by `iBoot64Patcher` to
+skip signature checks) on a **pwned SecureROM**, so the images can be stitched
+against a **generic per-chip IM4M** — any A8 (`0x7000`) ticket works, because the
+signature and personalisation are not enforced. This is the standard approach of
+Legacy iOS Kit / SSHRD_Script / Skeuse.
+
+n0ir reads the IM4M in pure Python (`n0ir.apticket`, no img4tool) from either a
+raw IM4M file or an SHSH blob, and checks its CHIP against the target. Pass
+`n0ir prepare --im4m <IM4M>` with, e.g., Legacy iOS Kit's `resources/sshrd/IM4M8`
+(confirmed CHIP `0x7000`). **Verified offline:** `prepare` against the real
+`iPod7,1_8.4_12H143_Restore.ipsw` + IM4M8 produced a valid IMG4 chain
+(iBSS/iBEC/DeviceTree/kernelcache), kernel patches applied. Sending it to the
+device and booting is the remaining hardware step. See docs/ios6-bringup.md.

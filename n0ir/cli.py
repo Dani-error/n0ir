@@ -115,17 +115,26 @@ def _resolve_target(fw: firmware.Firmware) -> targets.Target:
     return targets.IPOD_TOUCH_6
 
 
+def _ticket(args) -> str:
+    """The APTicket path: a generic IM4M (--im4m) or an SHSH blob (--shsh)."""
+    ticket = getattr(args, "im4m", None) or args.shsh
+    if not args.dry_run and not ticket:
+        raise N0irError(
+            "an APTicket is required: --im4m <IM4M> (a generic A8 ticket, e.g. "
+            "Legacy iOS Kit's resources/sshrd/IM4M8) or --shsh <blob>; or --dry-run to plan only"
+        )
+    return ticket or ""
+
+
 def cmd_prepare(args) -> int:
     fw = firmware.Firmware(args.ipsw)
     target = _resolve_target(fw)
-    if not args.dry_run and not args.shsh:
-        raise N0irError("--shsh is required (the APTicket); or use --dry-run to plan only")
-
     prep = images.Preparer(fw, target, workdir=args.out, dry_run=args.dry_run)
     built = prep.build(
-        args.shsh or "",
+        _ticket(args),
         boot_args=args.boot_args,
         patch_kernel=args.patch_kernel,
+        allow_chip_mismatch=args.allow_chip_mismatch,
     )
     if args.dry_run:
         return 0
@@ -168,13 +177,11 @@ def _opt(path: str) -> str | None:
 def cmd_ramdisk(args) -> int:
     fw = firmware.Firmware(args.ipsw)
     target = _resolve_target(fw)
-    if not args.dry_run and not args.shsh:
-        raise N0irError("--shsh is required (the APTicket); or use --dry-run to plan only")
     if not args.dry_run and not args.payload:
         raise N0irError("--payload <ssh.tar.gz> is required (the SSH payload); or use --dry-run")
 
     builder = ramdisk.RamdiskBuilder(fw, target, workdir=args.out, dry_run=args.dry_run)
-    built = builder.build(args.shsh or "", args.payload or "", size_mb=args.size)
+    built = builder.build(_ticket(args), args.payload or "", size_mb=args.size)
     if args.dry_run:
         return 0
 
@@ -286,7 +293,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     pr = sub.add_parser("prepare", help="build a patched IMG4 boot chain from an IPSW")
     pr.add_argument("--ipsw", required=True, help="path to the stock IPSW (or an extracted dir)")
-    pr.add_argument("--shsh", help="SHSH blob for the APTicket (required unless --dry-run)")
+    pr.add_argument("--im4m", help="generic per-chip IM4M APTicket (e.g. Legacy iOS Kit's IM4M8 for A8)")
+    pr.add_argument("--shsh", help="SHSH blob for the APTicket (its IM4M is used); or use --im4m")
+    pr.add_argument("--allow-chip-mismatch", action="store_true",
+                    help="use the IM4M even if its CHIP differs from the target (advanced)")
     pr.add_argument("--out", default="work/boot", help="output directory (default: work/boot)")
     pr.add_argument("--boot-args", default=images.STOCK_BOOT_ARGS,
                     help=f"kernel boot-args (default: {images.STOCK_BOOT_ARGS!r})")
@@ -298,7 +308,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     rd = sub.add_parser("ramdisk", help="build (and optionally boot) an SSH ramdisk")
     rd.add_argument("--ipsw", required=True, help="path to the stock IPSW (or an extracted dir)")
-    rd.add_argument("--shsh", help="SHSH blob for the APTicket (required unless --dry-run)")
+    rd.add_argument("--im4m", help="generic per-chip IM4M APTicket (e.g. Legacy iOS Kit's IM4M8 for A8)")
+    rd.add_argument("--shsh", help="SHSH blob for the APTicket (its IM4M is used); or use --im4m")
+    rd.add_argument("--allow-chip-mismatch", action="store_true",
+                    help="use the IM4M even if its CHIP differs from the target (advanced)")
     rd.add_argument("--payload", help="SSH payload tar (dropbear etc.); e.g. SSHRD_Script's ssh.tar.gz")
     rd.add_argument("--out", default="work/ramdisk", help="output directory (default: work/ramdisk)")
     rd.add_argument("--size", type=int, default=210, help="ramdisk size in MB (default: 210)")

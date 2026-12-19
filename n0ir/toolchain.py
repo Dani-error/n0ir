@@ -55,21 +55,14 @@ TOOLS = {
         "stitches IMG4 files from a payload and an APTicket",
         "build from https://github.com/xerub/img4lib, or set N0IR_IMG4",
     ),
-    "img4tool": Tool(
-        "img4tool", "N0IR_IMG4TOOL",
-        "extracts the APTicket (IM4M) from an SHSH blob",
-        "build from https://github.com/tihmstar/img4tool, or set N0IR_IMG4TOOL",
-    ),
     "iBoot64Patcher": Tool(
         "iBoot64Patcher", "N0IR_IBOOT64PATCHER",
         "patches iBSS/iBEC to accept custom boot-args and skip signature checks",
         "build from https://github.com/edghethian/iBoot64Patcher, or set N0IR_IBOOT64PATCHER",
     ),
-    "Kernel64Patcher": Tool(
-        "Kernel64Patcher", "N0IR_KERNEL64PATCHER",
-        "patches the arm64 kernelcache (AMFI / signature) for a custom boot",
-        "build from https://github.com/Ralph0045/Kernel64Patcher, or set N0IR_KERNEL64PATCHER",
-    ),
+    # Note: the APTicket IM4M is read in pure Python (n0ir.apticket) and the
+    # kernelcache is patched in pure Python (n0ir.kernel), so neither img4tool
+    # nor Kernel64Patcher is needed.
     "iproxy": Tool(
         "iproxy", "N0IR_IPROXY",
         "tunnels the device's SSH port over USB (usbmux)",
