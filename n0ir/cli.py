@@ -181,7 +181,8 @@ def cmd_ramdisk(args) -> int:
         raise N0irError("--payload <ssh.tar.gz> is required (the SSH payload); or use --dry-run")
 
     builder = ramdisk.RamdiskBuilder(fw, target, workdir=args.out, dry_run=args.dry_run)
-    built = builder.build(_ticket(args), args.payload or "", size_mb=args.size)
+    built = builder.build(_ticket(args), args.payload or "", size_mb=args.size,
+                          patch_kernel=not args.stock_kernel)
     if args.dry_run:
         return 0
 
@@ -316,6 +317,8 @@ def build_parser() -> argparse.ArgumentParser:
     rd.add_argument("--out", default="work/ramdisk", help="output directory (default: work/ramdisk)")
     rd.add_argument("--size", type=int, default=210, help="ramdisk size in MB (default: 210)")
     rd.add_argument("--boot", action="store_true", help="boot the ramdisk after building")
+    rd.add_argument("--stock-kernel", action="store_true",
+                    help="use the unpatched stock kernelcache (bring-up isolation test)")
     rd.add_argument("--dry-run", action="store_true", help="print the commands without running them")
     rd.set_defaults(func=cmd_ramdisk)
 

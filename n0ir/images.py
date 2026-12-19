@@ -173,23 +173,24 @@ class Preparer:
         im4p = self._src(firmware.KERNELCACHE)
         out = os.path.join(self.work, "kernelcache.img4")
         im4m = os.path.join(self.work, "IM4M")
-        if not patch:
-            # Stage 1: boot the stock kernel as-is to prove the chain.
-            self.plan.run("img4", ["-i", im4p, "-o", out, "-M", im4m, "-T", "rkrn"],
-                          desc="stitching stock kernelcache")
-            return out
-        # Patched kernel: decrypt, apply n0ir's pure-Python patches, then
-        # re-compress to a complzss IM4P before stitching. iBoot expects the
-        # kernelcache compressed (as the stock one is); a raw Mach-O is not
-        # loaded, which is why bootx did not hand off on the first attempt.
+        # Always decrypt, (optionally) patch, re-compress to a complzss IM4P, and
+        # stitch a PLAINTEXT kernelcache. The whole chain ships plaintext, so
+        # iBEC never GID-decrypts a component and we never rely on img4's stitch
+        # to carry a keybag (it drops them — see _prep_devicetree). iBoot expects
+        # the kernelcache complzss-compressed; a raw Mach-O is not loaded, which
+        # is why bootx did not hand off on the first attempt. patch=False boots
+        # the stock (unpatched) kernel, for bring-up isolation.
         raw = os.path.join(self.work, "kernelcache.raw")
-        patched = os.path.join(self.work, "kernelcache.patched")
+        staged = os.path.join(self.work, "kernelcache.patched")
         im4p_out = os.path.join(self.work, "kernelcache.im4p")
         self._decrypt(firmware.KERNELCACHE, im4p, raw)
-        self._py_patch_kernel(raw, patched)
-        self._compress_kernel(patched, im4p_out)
+        if patch:
+            self._py_patch_kernel(raw, staged)
+        else:
+            staged = raw
+        self._compress_kernel(staged, im4p_out)
         self.plan.run("img4", ["-i", im4p_out, "-o", out, "-M", im4m, "-T", "rkrn"],
-                      desc="stitching patched kernelcache")
+                      desc=f"stitching {'patched' if patch else 'stock'} kernelcache")
         return out
 
     def _compress_kernel(self, patched_path: str, im4p_out: str) -> None:

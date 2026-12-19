@@ -120,11 +120,13 @@ class RamdiskBuilder:
         return out
 
     # -------------------------------------------------------------- build
-    def build(self, shsh: str, payload_tar: str, *, size_mb: int = _DEFAULT_SIZE_MB) -> boot_mod.BootImages:
+    def build(self, shsh: str, payload_tar: str, *, size_mb: int = _DEFAULT_SIZE_MB,
+              patch_kernel: bool = True) -> boot_mod.BootImages:
         console.step(f"Building SSH ramdisk ({self.target.product_type}, build {self.prep.build_version})")
         # The boot chain: iBEC boots the in-memory ramdisk; the kernel is patched
-        # so it accepts the modified (injected) ramdisk's binaries.
-        chain = self.prep.core_chain(shsh, boot_args=RAMDISK_BOOT_ARGS, patch_kernel=True)
+        # so it accepts the modified (injected) ramdisk's binaries. patch_kernel
+        # can be turned off to boot the stock kernel as an isolation test.
+        chain = self.prep.core_chain(shsh, boot_args=RAMDISK_BOOT_ARGS, patch_kernel=patch_kernel)
         chain.ramdisk = self._assemble_ramdisk(payload_tar, size_mb)
         if self.plan.dry_run:
             console.ok(f"Dry run: {len(self.plan.commands)} commands planned")
