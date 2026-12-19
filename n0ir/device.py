@@ -59,6 +59,22 @@ def _parse_serial(serial: str) -> dict:
     return out
 
 
+def _identify(mode: Mode, serial: str) -> Device:
+    """Build a Device from a mode and an Apple boot-mode serial string.
+
+    DFU, Recovery and PongoOS all advertise a `CPID:.. BDID:.. ECID:..` serial.
+    """
+    fields = _parse_serial(serial)
+    cpid = int(fields["CPID"], 16) if "CPID" in fields else None
+    bdid = int(fields["BDID"], 16) if "BDID" in fields else None
+    target = by_chip(cpid, bdid) if cpid is not None and bdid is not None else None
+    return Device(
+        mode=mode, target=target, cpid=cpid, bdid=bdid,
+        ecid=fields.get("ECID"), srtg=fields.get("SRTG"),
+        model=fields.get("MODEL"), raw=serial,
+    )
+
+
 def detect() -> Device:
     """Inspect USB and return the current Device. Mode.NONE if nothing is attached.
 
@@ -73,15 +89,12 @@ def detect() -> Device:
     by_pid = dict(devices)
 
     if usb.PID_PONGO in by_pid:
-        return Device(Mode.PONGO, raw=by_pid[usb.PID_PONGO])
+        # PongoOS exposes the same CPID/BDID/ECID serial as DFU — parse it too,
+        # so the device is identified (not "unknown") while in PongoOS.
+        return _identify(Mode.PONGO, by_pid[usb.PID_PONGO])
 
     for pid, serial in devices:
-        fields = _parse_serial(serial)
-        cpid = int(fields["CPID"], 16) if "CPID" in fields else None
-        bdid = int(fields["BDID"], 16) if "BDID" in fields else None
-        target = by_chip(cpid, bdid) if cpid is not None and bdid is not None else None
-        pwned = "PWND:[checkm8]" in (serial or "") or "PWND" in fields
-
+        pwned = "PWND:[checkm8]" in (serial or "") or "PWND" in _parse_serial(serial)
         if pid == usb.PID_DFU:
             mode = Mode.PWNED_DFU if pwned else Mode.DFU
         elif pid == usb.PID_RECOVERY:
@@ -89,12 +102,7 @@ def detect() -> Device:
         else:
             # Some Apple USB device, but not one of the boot modes we drive.
             continue
-
-        return Device(
-            mode=mode, target=target, cpid=cpid, bdid=bdid,
-            ecid=fields.get("ECID"), srtg=fields.get("SRTG"),
-            model=fields.get("MODEL"), raw=serial,
-        )
+        return _identify(mode, serial)
 
     # Apple device present but booted into iOS (no recognisable boot-mode PID).
     return Device(Mode.NORMAL, raw=devices[0][1])
