@@ -70,6 +70,11 @@ TOOLS = {
         "patches the arm64 kernelcache (AMFI / signature) for a custom boot",
         "build from https://github.com/Ralph0045/Kernel64Patcher, or set N0IR_KERNEL64PATCHER",
     ),
+    "iproxy": Tool(
+        "iproxy", "N0IR_IPROXY",
+        "tunnels the device's SSH port over USB (usbmux)",
+        "brew install libusbmuxd (macOS) / apt install libusbmuxd-tools (Linux)",
+    ),
 }
 
 

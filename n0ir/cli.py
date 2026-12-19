@@ -21,7 +21,7 @@ import os
 import sys
 
 from . import boot as boot_mod
-from . import checkm8, console, device, dfu, firmware, images, pongo, targets, toolchain
+from . import checkm8, console, device, dfu, firmware, images, pongo, ramdisk, targets, toolchain
 from . import usb
 from .console import VERSION
 from .device import Mode
@@ -165,6 +165,31 @@ def _opt(path: str) -> str | None:
     return path if os.path.isfile(path) else None
 
 
+def cmd_ramdisk(args) -> int:
+    fw = firmware.Firmware(args.ipsw)
+    target = _resolve_target(fw)
+    if not args.dry_run and not args.shsh:
+        raise N0irError("--shsh is required (the APTicket); or use --dry-run to plan only")
+    if not args.dry_run and not args.payload:
+        raise N0irError("--payload <ssh.tar.gz> is required (the SSH payload); or use --dry-run")
+
+    builder = ramdisk.RamdiskBuilder(fw, target, workdir=args.out, dry_run=args.dry_run)
+    built = builder.build(args.shsh or "", args.payload or "", size_mb=args.size)
+    if args.dry_run:
+        return 0
+
+    console.info("")
+    console.info("Boot the ramdisk with:")
+    console.info(f"  {console.BOLD}n0ir boot --from {args.out}{console.RESET}   (then: n0ir ssh)")
+    if args.boot:
+        ramdisk.boot(built)
+    return 0
+
+
+def cmd_ssh(args) -> int:
+    return ramdisk.ssh(args.command, port=args.port)
+
+
 # --------------------------------------------------------------------- menu
 _MENU = [
     ("Show device info", cmd_info),
@@ -229,6 +254,21 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("--boot", action="store_true", help="send the chain to the device after building")
     pr.add_argument("--dry-run", action="store_true", help="print the commands without running them")
     pr.set_defaults(func=cmd_prepare)
+
+    rd = sub.add_parser("ramdisk", help="build (and optionally boot) an SSH ramdisk")
+    rd.add_argument("--ipsw", required=True, help="path to the stock IPSW (or an extracted dir)")
+    rd.add_argument("--shsh", help="SHSH blob for the APTicket (required unless --dry-run)")
+    rd.add_argument("--payload", help="SSH payload tar (dropbear etc.); e.g. SSHRD_Script's ssh.tar.gz")
+    rd.add_argument("--out", default="work/ramdisk", help="output directory (default: work/ramdisk)")
+    rd.add_argument("--size", type=int, default=210, help="ramdisk size in MB (default: 210)")
+    rd.add_argument("--boot", action="store_true", help="boot the ramdisk after building")
+    rd.add_argument("--dry-run", action="store_true", help="print the commands without running them")
+    rd.set_defaults(func=cmd_ramdisk)
+
+    sh = sub.add_parser("ssh", help="open a root shell on a booted SSH ramdisk (over USB)")
+    sh.add_argument("-c", "--command", help="run a command instead of an interactive shell")
+    sh.add_argument("--port", type=int, default=2222, help="local forward port (default: 2222)")
+    sh.set_defaults(func=cmd_ssh)
 
     bt = sub.add_parser("boot", help="send a prepared IMG4 chain and bootx")
     bt.add_argument("--from", dest="from_dir", help="a directory prepared by `n0ir prepare`")

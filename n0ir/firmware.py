@@ -23,6 +23,7 @@ IBSS = "iBSS"
 IBEC = "iBEC"
 DEVICETREE = "DeviceTree"
 KERNELCACHE = "KernelCache"
+RESTORE_RAMDISK = "RestoreRamDisk"
 
 
 @dataclass
@@ -111,10 +112,14 @@ class Firmware:
         rel = self.manifest.identity_for(board).path(key)
         return self._read(rel)
 
-    def extract(self, key: str, board: str, dest_dir: str) -> str:
+    def local_path(self, key: str, board: str, dest_dir: str) -> str:
+        """Where ``extract`` would write this component — no I/O, for planning."""
         rel = self.manifest.identity_for(board).path(key)
-        out = os.path.join(dest_dir, os.path.basename(rel))
+        return os.path.join(dest_dir, os.path.basename(rel))
+
+    def extract(self, key: str, board: str, dest_dir: str) -> str:
+        out = self.local_path(key, board, dest_dir)
         os.makedirs(dest_dir, exist_ok=True)
         with open(out, "wb") as f:
-            f.write(self._read(rel))
+            f.write(self._read(self.manifest.identity_for(board).path(key)))
         return out

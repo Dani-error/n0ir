@@ -56,15 +56,25 @@ a stage-5 concern, not a boot blocker.
 
 ## Work breakdown
 
-### 2.1 SSH ramdisk boot (new n0ir capability)
-To partition the NAND and write files we need a root shell on the device. Build
-and boot an SSH ramdisk through the stage-1 chain:
+### 2.1 SSH ramdisk boot (new n0ir capability) — **built**
+To partition the NAND and write files we need a root shell on the device.
+Implemented in `n0ir/ramdisk.py` (`n0ir ramdisk` / `n0ir ssh`):
 
-- extend the preparer to produce a ramdisk IMG4 (`rdsk`) and trustcache, from an
-  SSH-ramdisk tar over the stock restore ramdisk (the SSHRD_Script recipe);
-- `boot.BootImages` already carries `ramdisk`/`trustcache` fields and
-  `boot_images()` already sends them — so this is mostly preparer + a
-  `n0ir ramdisk` subcommand, then SSH over usbmux (`iproxy 2222 22`).
+- reuses the stage-1 `Preparer.core_chain` for iBSS/iBEC/DeviceTree/kernel, with
+  iBEC booting `rd=md0 -v` and the kernel patched;
+- assembles the ramdisk IMG4 (`rdsk`): decrypt the stock Restore ramdisk
+  (offline from the published key), `hdiutil` mount, inject a user-supplied SSH
+  payload tar, repack, stitch to the APTicket. iOS 8.4 (Darwin 14) needs no
+  trustcache;
+- `n0ir ssh` tunnels the device's port 22 over usbmux (`iproxy`) and opens a
+  root shell.
+
+Verified by dry run end-to-end (18-step plan, offline decryption of the real
+iBSS/iBEC/ramdisk). **Not yet booted on hardware.** Two real dependencies
+remain: an SSH payload tar (e.g. from Legacy iOS Kit / SSHRD_Script — not
+vendored), and the kernel patcher (2.4) to produce the AMFI/signature patch the
+modified ramdisk needs. The Linux path (no `hdiutil`) defers ramdisk assembly to
+Legacy iOS Kit, then `n0ir boot --from`.
 
 ### 2.2 Storage layout
 Over SSH on the ramdisk, add a dedicated HFS+ partition for iOS 6 without

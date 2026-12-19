@@ -46,6 +46,19 @@ class Plan:
         console.info(f"· {desc}")
         toolchain.run(tool, args, timeout=300)
 
+    def shell(self, argv: list[str], *, desc: str, timeout: float = 300) -> None:
+        """Run a plain system command (e.g. hdiutil, gtar), or print it in a dry run."""
+        line = " ".join(argv)
+        self.commands.append(line)
+        if self.dry_run:
+            console.info(f"{console.GREY}$ {line}{console.RESET}")
+            return
+        console.info(f"· {desc}")
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+        if proc.returncode != 0:
+            tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-4:]
+            raise N0irError(f"{argv[0]} failed (exit {proc.returncode}):\n    " + "\n    ".join(tail))
+
 
 # Default boot-args for a verbose stage-1 boot of the stock kernel.
 STOCK_BOOT_ARGS = "-v debug=0x2014e wdt=-1"
@@ -62,6 +75,12 @@ class Preparer:
         self.plan = Plan(dry_run=dry_run)
         if not dry_run:
             os.makedirs(workdir, exist_ok=True)
+
+    def _src(self, key: str) -> str:
+        """Local path of a firmware component, extracting it unless this is a dry run."""
+        if self.plan.dry_run:
+            return self.fw.local_path(key, self.target.board, self.work)
+        return self.fw.extract(key, self.target.board, self.work)
 
     # -------------------------------------------------------------- build id
     @property
@@ -101,7 +120,7 @@ class Preparer:
     # -------------------------------------------------------------- iBoot
     def _prep_iboot(self, key: str, img4_type: str, out_name: str,
                     boot_args: str | None) -> str:
-        im4p = self.fw.extract(key, self.target.board, self.work)
+        im4p = self._src(key)
         dec = os.path.join(self.work, f"{key}.dec")
         patched = os.path.join(self.work, f"{key}.patched")
         out = os.path.join(self.work, out_name)
@@ -118,7 +137,7 @@ class Preparer:
 
     # -------------------------------------------------------------- devicetree
     def _prep_devicetree(self) -> str:
-        im4p = self.fw.extract(firmware.DEVICETREE, self.target.board, self.work)
+        im4p = self._src(firmware.DEVICETREE)
         out = os.path.join(self.work, "devicetree.img4")
         im4m = os.path.join(self.work, "IM4M")
         self.plan.run("img4", ["-i", im4p, "-o", out, "-M", im4m, "-T", "rdtr"],
@@ -127,7 +146,7 @@ class Preparer:
 
     # -------------------------------------------------------------- kernel
     def _prep_kernel(self, patch: bool) -> str:
-        im4p = self.fw.extract(firmware.KERNELCACHE, self.target.board, self.work)
+        im4p = self._src(firmware.KERNELCACHE)
         out = os.path.join(self.work, "kernelcache.img4")
         im4m = os.path.join(self.work, "IM4M")
         if not patch:
@@ -145,16 +164,24 @@ class Preparer:
         return out
 
     # -------------------------------------------------------------- build
-    def build(self, shsh: str, *, boot_args: str = STOCK_BOOT_ARGS,
-              patch_kernel: bool = False) -> BootImages:
-        console.step(f"Preparing boot chain ({self.target.product_type}, build {self.build_version})")
+    def core_chain(self, shsh: str, *, boot_args: str, patch_kernel: bool) -> BootImages:
+        """Build the four core images (iBSS, iBEC, DeviceTree, kernelcache).
+
+        Shared by the stock boot (`build`) and the SSH ramdisk, which only
+        differ in boot-args and whether a ramdisk is attached.
+        """
         self.apticket(shsh)
-        images = BootImages(
+        return BootImages(
             ibss=self._prep_iboot(firmware.IBSS, "ibss", "iBSS.img4", None),
             ibec=self._prep_iboot(firmware.IBEC, "ibec", "iBEC.img4", boot_args),
             devicetree=self._prep_devicetree(),
             kernelcache=self._prep_kernel(patch_kernel),
         )
+
+    def build(self, shsh: str, *, boot_args: str = STOCK_BOOT_ARGS,
+              patch_kernel: bool = False) -> BootImages:
+        console.step(f"Preparing boot chain ({self.target.product_type}, build {self.build_version})")
+        images = self.core_chain(shsh, boot_args=boot_args, patch_kernel=patch_kernel)
         if not self.plan.dry_run:
             images.validate()
             console.ok(f"Boot chain ready in {self.work}")

@@ -35,6 +35,8 @@ KEYS: dict[str, dict[str, KeyPair]] = {
                               "e09938cc0b627476f428f401a147b1894deabfe1da545205bda80de66bea3fdf"),
         "KernelCache": KeyPair("62c8b27866d813de46ff9657c3520de7",
                                "f2037d85ab071ac44a0e081964b37d7504521b3e81bb4234a8a4632ffab8f1c1"),
+        "RestoreRamDisk": KeyPair("f9bc7df69942f502ef4156bcfe6341f2",
+                                  "c72b57001fba724b58619ae6aea6d13b666e321e87f361c9cb712b9f91bd3105"),
     },
     # iOS 8.4.1 (12H321)
     "12H321": {
@@ -46,6 +48,8 @@ KEYS: dict[str, dict[str, KeyPair]] = {
                                "19782f26e724633aed12a282eea67c2ce25ce9b76b8ed7dbc5798e5495b58995"),
         "iBSS": KeyPair("155c13a85d2a6551052215b607e3c139",
                         "e952961edd439c0f6228833bb938b8f91d3c031f44fc932618a0105a71791486"),
+        "RestoreRamDisk": KeyPair("772bdfd5ee7ac2ca39814ee75cfc96bc",
+                                  "f530d05d86808e2454384c181a397bfd6abaf8f8367491c9f5addfaf2488e1cc"),
     },
 }
 
