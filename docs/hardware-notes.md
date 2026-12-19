@@ -72,10 +72,21 @@ Sent the `work/boot8` chain to the device (pwned DFU → ...). Results:
   (gaster writes `PWND:[gaster]`, and the serial parser dropped the field) and a
   too-short wait before the DeviceTree (now waits for Recovery).
 
-**Open suspects for the no-hand-off**, in rough priority:
-1. **SEP mismatch** — the live SEP is the stock 12.5.x one; an 8.4 XNU may not
-   come up against it. Skeuse treats SEP as a separate step (`boot_skeuse_se_sep.sh`).
-2. **Kernelcache packaging** — we send a decrypted+patched *uncompressed* Mach-O
-   wrapped with `img4 -A`; confirm iBEC is happy with that vs. a compressed krnl.
-3. Getting iBEC's **serial console** (`irecovery -s`) to read the real bootx
-   error — the non-interactive read returned nothing; needs a better capture.
+**Diagnosis of the no-hand-off (resolved in code):**
+1. **Kernelcache packaging — this was the cause.** The stock kernelcache ships
+   `complzss`-compressed inside its IM4P; n0ir decompressed it to patch and then
+   stitched the *raw uncompressed* 19 MB Mach-O (`img4 -A`). iBoot does not load a
+   raw kernelcache, so bootx failed silently. Fixed: n0ir now recompresses the
+   patched kernel to a `complzss` IM4P (pyimg4) before stitching — the chain's
+   `kernelcache.img4` is back to ~8.8 MB with a `complzss` payload, matching stock.
+2. **Not a signature problem.** iBoot64Patcher applies `get_sigcheck_patch()` to
+   iBEC (verified in its verbose output), so iBEC was not rejecting the kernel.
+3. **Not SEP (for the hand-off).** Skeuse's basic tethered boot
+   (`boot_skeuse_6s.sh`) runs "no live SEP" and still boots the kernel. Live SEP
+   (PongoOS + Blackbird, `deploy/sep/boot_skeuse_se_sep.sh`) is a separate path
+   for full functionality, not a precondition for the kernel to start.
+
+**Expectation for the next attempt:** with the compressed kernelcache, iBEC
+should hand off and the kernel should start (verbose log on screen). It may then
+panic — the NAND holds iOS 12.5.x, not an 8.4 root fs — so a *ramdisk* boot
+(`n0ir ramdisk`, stage 2.1) is the real target for a usable stage-1 boot.

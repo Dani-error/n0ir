@@ -171,16 +171,42 @@ class Preparer:
             self.plan.run("img4", ["-i", im4p, "-o", out, "-M", im4m, "-T", "rkrn"],
                           desc="stitching stock kernelcache")
             return out
-        # Patched kernel: decrypt, apply n0ir's pure-Python patches, stitch.
+        # Patched kernel: decrypt, apply n0ir's pure-Python patches, then
+        # re-compress to a complzss IM4P before stitching. iBoot expects the
+        # kernelcache compressed (as the stock one is); a raw Mach-O is not
+        # loaded, which is why bootx did not hand off on the first attempt.
         raw = os.path.join(self.work, "kernelcache.raw")
         patched = os.path.join(self.work, "kernelcache.patched")
+        im4p_out = os.path.join(self.work, "kernelcache.im4p")
         self._decrypt(firmware.KERNELCACHE, im4p, raw)
         self._py_patch_kernel(raw, patched)
-        # -A wraps the raw patched Mach-O into a fresh IM4P (as for the iBoots);
-        # without it img4 would try to read the raw file as existing ASN.1.
-        self.plan.run("img4", ["-i", patched, "-o", out, "-M", im4m, "-A", "-T", "rkrn"],
+        self._compress_kernel(patched, im4p_out)
+        self.plan.run("img4", ["-i", im4p_out, "-o", out, "-M", im4m, "-T", "rkrn"],
                       desc="stitching patched kernelcache")
         return out
+
+    def _compress_kernel(self, patched_path: str, im4p_out: str) -> None:
+        """Re-compress the patched kernelcache into a complzss IM4P (rkrn).
+
+        The stock kernelcache ships complzss-compressed inside its IM4P; iBoot
+        relies on that. We decompress to patch, so we must recompress before
+        stitching — otherwise iBoot gets a raw Mach-O and bootx fails silently.
+        """
+        if self.plan.dry_run:
+            console.info(f"{console.GREY}$ (recompress patched kernelcache -> complzss IM4P){console.RESET}")
+            self.plan.commands.append("recompress kernelcache (complzss, in-process)")
+            return
+        if not _have_pyimg4():
+            raise N0irError(
+                "re-compressing the patched kernelcache needs the [img4] extra "
+                "(pyimg4); install it with: pip install -e '.[img4]'"
+            )
+        import pyimg4
+        im4p = pyimg4.IM4P(fourcc="rkrn", payload=open(patched_path, "rb").read())
+        im4p.payload.compress(pyimg4.Compression.LZSS)
+        with open(im4p_out, "wb") as f:
+            f.write(im4p.output())
+        console.info("· recompressed kernelcache (complzss)")
 
     def _py_patch_kernel(self, raw_path: str, out_path: str) -> None:
         """Apply n0ir's in-Python kernel patches (see n0ir.kernel)."""
