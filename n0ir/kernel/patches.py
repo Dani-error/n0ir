@@ -44,9 +44,21 @@ class PatchResult:
 
 
 # ---------------------------------------------------------------- helpers
-def _is_cbnz_w(word: int) -> bool:
-    """CBNZ Wt (32-bit): opcode 0x34000000 with sf=0, op=1 (bit24)."""
-    return (word & 0xFF000000) == 0x35000000
+NOP = 0xD503201F
+
+
+def _is_cbnz_w(word: int, rt: int | None = None) -> bool:
+    """CBNZ Wt (32-bit): opcode 0x35000000 (sf=0, op=1). Optionally fix Rt."""
+    if (word & 0xFF000000) != 0x35000000:
+        return False
+    return rt is None or (word & 0x1F) == rt
+
+
+def _is_cbz_w(word: int, rt: int | None = None) -> bool:
+    """CBZ Wt (32-bit): opcode 0x34000000 (sf=0, op=0). Optionally fix Rt."""
+    if (word & 0xFF000000) != 0x34000000:
+        return False
+    return rt is None or (word & 0x1F) == rt
 
 
 def _cb_to_branch(word: int) -> int:
@@ -91,21 +103,40 @@ def amfi_get_out_of_my_way(kc: KernelCache) -> PatchResult:
 
 
 def cs_enforcement_disable(kc: KernelCache) -> PatchResult:
-    """Locate the 'cs_enforcement_disable' boot-arg site.
+    """Force the 'cs_enforcement_disable' flag whenever the boot-arg is present.
 
-    The anchor is found reliably; the precise edit (make the kernel honour the
-    arg, or force enforcement off) is designed from the surrounding code and
-    confirmed on hardware, so it is reported as located rather than written.
+    The site mirrors the AMFI one:
+        adr  x0, "cs_enforcement_disable"
+        bl   PE_parse_boot_argn
+        cbz  w0, skip          ; boot-arg not present
+        ldur w8, [parsed]
+        cbz  w8, skip          ; <-- parsed value is 0: don't set the flag
+        ... strb #1, [x20, #1] ; the cs-enforcement-disable flag AMFI consults
+    NOP-ing that CBZ Wt leaves the flag set whenever the arg is present (n0ir
+    passes cs_enforcement_disable=1 in the ramdisk boot-args). The earlier
+    CBZ w0 'arg present' guard is left intact — without the arg the parsed local
+    is uninitialised, so forcing past it would read garbage.
     """
     name = "cs_enforcement_disable"
-    desc = "code-signing enforcement boot-arg gate"
+    desc = "force code-signing enforcement relaxation (flag always set)"
     sva = arm64.find_cstring(kc, b"cs_enforcement_disable")
     if sva is None:
         return PatchResult(name, "not_found", desc)
     refs = arm64.xrefs_to_va(kc, sva, limit=1)
-    return PatchResult(name, "located", desc,
-                       anchor_va=refs[0] if refs else sva,
-                       note="anchor located; edit pending disassembly + on-device test")
+    if not refs:
+        return PatchResult(name, "not_found", desc, anchor_va=sva,
+                           note="string present but unreferenced")
+    ref = refs[0]
+    # Skip the 'arg present' guard (CBZ w0) and target the value guard (CBZ w8).
+    for delta in range(0x14, 0x2C, 4):
+        va = ref + delta
+        word = kc.u32(va)
+        if _is_cbz_w(word, rt=8):
+            return PatchResult(name, "applied", desc, anchor_va=ref,
+                               edits=[Edit(va, word, NOP,
+                                           "CBZ w8 -> NOP (keep flag set)")])
+    return PatchResult(name, "located", desc, anchor_va=ref,
+                       note="value-guard CBZ w8 not found in the expected window; needs review")
 
 
 # Order matters only for display.

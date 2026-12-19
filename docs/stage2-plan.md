@@ -113,9 +113,10 @@ Validated against the real iOS 8.4 `T7000` kernelcache (4K-paged, xnu-2784):
   the arg is present (n0ir passes it in the ramdisk boot-args). The exact edit
   (one `CBNZ`→`B`) is derived from the instructions at the site and asserts the
   original word `0x35000068`.
-- **`cs_enforcement_disable`** — *anchor located*; the precise edit is designed
-  from the surrounding code and confirmed on hardware, so the scanner reports
-  the site but writes nothing yet.
+- **`cs_enforcement_disable`** — *implemented*. The same boot-arg pattern; the
+  value-guard `CBZ w8`→`NOP` keeps the flag set whenever the arg is present
+  (asserts the original word `0x34000128`). The 'arg present' `CBZ w0` guard is
+  left intact, since without the arg the parsed local is uninitialised.
 - **root remount read-write / 32-bit `exec`** — not yet located. iOS 6
   `launchctl` remounts `/`; whether iOS 8.4 has iOS 10's `MNT_UPDATE` guard
   (Skeuse patch 16) needs RE. The first 32-bit `exec` crosses into the ABI
