@@ -27,7 +27,7 @@ class Mode(Enum):
     PONGO = "PongoOS"
 
 
-_FIELD = re.compile(r"(CPID|CPRV|CPFM|SCEP|BDID|ECID|IBFL|SRTG|SRNM|MODE):\s*([^\s]+)")
+_FIELD = re.compile(r"(CPID|CPRV|CPFM|SCEP|BDID|ECID|IBFL|SRTG|SRNM|MODE|PWND):\s*([^\s]+)")
 
 
 @dataclass
@@ -94,7 +94,8 @@ def detect() -> Device:
         return _identify(Mode.PONGO, by_pid[usb.PID_PONGO])
 
     for pid, serial in devices:
-        pwned = "PWND:[checkm8]" in (serial or "") or "PWND" in _parse_serial(serial)
+        # A PWND:[...] tag means checkm8 has been applied (gaster, checkm8, ...).
+        pwned = "PWND" in _parse_serial(serial)
         if pid == usb.PID_DFU:
             mode = Mode.PWNED_DFU if pwned else Mode.DFU
         elif pid == usb.PID_RECOVERY:

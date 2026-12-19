@@ -100,7 +100,10 @@ def boot_images(images: BootImages) -> None:
     send(images.ibss)
     time.sleep(2)
     send(images.ibec)
-    time.sleep(2)
+    # iBEC re-enumerates the device from DFU into Recovery; wait for that before
+    # sending the next image (a fixed sleep is too short — the device is briefly
+    # off the bus). Mirrors SSHRD_Script / Skeuse, which poll for Recovery here.
+    _wait_for_recovery()
 
     send(images.devicetree)
     cmd("devicetree")
@@ -115,3 +118,17 @@ def boot_images(images: BootImages) -> None:
     send(images.kernelcache)
     cmd("bootx")
     console.ok("bootx sent — watch the device screen.")
+
+
+def _wait_for_recovery(timeout: float = 30.0, poll: float = 1.0) -> None:
+    """Block until the device re-enumerates into Recovery after iBEC, or time out."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            if detect().mode is Mode.RECOVERY:
+                return
+        except Exception:
+            pass
+        time.sleep(poll)
+    console.warn("iBEC did not come up as Recovery in time; continuing anyway "
+                 "(unplug/replug the cable if the next step fails).")
