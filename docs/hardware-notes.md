@@ -90,3 +90,21 @@ Sent the `work/boot8` chain to the device (pwned DFU → ...). Results:
 should hand off and the kernel should start (verbose log on screen). It may then
 panic — the NAND holds iOS 12.5.x, not an 8.4 root fs — so a *ramdisk* boot
 (`n0ir ramdisk`, stage 2.1) is the real target for a usable stage-1 boot.
+
+## Second boot attempt (complzss kernelcache) — hand-off works
+
+With the recompressed kernelcache and the pwned-DFU / Recovery-wait fixes, the
+whole send went cleanly: checkm8 → pwned DFU (detected) → iBSS → iBEC → (waited
+for Recovery) → DeviceTree → kernelcache → bootx. This time the device **left
+Recovery** (dropped off the USB bus) and the **display backlight came on** —
+i.e. iBEC handed off and the kernel started executing (in Recovery the panel
+stays dark). No verbose text rendered and nothing re-enumerated (even after a
+replug); the kernel hangs/panics early. This is the expected outcome of booting
+with no matching root fs on NAND. Recover with a Top+Home force-restart.
+
+**Next: a ramdisk boot (stage 2.1).** Give the kernel a root to mount instead of
+NAND: `n0ir ramdisk --ipsw <8.4 ipsw> --im4m IM4M8 --payload ssh.tar.gz`. The
+8.4 restore ramdisk is in the IPSW (`058-15167-139.dmg`, ~18 MB) and an SSH
+payload ships with Legacy iOS Kit (`resources/sshrd/ssh.tar.gz`). Booting that
+(rd=md0) should reach the SSH ramdisk over USB — the first genuinely usable
+on-device boot.
