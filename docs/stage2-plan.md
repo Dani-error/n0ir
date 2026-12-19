@@ -117,10 +117,17 @@ Validated against the real iOS 8.4 `T7000` kernelcache (4K-paged, xnu-2784):
   value-guard `CBZ w8`→`NOP` keeps the flag set whenever the arg is present
   (asserts the original word `0x34000128`). The 'arg present' `CBZ w0` guard is
   left intact, since without the arg the parsed local is uninitialised.
-- **root remount read-write / 32-bit `exec`** — not yet located. iOS 6
-  `launchctl` remounts `/`; whether iOS 8.4 has iOS 10's `MNT_UPDATE` guard
-  (Skeuse patch 16) needs RE. The first 32-bit `exec` crosses into the ABI
-  patches (commpage, pthread/TSD, syscall args) — the **stage 2 → 3 boundary**.
+- **root remount read-write** — *implemented* (`root_mount_rw`). iOS 8.4's
+  guard lives in `mount_common()` (located via its panic string): an MNT_UPDATE
+  mount runs an auth gauntlet (a global check, vnode authorisation, sandbox)
+  before the block that applies the new flags and clears MNT_RDONLY. The `CBZ`
+  shortcut right after the MNT_UPDATE test is forced unconditional, so
+  `mount -u -w /` reaches the apply block directly. The apply block is pinned by
+  its MNT_RDONLY-clearing `AND`, so the finder can't latch onto a wrong `CBZ`
+  (asserts the original word `0xb40068c8`).
+- **first 32-bit `exec`** — not yet located. fsck_hfs/mount_hfs crosses into the
+  ABI patches (commpage, pthread/TSD, syscall args) — the **stage 2 → 3
+  boundary**.
 
 Locating and asserting a site is verified here; whether a patched kernel *boots*
 as intended is proven on hardware (see AI_POLICY.md), not claimed from the scan.

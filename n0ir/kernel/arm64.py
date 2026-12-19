@@ -100,6 +100,27 @@ def find_cstring(kc: KernelCache, needle: bytes) -> int | None:
     return None
 
 
+def find_cstring_prefix(kc: KernelCache, prefix: bytes) -> int | None:
+    """VA of a C string that *starts with* `prefix` (NUL-preceded), or None.
+
+    Unlike find_cstring, this matches a prefix of a longer string — useful for
+    anchoring on a panic/format string by its stable leading text.
+    """
+    for seg in kc.segments:
+        if seg.name in ("__PAGEZERO", "__LINKEDIT") or not seg.filesize:
+            continue
+        blob = bytes(kc.data[seg.fileoff:seg.fileoff + seg.filesize])
+        start = 0
+        while True:
+            idx = blob.find(prefix, start)
+            if idx == -1:
+                break
+            if idx == 0 or blob[idx - 1] == 0:
+                return seg.vmaddr + idx
+            start = idx + 1
+    return None
+
+
 def xrefs_to_va(kc: KernelCache, target: int, *, limit: int = 32) -> list[int]:
     """Code addresses that form `target` via ADRP + ADD/LDR. Returns the ADRP PCs.
 

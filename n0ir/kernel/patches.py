@@ -67,6 +67,33 @@ def _cb_to_branch(word: int) -> int:
     return 0x14000000 | (imm19 & 0x3FFFFFF)
 
 
+RET = 0xD65F03C0
+
+
+def _is_cbz_x(word: int) -> bool:
+    """CBZ Xt (64-bit): opcode 0xB4000000."""
+    return (word & 0xFF000000) == 0xB4000000
+
+
+def _cbz_target(va: int, word: int) -> int:
+    return va + (((word >> 5) & 0x7FFFF) << 2)
+
+
+def _func_bounds(kc: KernelCache, pc: int, span: int = 0x3000) -> tuple[int, int]:
+    """Bounds of the function containing `pc`, delimited by RET instructions."""
+    start = pc
+    for i in range(pc, pc - span, -4):
+        if kc.u32(i) == RET:
+            start = i + 4
+            break
+    end = pc
+    for i in range(pc, pc + span, 4):
+        if kc.u32(i) == RET:
+            end = i + 4
+            break
+    return start, end
+
+
 # ---------------------------------------------------------------- patches
 def amfi_get_out_of_my_way(kc: KernelCache) -> PatchResult:
     """Force AMFI's 'amfi_get_out_of_my_way' gate so the relaxed path is always taken.
@@ -139,8 +166,59 @@ def cs_enforcement_disable(kc: KernelCache) -> PatchResult:
                        note="value-guard CBZ w8 not found in the expected window; needs review")
 
 
+def root_mount_rw(kc: KernelCache) -> PatchResult:
+    """Allow remounting the root filesystem read-write in mount_common().
+
+    mount_common() runs an authorisation gauntlet on an MNT_UPDATE mount before
+    it reaches the block that applies the new flags (and clears MNT_RDONLY). The
+    block is reached by a CBZ right after the MNT_UPDATE test:
+
+        and  w24, w28, #0x10000      ; w24 = flags & MNT_UPDATE
+        cbz  w24, not_update
+        ldr  x8, [sp, #0x50]
+        cbz  x8, apply_update        ; <-- shortcut into the apply block
+        ... (global check, vnode auth, sandbox) ...
+      apply_update:
+        ...
+        and  w9, w9, #0xfffffffe     ; clear MNT_RDONLY
+        strb ...
+
+    Forcing that CBZ unconditional sends every MNT_UPDATE mount straight to the
+    apply block, so `mount -u -w /` succeeds. The apply block is identified by
+    its MNT_RDONLY-clearing AND, so the finder cannot latch onto the wrong CBZ.
+    """
+    name = "root_mount_rw"
+    desc = "allow remounting / read-write (mount_common MNT_UPDATE gate)"
+    AND_UPDATE = 0x12100000   # `and Wd, Wn, #0x10000`  (register bits masked)
+    AND_RDONLY = 0x121F7800   # `and Wd, Wn, #0xfffffffe`
+    sva = arm64.find_cstring_prefix(kc, b'"mount_common(): mount of')
+    if sva is None:
+        return PatchResult(name, "not_found", desc)
+    refs = arm64.xrefs_to_va(kc, sva, limit=1)
+    if not refs:
+        return PatchResult(name, "not_found", desc, anchor_va=sva,
+                           note="panic string present but unreferenced")
+    start, end = _func_bounds(kc, refs[0])
+    va = start
+    while va < end:
+        if (kc.u32(va) & 0xFFFFFC00) == AND_UPDATE:
+            for d in (4, 8, 12):
+                word = kc.u32(va + d)
+                if _is_cbz_x(word):
+                    tgt = _cbz_target(va + d, word)
+                    if any((kc.u32(tgt + k) & 0xFFFFFC00) == AND_RDONLY
+                           for k in range(0, 0x40, 4)):
+                        return PatchResult(name, "applied", desc, anchor_va=va + d,
+                                           edits=[Edit(va + d, word, _cb_to_branch(word),
+                                                       "CBZ -> B into the apply-update block")])
+        va += 4
+    return PatchResult(name, "located", desc, anchor_va=start,
+                       note="mount_common found but the MNT_UPDATE->apply shortcut "
+                            "did not match; needs review")
+
+
 # Order matters only for display.
-ALL_PATCHES = (amfi_get_out_of_my_way, cs_enforcement_disable)
+ALL_PATCHES = (amfi_get_out_of_my_way, cs_enforcement_disable, root_mount_rw)
 
 
 def scan(kc: KernelCache) -> list[PatchResult]:
