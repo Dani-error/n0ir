@@ -25,6 +25,9 @@ dependencies = []
 [project.optional-dependencies]
 # Image4 parsing / kernel work for the iOS 6 bring-up stage (see docs/ios6-bringup.md).
 img4 = ["pyimg4>=0.8", "pycryptodome>=3.20"]
+# The test suite runs on the stdlib (python -m unittest); pycryptodome unlocks
+# the VFDecrypt crypto tests (otherwise skipped).
+test = ["pycryptodome>=3.20"]
 
 [project.scripts]
 n0ir = "n0ir.cli:main"

@@ -82,6 +82,19 @@ build), patches iBSS/iBEC, and stitches each image to your APTicket. With the
 optional `img4` extra installed (`pip install -e '.[img4]'`) decryption runs
 locally; otherwise it falls back to on-device decryption via gaster.
 
+## Tests
+
+The Mach-O parser, the arm64 decoders, the kernel patch finders and VFDecrypt
+are covered by a firmware-free suite — synthetic Mach-O fixtures carry the exact
+instruction patterns, so nothing in `tests/` needs Apple firmware:
+
+```bash
+python -m unittest discover -s tests
+```
+
+The VFDecrypt crypto tests need `pycryptodome` (`pip install -e '.[test]'`);
+they skip cleanly without it.
+
 ## How it works
 
 ```
