@@ -1,0 +1,113 @@
+# n0ir - checkm8/PongoOS boot framework for the iPod touch 6G.
+# Copyright (C) 2026  n0ir contributors
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Detecting the connected device and reading its identity.
+
+A device is identified entirely from USB: the product id gives the mode
+(DFU / Recovery / PongoOS), and the serial string carries the Apple identity
+fields (CPID, BDID, MODEL, ECID, SRTG). We parse those ourselves so detection
+works before any external tool is involved and without shelling out.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from enum import Enum
+
+from . import usb
+from .targets import Target, by_chip
+
+
+class Mode(Enum):
+    NONE = "not connected"
+    NORMAL = "normal (booted iOS)"
+    RECOVERY = "recovery"
+    DFU = "DFU"
+    PWNED_DFU = "pwned DFU (checkm8)"
+    PONGO = "PongoOS"
+
+
+_FIELD = re.compile(r"(CPID|CPRV|CPFM|SCEP|BDID|ECID|IBFL|SRTG|SRNM|MODE):\s*([^\s]+)")
+
+
+@dataclass
+class Device:
+    mode: Mode
+    target: Target | None = None
+    cpid: int | None = None
+    bdid: int | None = None
+    ecid: str | None = None
+    srtg: str | None = None       # boot stage banner, e.g. iBoot-2261.30.37
+    model: str | None = None      # board, e.g. N102AP
+    raw: str = ""
+
+    @property
+    def pwned(self) -> bool:
+        return self.mode is Mode.PWNED_DFU
+
+    def describe(self) -> str:
+        if self.mode is Mode.NONE:
+            return "no device connected"
+        t = self.target.product_type if self.target else "unknown device"
+        return f"{t} in {self.mode.value}"
+
+
+def _parse_serial(serial: str) -> dict:
+    out: dict = {}
+    for key, value in _FIELD.findall(serial or ""):
+        out[key] = value
+    return out
+
+
+def detect() -> Device:
+    """Inspect USB and return the current Device. Mode.NONE if nothing is attached.
+
+    PongoOS and DFU/Recovery are distinguished by product id. A "pwned DFU"
+    state (checkm8 applied) is reported by the serial string's PWND tag, which
+    gaster sets; we also treat it as pwned when the PongoOS interface is up.
+    """
+    devices = usb.enumerate_apple()
+    if not devices:
+        return Device(Mode.NONE)
+
+    by_pid = dict(devices)
+
+    if usb.PID_PONGO in by_pid:
+        return Device(Mode.PONGO, raw=by_pid[usb.PID_PONGO])
+
+    for pid, serial in devices:
+        fields = _parse_serial(serial)
+        cpid = int(fields["CPID"], 16) if "CPID" in fields else None
+        bdid = int(fields["BDID"], 16) if "BDID" in fields else None
+        target = by_chip(cpid, bdid) if cpid is not None and bdid is not None else None
+        pwned = "PWND:[checkm8]" in (serial or "") or "PWND" in fields
+
+        if pid == usb.PID_DFU:
+            mode = Mode.PWNED_DFU if pwned else Mode.DFU
+        elif pid == usb.PID_RECOVERY:
+            mode = Mode.RECOVERY
+        else:
+            # Some Apple USB device, but not one of the boot modes we drive.
+            continue
+
+        return Device(
+            mode=mode, target=target, cpid=cpid, bdid=bdid,
+            ecid=fields.get("ECID"), srtg=fields.get("SRTG"),
+            model=fields.get("MODEL"), raw=serial,
+        )
+
+    # Apple device present but booted into iOS (no recognisable boot-mode PID).
+    return Device(Mode.NORMAL, raw=devices[0][1])
+
+
+def wait_for(mode: Mode, *, timeout: float = 30.0, poll: float = 0.5) -> Device:
+    """Poll until the device reaches `mode` (DFU and PWNED_DFU both satisfy DFU)."""
+    import time
+    deadline = time.time() + timeout
+    while True:
+        dev = detect()
+        if dev.mode is mode or (mode is Mode.DFU and dev.mode is Mode.PWNED_DFU):
+            return dev
+        if time.time() >= deadline:
+            return dev
+        time.sleep(poll)

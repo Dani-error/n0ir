@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "n0ir"
+version = "0.1.0"
+description = "checkm8/PongoOS boot framework for the iPod touch 6G, toward native iOS 6"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "GPL-2.0-or-later" }
+authors = [{ name = "n0ir contributors" }]
+keywords = ["checkm8", "pongoOS", "ipod", "ios", "dfu", "a8", "t7000"]
+classifiers = [
+    "Environment :: Console",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+]
+
+# No hard third-party dependencies: the CLI drives on-disk tools (gaster,
+# irecovery) and talks to PongoOS over USB through libusb, loaded at runtime.
+dependencies = []
+
+[project.optional-dependencies]
+# Image4 parsing / kernel work for the iOS 6 bring-up stage (see docs/ios6-bringup.md).
+img4 = ["pyimg4>=0.8", "pycryptodome>=3.20"]
+
+[project.scripts]
+n0ir = "n0ir.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["n0ir*"]

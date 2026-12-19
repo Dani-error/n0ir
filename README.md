@@ -1,0 +1,103 @@
+# n0ir
+
+**A checkm8 / PongoOS boot framework for the iPod touch 6G — built toward
+running genuine iOS 6 on it.**
+
+n0ir puts an iPod touch 6G (`iPod7,1`, Apple A8 / `T7000`) into DFU, runs the
+checkm8 bootrom exploit, loads PongoOS, and boots patched images over USB —
+from a clean command-line tool with a guided mode, the way Apple's own device
+tools feel. It is the boot foundation for the real goal: **native iOS 6.1.x**
+(Apple's own armv7 userland) hosted on the A8, not a theme or a skin over a
+newer iOS.
+
+> **Status:** the boot framework works and is reversible (checkm8 is RAM-only;
+> nothing is written to flash). The iOS 6 bring-up on top is an active research
+> target — see [docs/ios6-bringup.md](docs/ios6-bringup.md). No part of iOS 6
+> boots on the A8 yet.
+
+## Why this device
+
+The iPod touch 6G is the cheapest, most expendable checkm8-able A8 device. A8 is
+bootrom-exploitable, so the exploit cannot be patched and every step here is
+undone by a normal DFU restore.
+
+## Install
+
+Requires Python 3.9+, and these tools on your system:
+
+| Tool | Purpose | Install |
+|---|---|---|
+| **gaster** | checkm8 exploit + IMG4 decrypt | build from [0x7ff/gaster](https://github.com/0x7ff/gaster) |
+| **irecovery** | send images/commands over USB | `brew install libirecovery` / `apt install libirecovery-common` |
+| **libusb** | talk to PongoOS | `brew install libusb` / `apt install libusb-1.0-0` |
+| **img4** *(for bring-up)* | stitch IMG4 files | [xerub/img4lib](https://github.com/xerub/img4lib) |
+
+```bash
+pip install -e .
+n0ir doctor      # check which tools are present
+```
+
+Each tool can also be pointed at explicitly with `N0IR_GASTER`, `N0IR_IRECOVERY`,
+`N0IR_IMG4`, or bundled under `vendor/<platform>/`.
+
+## Use
+
+Run with no arguments for the guided menu:
+
+```bash
+n0ir
+```
+
+Or script it:
+
+```bash
+n0ir info                      # detect the device, show mode and identity
+n0ir doctor                    # check the toolchain
+n0ir dfu                       # guided Home + Power DFU entry
+n0ir pwn                       # checkm8: DFU -> pwned DFU
+n0ir pongo Pongo.bin           # checkm8 and boot a PongoOS image
+n0ir pongo Pongo.bin -c help   # ...and run a PongoOS command
+n0ir boot --ibss iBSS.img4 --ibec iBEC.img4 \
+          --devicetree dt.img4 --kernelcache kc.img4   # tethered boot
+```
+
+## How it works
+
+```
+DFU  ──gaster pwn──▶  pwned DFU  ──┬── gaster pongo ──▶  PongoOS  (scriptable)
+                                   └── irecovery bootx ─▶  patched image chain
+```
+
+- **DFU → pwned DFU** via checkm8 (gaster). Reversible, RAM-only.
+- **PongoOS** is loaded directly by checkm8 and driven over USB by n0ir's own
+  libusb client — upload modules, run commands, hand off to a kernel.
+- **Tethered boot** sends a prepared IMG4 chain (iBSS, iBEC, DeviceTree,
+  kernelcache) through irecovery. The chain for a full OS is produced by the
+  bring-up stage.
+
+See [docs/architecture.md](docs/architecture.md) for the module layout.
+
+## The iOS 6 goal
+
+iOS 6's userland is 32-bit armv7. The A8 CPU runs it natively, but the iPod 6's
+lowest signable kernel is iOS 8.4 (arm64). Genuine iOS 6 therefore means
+patching that arm64 kernel to **host** a real iOS 6.1.x root filesystem — the
+method [Skeuse](https://github.com/KiwiOnGit/Skeuse) proved on the A9, re-done
+for the A8. The plan, stage by stage, is in
+[docs/ios6-bringup.md](docs/ios6-bringup.md); the evidence behind the direction
+is in [docs/research.md](docs/research.md).
+
+## Credits
+
+n0ir stands on the work of the legacy-iOS community: checkm8 (axi0mX),
+[gaster](https://github.com/0x7ff/gaster) (0x7ff), [PongoOS](https://github.com/checkra1n/PongoOS),
+[Skeuse](https://github.com/KiwiOnGit/Skeuse) (KiwiOnGit) for the host-kernel
+method, and [Legacy iOS Kit](https://github.com/LukeZGD/Legacy-iOS-Kit) /
+[SSHRD_Script](https://github.com/verygenericname/SSHRD_Script) for the boot
+tooling.
+
+## License
+
+GPL-2.0-or-later, consistent with the upstream projects it derives from. See
+[LICENSE](LICENSE). This project is not affiliated with Apple. Work on your own
+hardware, at your own risk; back up first.

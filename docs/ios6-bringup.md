@@ -1,0 +1,84 @@
+# iOS 6 bring-up on the A8 (the hard target)
+
+The goal is **genuine iOS 6.1.x**: Apple's own armv7 userland binaries, booting
+on the iPod touch 6G. Not a theme, not a skin over a newer iOS, not an emulator
+— the real root filesystem, running on the A8.
+
+This document is the staged plan and a living record. The boot framework
+(checkm8 → PongoOS → tethered `bootx`) is done; this is what rides on top.
+
+## The core problem
+
+iOS 6 userland is 32-bit (armv7/armv7s) and expects a 32-bit XNU: its own
+commpage address, syscall ABI, 4K pages, dyld shared cache layout, and
+code-signing rules. The iPod 6's lowest signable kernel is **iOS 8.4**
+(`xnu-2784.30.7 RELEASE_ARM64_T7000`), a 64-bit kernel built for iOS 8 userland.
+
+The A8 CPU runs AArch32 at EL0, so the armv7 binaries *can* execute. The work is
+making a signable arm64 kernel **host** them — the method
+[Skeuse](https://github.com/KiwiOnGit/Skeuse) proved on the A9 with iOS 10.2.1,
+redone here against the iOS 8.4 A8 kernel (Skeuse's iOS 10 patches do not apply:
+the A8 has no iOS 10, and the 8.4 kernel differs throughout).
+
+## Why iOS 8.4, not iOS 10
+
+Skeuse hosts iOS 6 on iOS 10.2.1 because that is the lowest arm64 kernel Apple
+shipped **for the A9**. Apple never shipped iOS 10 — or any arm64 kernel below
+iOS 8.4 — for the A8 iPod. So the host kernel here is iOS 8.4. That is an
+advantage in one way (closer in time to iOS 6, simpler userland expectations)
+and a cost in another (every patch is new; no existing A8 patch set exists).
+
+## Stages
+
+Each stage is independently testable on real hardware and leaves the previous
+one intact. "Done" means verified on the device, not just built.
+
+### 0. Framework — **done**
+checkm8, PongoOS, tethered boot, device detection, the CLI. A signed image
+boots through `n0ir boot`; PongoOS is scriptable through the client.
+
+### 1. Boot a stock image, tethered
+Prepare and `bootx` the stock iOS 8.4 kernelcache/DeviceTree for `iPod7,1` via
+checkm8, to prove the full chain end-to-end on the device (IMG4 stitching
+against the device APTicket, iBSS/iBEC patching). Output: `BootImages` the
+framework already knows how to send.
+
+### 2. Mount an iOS 6 root filesystem
+Lay down a real iOS 6.1.x armv7 root filesystem on a dedicated partition
+(leaving the stock OS untouched, as Skeuse does), and get the iOS 8.4 kernel to
+mount it. First patches: root device / `rd=`, filesystem mount, boot-args.
+
+### 3. Make the arm64 kernel host armv7 userland
+The heart of the project. Patch the iOS 8.4 `T7000` kernel for the iOS 6 ABI,
+one category at a time (the Skeuse patch families, re-derived for this kernel):
+
+- commpage address and contents (armv7 `0xFFFF0000` layout);
+- syscall argument shims where iOS 8 and iOS 6 differ;
+- code-signing / AMFI relaxation for the unsigned iOS 6 binaries;
+- dyld shared-cache mapping and page-size handling;
+- sandbox profile compatibility;
+- HID / multitouch, display (IOMobileFramebuffer), and power.
+
+Target milestone: `launchd` (PID 1) and then SpringBoard.
+
+### 4. Hardware
+Touch, display scaling, backlight, buttons, sensors, battery, audio — the A8's
+real drivers answered for iOS 6, in the Skeuse manner.
+
+### 5. Services and polish
+Only once the above boots: activation, networking, and the modern-service
+shims. Out of scope until SpringBoard is up.
+
+## What the framework hands this work
+
+`n0ir.boot.BootImages` is the seam. Stages 1–3 produce patched, stitched IMG4
+files; the framework sends them and runs `bootx`. PongoOS (`n0ir.pongo.Pongo`)
+is where a kernel-patch module is installed before boot, exactly as the A9 tools
+do it. Nothing in the framework needs to change as the bring-up advances — it
+only gains better images to boot.
+
+## Honest status
+
+Stage 0 is real and testable today. Stages 1–5 are a research project of the
+same order as Skeuse's A9 work, and no part of iOS 6 boots on the A8 yet. This
+file will track each stage as it is verified on hardware, with evidence.

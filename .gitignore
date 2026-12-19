@@ -1,0 +1,22 @@
+# Build / Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+
+# Device work: firmware, keys, boot artifacts (never commit Apple firmware)
+work/
+*.ipsw
+*.dmg
+*.im4p
+*.img4
+*.shsh
+*.shsh2
+*.bpatch
+*.raw
+
+# OS cruft
+.DS_Store
