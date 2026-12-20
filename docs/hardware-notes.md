@@ -108,3 +108,32 @@ NAND: `n0ir ramdisk --ipsw <8.4 ipsw> --im4m IM4M8 --payload ssh.tar.gz`. The
 payload ships with Legacy iOS Kit (`resources/sshrd/ssh.tar.gz`). Booting that
 (rd=md0) should reach the SSH ramdisk over USB — the first genuinely usable
 on-device boot.
+
+## Fourth attempt (Apple-exact compression) — the kernel BOOTS (verbose)
+
+Breakthrough. Booting `work/rd8_origkc` — identical to the failing chain except
+the kernelcache keeps Apple's **byte-exact original complzss** (decrypt in place,
+no pyimg4 recompression, unpatched) — produced **verbose boot text on screen**
+for the first time. Every prior attempt was a blank, pre-console hang.
+
+Conclusion: n0ir's complzss **recompression** (pyimg4 LZSS) was corrupting the
+kernelcache so the kernel died before console init. The earlier call that the
+12292-byte size difference was "benign" was wrong — iBoot/kernel did not accept
+our re-compressed stream. Apple's original stream boots.
+
+What was ruled out first (each on hardware): the three kernel patches (stock
+kernel also hung), the ramdisk, the DeviceTree content (now plaintext + correct
+n102 identity), the boot sequence (we do send -c devicetree / -c ramdisk /
+-c bootx), and the -v boot-args (verified embedded in iBEC).
+
+After the verbose boot the device showed an Apple logo + progress bar and then
+re-enumerated as normal mode (0x12aa, 40-char UDID serial) — i.e. the 8.4 kernel
+ran but the ramdisk userland did not fully come up, and the device reset and
+booted stock iOS 12.5 from NAND. No NAND was written (rd=md0 is RAM-only).
+
+Next:
+- Fix the complzss recompression so the PATCHED kernel boots too: use a faithful
+  encoder (n61-patcher / refract use `mkcomplzss`) or reproduce Apple's exact
+  format incl. the trailer — not pyimg4's LZSS.
+- Then characterise why the ramdisk userland didn't fully come up (kernel started
+  verbose, then reset): a later panic, SEP, or the SSH payload's auto-start.
