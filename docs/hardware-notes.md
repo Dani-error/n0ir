@@ -190,3 +190,31 @@ Fix: supply an **arm64** SSH ramdisk payload (static arm64 dropbear/sshd + arm64
 deps, as checkra1n/palera1n ramdisks use). rc.boot/injection are already correct;
 only the payload arch is wrong. A payload-arch check at inject time would catch
 this up front (possible n0ir hardening).
+
+## Fifth attempt (arm64 payload — SSH AUTHENTICATES, shell missing libiconv)
+
+With the arm64 payload (sshtars from github.com/verygenericname/sshtars):
+
+- ✅ checkm8 → pwned DFU → full boot chain accepted
+- ✅ 8.4 patched kernel boots (verbose text)
+- ✅ ramdisk mounts; userland comes up; usbmux confirms
+      Type=com.apple.mobile.restored, HardwareModel=N102AP
+- ✅ **port 22 open; dropbear completes SSH handshake (ECDSA)**
+- ✅ **authentication SUCCEEDS with root/alpine**
+- ❌ `/bin/sh` fails to load:
+      `dyld: Library not loaded: /usr/lib/libiconv.2.dylib`
+      `Referenced from: /bin/sh`
+      `Reason: image not found`
+
+So login reaches the shell exec — only the shell's dynamic library resolution
+fails. Root cause: sshtars ships `/usr/lib/libiconv.dylib` as a symlink to
+`libiconv.2.dylib` BUT NO `libiconv.2.dylib` file. On its usual target (iOS
+15-16 restore ramdisks) the target resolves via the dyld_shared_cache. The iOS
+8.4 restore ramdisk has an empty `/System/Library/Caches/com.apple.dyld/`, so
+the symlink dangles and nothing links against libiconv (sshtars' /bin/sh and
+/bin/bash both do; the stock 8.4 /bin/sh does too). This is a payload-vs-ramdisk
+compatibility gap; n0ir's boot chain is complete.
+
+Next: supply an **arm64 libiconv.2.dylib** compatible with iOS 8.4. The 8.4
+IPSW's main OS DMG (which n0ir can VFDecrypt via `n0ir rootfs`) carries the
+right one — extract it and ship it in the payload.
