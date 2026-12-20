@@ -91,12 +91,33 @@ Offline, before touching the device (`n0ir/rootfs.py`):
 - VFDecrypt the iOS 6 rootfs DMG (`048-2630-005.dmg`, encrcdsa v2) with its
   published RootFS key. n0ir does this in-process (pycryptodome), like the IMG4
   components — 512-byte AES-128-CBC chunks, per-chunk IV = HMAC-SHA1(chunk no).
-  The format handling is validated against the real 907 MB DMG and the cipher
-  against a synthetic round-trip; the iPod5,1 6.1.3 key is user-supplied
-  (`--key`), since n0ir vendors no firmware.
+  The iPod5,1 6.1.3 key is user-supplied (`--key`), since n0ir vendors no
+  firmware; the key is public (theapplewiki / ipsw.me), kept out of the tree.
 - mount it read-only on the Mac (`hdiutil`); stage onto the device over SSH.
-- `/etc/fstab` for the new slice layout and binary/dyld-cache questions are
-  stage 3 (and may be moot given 4K pages — to be measured).
+
+**Done (offline, verified).** The real IPSW was downloaded (md5
+`837a97b62bfa…`, matches ipsw.me), `048-2630-005.dmg` extracted, and
+`n0ir rootfs --dmg … --key …` decrypted the full 907 MB image in ~20 s. It
+mounts (`Apple_HFSX`) and is genuine **iPhone OS 6.1.3 / 10B329**. Arch checks:
+
+- `/usr/lib/dyld` → Mach-O dynamic linker **armv7** (`lipo -archs`: armv7)
+- `/sbin/launchd`, `/bin/launchctl` → **armv7**
+- system dylibs (libSystem, libobjc, libsystem_*) are not standalone files;
+  they live in `…/com.apple.dyld/dyld_shared_cache_armv7` (233 MB, "version 1
+  armv7") — a single pure-armv7 cache (no armv7s on this A5 device).
+
+Two consequences for stage 3:
+
+- The 16KB-page alignment wall that blocked the arm64 ramdisk SSH payload does
+  **not** apply here: iOS 6 armv7 is 4K-paged, and the 8.4 kernel runs 32-bit
+  processes 4K-paged too, so the cache and dylibs map without the A8 fixups.
+- Hosting iOS 6 userland therefore means getting its 4K armv7 `dyld` +
+  `dyld_shared_cache_armv7` to load under the patched 8.4 kernel — the ABI
+  gaps in `docs/stage3-abi.md` (pthread/TSD, commpage), not a page-size fight.
+
+The decrypted tree + the key live in scratch (`ios6_ipsw/`), never the repo.
+`/etc/fstab` for the new slice layout is a staging detail; the on-device write
+path (asr vs newfs_hfs+tar) still needs a live ramdisk boot to settle.
 
 The staged tree is written onto the target slice over SSH by `--stage`.
 
