@@ -92,6 +92,11 @@ def cbz_x(rt: int, off: int) -> int:
     return 0xB4000000 | ((imm19 & 0x7FFFF) << 5) | rt
 
 
+def ldr_w(rt: int, rn: int, imm: int) -> int:
+    """LDR Wt, [Xn, #imm]  (32-bit, unsigned scaled offset)."""
+    return 0xB9400000 | ((imm >> 2) << 10) | (rn << 5) | rt
+
+
 def movz(rd: int, imm16: int, shift: int = 0) -> int:
     """MOVZ Xd, #imm16, lsl #shift  (shift in {0,16,32,48})."""
     hw = (shift // 16) & 3

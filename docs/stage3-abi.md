@@ -52,14 +52,40 @@ symbols. Measured from `dyld`:
   `mov r3,#2; mov r12,#0x80000000; svc #0x80` — the ARM cthread-self / TSD-base
   path (`TPIDRURW`), not a kext call.
 
-So the open question is sharp and **measurable on hardware**: does the 8.4
-`com.apple.kec.pthread` kext still honour the legacy NULL-`pthread_init_data`
-form of syscall 366 (and the `0x80000000` TSD trap), or does it `EINVAL` /
-mis-parse iOS 6's call? The kext routes these (`"pthread kernel extension not
-loaded (function table is NULL)."`, `_pthread_kext_register`), so if it dropped
-the legacy path this is the first fault, and the patch is to restore legacy
-acceptance (or shim dyld's register call) — located by the kext's
-`bsdthread_register` entry and byte-asserted like the stage-2 patches.
+**Measured on the 8.4 side — the gap is real, and fixed.** The 8.4
+`bsdthread_register` BSD shim (the function that loads `pthread_functions` at
+`[0x2536a08]` and calls its `bsdthread_register` slot, `@ 0xffffff800237681c`)
+marshals **seven** uap fields into `x1..w7` before the call:
+
+```
+0xffffff8002376848  ldr w5, [x1, #0x20]   ; targetconc / pthread_init_data
+0xffffff800237684c  ldr w6, [x1, #0x28]   ; dispatchqueue_offset
+0xffffff8002376850  ldr w7, [x1, #0x30]   ; tsd_offset  <-- the 7th arg
+...
+0xffffff8002376860  blr x10               ; pthread_functions->bsdthread_register
+```
+
+iOS 6 issues the **6-arg** form (syscall 366 with no 7th arg; it sets TSD up
+itself via the `0x80000000` mach trap above), so `uap->tsd_offset` (uap+0x30) is
+never written — stack garbage — and the kernel would place TSD at a bogus
+offset. Skeuse hit exactly this on A9/iOS 10.2.1 and fixed it by forcing the
+7th arg to zero (`tools/patch_kernelcache_p28.py` #2:
+`ldr w7,[x9,#0x30]` → `mov w7,#0`).
+
+**Implemented** as `bsdthread_register_legacy` (`n0ir/kernel/patches.py`):
+rewrites `ldr w7,[x1,#0x30]` (`0xB9403027`) → `mov w7,#0` (`0x52800007`) at
+`0xffffff8002376850`, `stage=3`. The finder anchors on the unique
+`w5/w6/w7`-from-uap marshalling triple (a bare `ldr w7,[x1,#0x30]` occurs
+elsewhere in the kernel, so the triple — not that word — is the key) and
+byte-asserts the original. This stage-3 kernel hosts only iOS 6, so forcing
+`tsd_offset=0` for every caller is correct. Semantic proof (iOS 6 threads up
+cleanly) still waits on hardware.
+
+> Related, not yet done: Skeuse also patches `_bsdthread_create`'s
+> `PTHREAD_T_OFFSET` (`0x3000 → 0`) so the `pthread_t` sits at the top of a
+> kernel-allocated stack, where iOS 6 thread teardown expects it
+> (`patch_kernelcache_se.py` #19). That one is in the pthread **kext**, not this
+> BSD shim; finding its A8/8.4 site is the next pthread candidate.
 
 > The real startup `bsdthread_register` is issued by libSystem's initializer
 > (in `dyld_shared_cache_armv7`), not by dyld's own copy — but both use this

@@ -89,10 +89,20 @@ def _build():
               fx.RET)
     commpage_sites = (d + 0x04, d + 0x0C)
 
-    text = funcA + funcB + funcC + funcD
+    # Function E — bsdthread_register shim (stage 3): the unique w5/w6/w7 uap
+    # marshalling triple the finder keys on (ldr w5,[x1,#0x20]; ldr w6,[x1,#0x28];
+    # ldr w7,[x1,#0x30]). The w7 load is rewritten to `mov w7,#0`.
+    e = d + len(funcD)
+    funcE = w(fx.ldr_w(5, 1, 0x20),
+              fx.ldr_w(6, 1, 0x28),
+              fx.ldr_w(7, 1, 0x30),   # e+0x08  <- edit (tsd_offset=0)
+              fx.RET)
+    bsdthread_site = e + 0x08
+
+    text = funcA + funcB + funcC + funcD + funcE
     img = fx.build_macho([("__TEXT", TEXT, text), ("__DATA", DATA, blob)])
     return img, {"amfi": amfi_gate, "cs": cs_gate, "mount": mount_gate,
-                 "commpage": commpage_sites}
+                 "commpage": commpage_sites, "bsdthread": bsdthread_site}
 
 
 class TestPatchFinders(unittest.TestCase):
@@ -165,6 +175,27 @@ class TestPatchFinders(unittest.TestCase):
             off = KernelCache(self.img).va_to_off(va)
             self.assertEqual(out[off:off + 4], struct.pack("<I", fx.movk(1, 0x1000)))
         self.assertEqual(KernelPatcher(out).apply(max_stage=3), out)   # idempotent
+
+    def test_bsdthread_applied_stage3(self):
+        res = self._by_name(KernelPatcher(self.img).scan())
+        bt = res["bsdthread_register_legacy"]
+        self.assertEqual(bt.status, "applied")
+        self.assertEqual(bt.stage, 3)
+        self.assertEqual(len(bt.edits), 1)
+        e = bt.edits[0]
+        self.assertEqual(e.va, self.sites["bsdthread"])
+        self.assertEqual(e.old, fx.ldr_w(7, 1, 0x30))   # ldr w7,[x1,#0x30]
+        self.assertEqual(e.new, 0x52800007)             # mov w7,#0
+
+    def test_bsdthread_gated_and_applied_stage3(self):
+        kp = KernelPatcher(self.img)
+        kp.apply()                       # default max_stage=2
+        self.assertNotIn("bsdthread_register_legacy", kp.last_applied)
+        kp3 = KernelPatcher(self.img)
+        out = kp3.apply(max_stage=3)
+        self.assertIn("bsdthread_register_legacy", kp3.last_applied)
+        off = KernelCache(self.img).va_to_off(self.sites["bsdthread"])
+        self.assertEqual(out[off:off + 4], struct.pack("<I", 0x52800007))
 
     def test_missing_strings_not_found(self):
         # a kernel with code but none of the anchor strings

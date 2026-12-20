@@ -19,6 +19,7 @@ only on hardware — see AI_POLICY.md and docs/stage2-plan.md.
 """
 from __future__ import annotations
 
+import struct
 from dataclasses import dataclass, field
 
 from . import arm64
@@ -275,10 +276,52 @@ def commpage_base_32bit(kc: KernelCache) -> PatchResult:
                             "did not match; needs review")
 
 
+def bsdthread_register_legacy(kc: KernelCache) -> PatchResult:
+    """Stage 3: accept iOS 6's legacy 6-arg bsdthread_register (syscall 366).
+
+    XNU 2784's bsdthread_register takes 7 args; the 7th, tsd_offset, tells the
+    kernel where to place the thread's TSD. iOS 6 libSystem issues the pre-kext
+    6-arg form (it sets up TSD itself via a mach trap: `mov r12,#0x80000000;
+    svc #0x80`), so uap->tsd_offset (uap+0x30) is never written — it is stack
+    garbage, and the kernel would lay TSD at a bogus offset. The BSD shim
+    marshals the 7 uap fields into x1..w7 before calling through
+    pthread_functions->bsdthread_register:
+
+        ldr w5, [x1, #0x20]   ; 0xB9402025  targetconc / pthread_init_data
+        ldr w6, [x1, #0x28]   ; 0xB9402826  dispatchqueue_offset
+        ldr w7, [x1, #0x30]   ; 0xB9403027  tsd_offset  <-- the 7th arg
+        ...
+        blr  x10              ; pthread_functions->bsdthread_register(...)
+
+    Rewriting `ldr w7,[x1,#0x30]` to `mov w7,#0` (0x52800007) forces
+    tsd_offset = 0 — Skeuse's A9/iOS 10.2.1 fix (patch_kernelcache_p28.py #2),
+    redone here for the A8 iOS 8.4 kernel. The three consecutive w5/w6/w7 uap
+    loads are a unique signature in this kernel (a bare `ldr w7,[x1,#0x30]`
+    occurs elsewhere), so the finder cannot latch onto the wrong site. This
+    stage-3 kernel hosts only iOS 6, so forcing tsd_offset=0 for every caller is
+    correct — iOS 6 is its only pthread client.
+    """
+    name = "bsdthread_register_legacy"
+    desc = "accept iOS 6's legacy 6-arg bsdthread_register (tsd_offset=0)"
+    LDR_W7_X1_30 = 0xB9403027
+    MOV_W7_0 = 0x52800007
+    triple = struct.pack("<III", 0xB9402025, 0xB9402826, LDR_W7_X1_30)
+    for seg in arm64.exec_segments(kc):
+        blob = bytes(kc.data[seg.fileoff:seg.fileoff + seg.filesize])
+        idx = blob.find(triple)
+        if idx != -1 and idx % 4 == 0:
+            w7_va = seg.vmaddr + idx + 8   # the `ldr w7,[x1,#0x30]`
+            return PatchResult(name, "applied", desc, anchor_va=seg.vmaddr + idx,
+                               stage=3,
+                               edits=[Edit(w7_va, LDR_W7_X1_30, MOV_W7_0,
+                                           "ldr w7,[x1,#0x30] -> mov w7,#0 (tsd_offset=0)")])
+    return PatchResult(name, "not_found", desc, stage=3)
+
+
 # Order matters only for display. Stage 3 entries are gated out of the default
 # apply() by KernelPatcher.apply(max_stage=...); scan() always reports them.
 ALL_PATCHES = (amfi_get_out_of_my_way, cs_enforcement_disable, root_mount_rw,
-               commpage_base_32bit)
+               commpage_base_32bit, bsdthread_register_legacy)
 
 
 def scan(kc: KernelCache) -> list[PatchResult]:
