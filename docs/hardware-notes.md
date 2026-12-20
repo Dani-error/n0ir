@@ -162,3 +162,31 @@ Mach-O, and carries all three patches (a KernelPatcher re-scan finds nothing to
 apply). New tests in `tests/test_complzss.py` guard the layout and the no-bloat
 invariant. This is the chain to boot next — it should reach verbose like the
 stock-compression test, now WITH amfi/cs_enforcement/root_mount_rw active.
+
+## The patched kernel + ramdisk BOOT — sshd blocked by a 32-bit payload
+
+With the faithful complzss fix, the PATCHED chain (work/rd8) boots fully on
+hardware: verbose kernel log, then the ramdisk mounts and its userland comes up.
+The device sits in RESTORE MODE running `restored` (confirmed over usbmux:
+QueryType → Type=com.apple.mobile.restored, HardwareModel=N102AP). So the
+Apple-logo + idle progress bar is OUR ramdisk, not iOS 12 (force-reboot is what
+returns to iOS 12 from NAND). This is a successful ramdisk boot.
+
+No root shell yet, and the cause is pinned down: port 22 is refused (sshd not
+listening) while restored runs. `rc.boot` runs `/sbin/sshd` BEFORE restored, so
+sshd was reached but failed. Mounting the built ramdisk shows why:
+
+- ramdisk's own binaries (restored_external, asr, launchd): **arm64**
+- injected SSH payload (sshd, sh, bash, sftp-server): **32-bit ARMv7**
+
+Our kernel is 64-bit (A8/T7000); the 32-bit sshd can't load (no 32-bit dyld /
+libSystem on the arm64 ramdisk), so it dies instantly and rc.boot falls through
+to restored_external. Every SSH payload in scratch (Legacy iOS Kit sshrd
+ssh.tar.gz / ssh_old.tar.gz, jailbreak openssh.tar.gz, sshdeb.tar) is
+`iphoneos-arm` (32-bit) — none is arm64. n0ir does not vendor payloads
+(user-supplied), and we fed it the wrong-arch one.
+
+Fix: supply an **arm64** SSH ramdisk payload (static arm64 dropbear/sshd + arm64
+deps, as checkra1n/palera1n ramdisks use). rc.boot/injection are already correct;
+only the payload arch is wrong. A payload-arch check at inject time would catch
+this up front (possible n0ir hardening).
