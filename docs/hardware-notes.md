@@ -137,3 +137,28 @@ Next:
   format incl. the trailer — not pyimg4's LZSS.
 - Then characterise why the ramdisk userland didn't fully come up (kernel started
   verbose, then reset): a later panic, SEP, or the SSH payload's auto-start.
+
+## Fix: faithful complzss recompression (the patched kernel now matches Apple)
+
+Root-caused and fixed the recompression. The bug was in how the kernelcache was
+decompressed and recompressed, not in the lzss encoder:
+
+- `_decrypt_local` let pyimg4's `decompress()` APPEND Apple's 12292-byte trailer
+  to the Mach-O, so we recompressed 19689476 bytes with `decomp_len=19689476`.
+- Apple's layout is: 0x180 header, lzss stream (comp_len), then the trailer —
+  with `decomp_len` = the Mach-O size alone (19677184). iBoot/the kernel will not
+  boot the bloated form; the byte-exact form boots (verbose), which is how we
+  found this.
+
+`n0ir/images.py` now owns the kernel path faithfully (`_prep_kernel` +
+`_decrypt_kernel_payload`, with `_split_complzss` / `_build_complzss`):
+decrypt → split into clean Mach-O + trailer → (patch) → recompress the clean
+Mach-O → re-append the trailer → `decomp_len` = Mach-O size. pyimg4's lzss stream
+is Apple-decodable (img4 round-trips it), so the encoder is kept.
+
+Verified offline: the rebuilt PATCHED `work/rd8/kernelcache.img4` decompresses
+(via img4, iBoot's decompressor) to exactly 19677184 bytes, is a valid arm64
+Mach-O, and carries all three patches (a KernelPatcher re-scan finds nothing to
+apply). New tests in `tests/test_complzss.py` guard the layout and the no-bloat
+invariant. This is the chain to boot next — it should reach verbose like the
+stock-compression test, now WITH amfi/cs_enforcement/root_mount_rw active.

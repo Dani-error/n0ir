@@ -170,66 +170,72 @@ class Preparer:
 
     # -------------------------------------------------------------- kernel
     def _prep_kernel(self, patch: bool) -> str:
+        """Decrypt, optionally patch, and re-compress the kernelcache as a
+        PLAINTEXT complzss IM4P (rkrn), reproducing Apple's exact complzss layout.
+
+        The whole chain ships plaintext, so iBEC never GID-decrypts a component
+        and we never rely on img4's stitch to carry a keybag (it drops them — see
+        _prep_devicetree). The kernelcache MUST keep Apple's complzss format
+        faithfully: a clean decomp_len (the Mach-O alone) followed by Apple's
+        trailer, *after* the lzss stream. Folding the trailer into the stream (a
+        larger decomp_len, which pyimg4's own compress does) yields a kernel that
+        dies before console init — that was the whole early-hang bug; Apple's
+        exact layout boots (verbose). patch=False boots the stock kernel.
+        """
         im4p = self._src(firmware.KERNELCACHE)
         out = os.path.join(self.work, "kernelcache.img4")
         im4m = os.path.join(self.work, "IM4M")
-        # Always decrypt, (optionally) patch, re-compress to a complzss IM4P, and
-        # stitch a PLAINTEXT kernelcache. The whole chain ships plaintext, so
-        # iBEC never GID-decrypts a component and we never rely on img4's stitch
-        # to carry a keybag (it drops them — see _prep_devicetree). iBoot expects
-        # the kernelcache complzss-compressed; a raw Mach-O is not loaded, which
-        # is why bootx did not hand off on the first attempt. patch=False boots
-        # the stock (unpatched) kernel, for bring-up isolation.
-        raw = os.path.join(self.work, "kernelcache.raw")
-        staged = os.path.join(self.work, "kernelcache.patched")
         im4p_out = os.path.join(self.work, "kernelcache.im4p")
-        self._decrypt(firmware.KERNELCACHE, im4p, raw)
+        if self.plan.dry_run:
+            console.info(f"{console.GREY}$ (decrypt kernelcache, "
+                         f"{'patch, ' if patch else ''}re-compress complzss "
+                         f"with Apple trailer){console.RESET}")
+            self.plan.commands.append("prepare kernelcache (complzss, in-process)")
+            self.plan.run("img4", ["-i", im4p, "-o", out, "-M", im4m, "-T", "rkrn"],
+                          desc=f"stitching {'patched' if patch else 'stock'} kernelcache")
+            return out
+        if not _have_pyimg4():
+            raise N0irError(
+                "preparing the kernelcache needs the [img4] extra (pyimg4); "
+                "install it with: pip install -e '.[img4]'"
+            )
+        import pyimg4
+        payload = self._decrypt_kernel_payload(im4p)
+        kernel, trailer = _split_complzss(payload)
         if patch:
-            self._py_patch_kernel(raw, staged)
-        else:
-            staged = raw
-        self._compress_kernel(staged, im4p_out)
+            from .kernel import KernelPatcher
+            console.info("· patching kernelcache (n0ir kernel patcher)")
+            kp = KernelPatcher(kernel)
+            kernel = kp.apply()
+            console.info(f"  applied: {', '.join(kp.last_applied) or 'none'}")
+        new_payload = _build_complzss(kernel, trailer)
+        console.info("· re-compressed kernelcache "
+                     "(complzss, Apple layout: clean decomp_len + trailer)")
+        kobj = pyimg4.IM4P(fourcc="rkrn", payload=new_payload)
+        with open(im4p_out, "wb") as f:
+            f.write(kobj.output())
         self.plan.run("img4", ["-i", im4p_out, "-o", out, "-M", im4m, "-T", "rkrn"],
                       desc=f"stitching {'patched' if patch else 'stock'} kernelcache")
         return out
 
-    def _compress_kernel(self, patched_path: str, im4p_out: str) -> None:
-        """Re-compress the patched kernelcache into a complzss IM4P (rkrn).
+    def _decrypt_kernel_payload(self, im4p_path: str) -> bytes:
+        """Return the decrypted kernelcache payload, still complzss-compressed.
 
-        The stock kernelcache ships complzss-compressed inside its IM4P; iBoot
-        relies on that. We decompress to patch, so we must recompress before
-        stitching — otherwise iBoot gets a raw Mach-O and bootx fails silently.
+        Uses the known build key in-process (pyimg4) when available; otherwise
+        falls back to on-device decryption via gaster (needs pwned DFU).
         """
-        if self.plan.dry_run:
-            console.info(f"{console.GREY}$ (recompress patched kernelcache -> complzss IM4P){console.RESET}")
-            self.plan.commands.append("recompress kernelcache (complzss, in-process)")
-            return
-        if not _have_pyimg4():
-            raise N0irError(
-                "re-compressing the patched kernelcache needs the [img4] extra "
-                "(pyimg4); install it with: pip install -e '.[img4]'"
+        kp = keys.key_for(self.build_version, firmware.KERNELCACHE)
+        if kp is not None and _have_pyimg4():
+            import pyimg4
+            im4p = pyimg4.IM4P(open(im4p_path, "rb").read())
+            im4p.payload.decrypt(
+                pyimg4.Keybag(iv=bytes.fromhex(kp.iv), key=bytes.fromhex(kp.key))
             )
-        import pyimg4
-        im4p = pyimg4.IM4P(fourcc="rkrn", payload=open(patched_path, "rb").read())
-        im4p.payload.compress(pyimg4.Compression.LZSS)
-        with open(im4p_out, "wb") as f:
-            f.write(im4p.output())
-        console.info("· recompressed kernelcache (complzss)")
-
-    def _py_patch_kernel(self, raw_path: str, out_path: str) -> None:
-        """Apply n0ir's in-Python kernel patches (see n0ir.kernel)."""
-        from .kernel import KernelPatcher
-        if self.plan.dry_run:
-            console.info(f"{console.GREY}$ (n0ir kernel patcher: scan + apply AMFI etc.){console.RESET}")
-            self.plan.commands.append("n0ir kernel patch (in-process)")
-            return
-        console.info("· patching kernelcache (n0ir kernel patcher)")
-        kp = KernelPatcher(open(raw_path, "rb").read())
-        data = kp.apply()
-        with open(out_path, "wb") as f:
-            f.write(data)
-        applied = ", ".join(kp.last_applied) or "none"
-        console.info(f"  applied: {applied}")
+            return bytes(im4p.payload.output().data)
+        tmp = os.path.join(self.work, "kernelcache.complzss")
+        self.plan.run("gaster", ["decrypt", im4p_path, tmp],
+                      desc="decrypting kernelcache (on device)")
+        return open(tmp, "rb").read()
 
     # -------------------------------------------------------------- build
     def core_chain(self, ticket: str, *, boot_args: str, patch_kernel: bool,
@@ -268,6 +274,42 @@ def _have_pyimg4() -> bool:
         return True
     except ImportError:
         return False
+
+
+def _split_complzss(payload: bytes):
+    """Split an Apple complzss kernelcache payload into (kernel, trailer).
+
+    Layout: a 0x180 header, the lzss stream (comp_len bytes), then a trailer.
+    Decompress exactly decomp_len bytes (the Mach-O); the trailer is kept verbatim
+    and re-appended on re-compression so decomp_len stays the Mach-O size.
+    """
+    import struct
+    import lzss
+    if payload[:8] != b"complzss":
+        raise N0irError("kernelcache payload is not complzss-compressed")
+    _adler, dlen, clen, _ver = struct.unpack(">IIII", payload[8:24])
+    kernel = lzss.decompress(payload[0x180:0x180 + clen])[:dlen]
+    if len(kernel) != dlen:
+        raise N0irError(f"complzss decompressed {len(kernel)} bytes, expected {dlen}")
+    trailer = payload[0x180 + clen:]
+    return kernel, trailer
+
+
+def _build_complzss(kernel: bytes, trailer: bytes) -> bytes:
+    """Compress a kernel Mach-O into Apple's complzss layout, re-appending the
+    trailer after the lzss stream. decomp_len is the Mach-O size (not the bloated
+    size pyimg4 produces by folding the trailer into the stream)."""
+    import struct
+    import lzss
+    from zlib import adler32
+    stream = lzss.compress(kernel)
+    header = bytearray(b"complzss")
+    header += adler32(kernel).to_bytes(4, "big")   # over the Mach-O only
+    header += len(kernel).to_bytes(4, "big")       # decomp_len
+    header += len(stream).to_bytes(4, "big")       # comp_len (stream, not trailer)
+    header += (1).to_bytes(4, "big")               # version
+    header += bytes(0x180 - len(header))           # pad to the 0x180 stream offset
+    return bytes(header) + stream + trailer
 
 
 def _decrypt_local(im4p_path: str, out_path: str, iv_hex: str, key_hex: str) -> None:
