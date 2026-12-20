@@ -75,12 +75,33 @@ fields at `+0x40…+0x64`. These are hard-wired (`movw`/`movt` immediates), so t
 VAs for a 32-bit process, or every commpage reader (time, spinlocks, the
 `memcpy`/`bcopy` variant selector, pthread fields) gets garbage or faults.
 
-The ARM 32-bit commpage **base moved across XNU versions**, so this is a prime
-early break. Next measurement: find the 8.4 kernel's 32-bit commpage base and
-field offsets (via the commpage init at `0xffffff800203ae54` / `"commpage
-cpus==0"` xref) and compare to iOS 6's `0xFFFF1000`+`0x40`. If they differ, the
-fix is a kernel patch to map the 32-bit commpage where iOS 6 reads it (or to
-match the field layout) — again byte-asserted.
+**Measured — the bases do not match (leading first-fault).** The 8.4 commpage
+init (the function ending at the `"commpage cpus==0"` panic `0xffffff8002476086`)
+maps two commpages through one helper (`bl 0xffffff80020c96bc`): the 64-bit one
+first, then the 32-bit one with its user base in `x1`:
+
+```
+0xffffff800203ada4  mov  x1, #0xffff0000
+0xffffff800203ada8  movk x1, #0x4000      ; x1 = 0xFFFF4000  (32-bit commpage base)
+0xffffff800203adc0  bl   0xffffff80020c96bc ; map it
+```
+
+So **iOS 8.4 maps the 32-bit ARM commpage at `0xFFFF4000`** — and a full static
+sweep of the kernel finds *no* mapping at `0xFFFF1000`. **iOS 6 reads the
+commpage at `0xFFFF1000`** (measured above). That is a hard **12 KB base
+mismatch**: every iOS 6 commpage read (`___commpage_gettimeofday` and the
+inlined time/spinlock/`memcpy`-selector/pthread readers) dereferences
+`0xFFFF104x`, which is unmapped under the 8.4 kernel → fault, very early and
+pervasive. This is the strongest first-fault candidate found.
+
+The fix is small and byte-assertable: our only 32-bit userland *is* iOS 6
+(the ramdisk/userland that runs the 8.4 kernel's own 32-bit ABI is arm64), so
+patch the base constant `0xFFFF4000 → 0xFFFF1000` at `0x203ada8`/`0x203adcc`
+(`movk x1,#0x4000 → movk x1,#0x1000`), or add a second map call so both bases
+resolve. Still to measure before landing it: that the 8.4 commpage **field
+offsets** (where it writes timebase/mult/shift) match iOS 6's `+0x40…+0x64` — if
+they also moved, the patch must relocate fields too, not just the base. This is
+the next concrete step and the first stage-3 kernel patch candidate.
 
 ### 3. Mach / BSD syscall ABI
 Mostly stable from 6 → 8.4, but audit the traps iOS 6 uses that changed or were
