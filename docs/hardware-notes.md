@@ -277,3 +277,45 @@ map in the running ramdisk. That path currently uses SSH too, so the libiconv
 issue blocks it as well — but the fix is bounded (statically-linked tools / a
 shell that only depends on libSystem.B.dylib, which does ship on the restore
 ramdisk), and `restored` is an alternative channel if SSH isn't practical.
+
+## Stage 2.1 fully closed: root shell on the real device
+
+Wrote a minimal arm64 shell (`tools/n0ir_sh.c`, libSystem-only, 16KB-aligned,
+~50KB) and swapped it in as `/bin/sh` on the ramdisk. Over SSH we now get:
+
+```
+# /usr/bin/uname -a
+Darwin localhost 14.0.0 Darwin Kernel Version 14.0.0: Wed Jun 24 00:50:03 PDT 2015;
+root:xnu-2784.30.7~30/RELEASE_ARM64_T7000 iPod7,1
+# /usr/bin/id
+uid=0(root) gid=0(wheel) groups=0,1,2,3,4,5,8,9,20,29,80
+```
+
+That is the patched iOS 8.4 arm64 kernel running on the iPod7,1, as root,
+serving a tethered SSH shell over USB — stages 1 and 2.1 of the plan, verified.
+
+Available on-ramdisk tools (relevant to stage 2):
+- `/sbin/newfs_hfs`, `/sbin/mount_hfs`, `/sbin/fsck_hfs`, `/sbin/mount`,
+  `/sbin/umount`, `/sbin/apfs_deletefs` — HFS+/partition filesystem ops
+- `/usr/sbin/asr` — Apple Software Restore (entitled; usage prints)
+- `/usr/sbin/ioreg`, `/usr/sbin/nvram`, `/usr/sbin/sysctl` — info / config
+- `/bin/launchctl`, `/bin/dd`, `/bin/cp`, `/bin/ls`, `/bin/chmod`, `/bin/chown`
+
+Plan-level findings for stage 2.2:
+
+- Raw `/dev/disk0` access from sshtars tools (fdisk, gptfdisk, hfs_resize) is
+  refused: `"Operation not permitted"`. iOS requires an entitlement for direct
+  block-device access. ASR has it; sshtars binaries don't. A ramdisk repack
+  with entitlements injected into fdisk is feasible but larger-scope.
+- Many sshtars utilities (grep, bash, etc.) still hit the libiconv/16KB wall
+  even when `/bin/sh` is fixed. They're not needed for stage 2.2/2.3, but the
+  payload could be slimmed to just the entitled restore tools + n0ir_sh.
+- `mount -u -w /` fails with EBUSY on `/dev/md0` — expected for a RAM-backed
+  root; root_mount_rw targets the kernel auth gauntlet, not the md0 busy hold.
+  Not a stage-2 blocker since staging writes a different slice via asr.
+
+Next per the plan (stage 2.2/2.3):
+- Rework `n0ir rootfs --probe` to use `ioreg -c IOMedia -k Content` instead of
+  `diskutil`/`/proc/partitions` (neither exists on an 8.4 restore ramdisk).
+- For writes, drive `asr restore --source <decrypted-dmg> --target <node>`
+  from the host side, via SSH on this ramdisk.
