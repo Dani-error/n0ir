@@ -169,9 +169,15 @@ class Preparer:
         return out
 
     # -------------------------------------------------------------- kernel
-    def _prep_kernel(self, patch: bool) -> str:
+    def _prep_kernel(self, patch: bool, max_stage: int = 2) -> str:
         """Decrypt, optionally patch, and re-compress the kernelcache as a
         PLAINTEXT complzss IM4P (rkrn), reproducing Apple's exact complzss layout.
+
+        `max_stage` selects how far the patcher goes when `patch` is set: 2 (the
+        default) applies only the stage-2 boot/mount relaxations — the known-good
+        SSH-ramdisk kernel — while 3 also applies the stage-3 iOS 6 ABI patches
+        (e.g. the 32-bit commpage rebase). Only an iOS-6-targeted build should
+        pass 3; the arm64 SSH ramdisk never needs it.
 
         The whole chain ships plaintext, so iBEC never GID-decrypts a component
         and we never rely on img4's stitch to carry a keybag (it drops them — see
@@ -206,8 +212,9 @@ class Preparer:
             from .kernel import KernelPatcher
             console.info("· patching kernelcache (n0ir kernel patcher)")
             kp = KernelPatcher(kernel)
-            kernel = kp.apply()
-            console.info(f"  applied: {', '.join(kp.last_applied) or 'none'}")
+            kernel = kp.apply(max_stage=max_stage)
+            console.info(f"  applied (stage<={max_stage}): "
+                         f"{', '.join(kp.last_applied) or 'none'}")
         new_payload = _build_complzss(kernel, trailer)
         console.info("· re-compressed kernelcache "
                      "(complzss, Apple layout: clean decomp_len + trailer)")
@@ -239,24 +246,29 @@ class Preparer:
 
     # -------------------------------------------------------------- build
     def core_chain(self, ticket: str, *, boot_args: str, patch_kernel: bool,
+                   kernel_max_stage: int = 2,
                    allow_chip_mismatch: bool = False) -> BootImages:
         """Build the four core images (iBSS, iBEC, DeviceTree, kernelcache).
 
         Shared by the stock boot (`build`) and the SSH ramdisk, which only
-        differ in boot-args and whether a ramdisk is attached.
+        differ in boot-args and whether a ramdisk is attached. `kernel_max_stage`
+        is forwarded to the patcher (2 = stage-2 boot patches; 3 = also the
+        stage-3 iOS 6 ABI patches).
         """
         self.apticket(ticket, allow_chip_mismatch=allow_chip_mismatch)
         return BootImages(
             ibss=self._prep_iboot(firmware.IBSS, "ibss", "iBSS.img4", None),
             ibec=self._prep_iboot(firmware.IBEC, "ibec", "iBEC.img4", boot_args),
             devicetree=self._prep_devicetree(),
-            kernelcache=self._prep_kernel(patch_kernel),
+            kernelcache=self._prep_kernel(patch_kernel, max_stage=kernel_max_stage),
         )
 
     def build(self, ticket: str, *, boot_args: str = STOCK_BOOT_ARGS,
-              patch_kernel: bool = False, allow_chip_mismatch: bool = False) -> BootImages:
+              patch_kernel: bool = False, kernel_max_stage: int = 2,
+              allow_chip_mismatch: bool = False) -> BootImages:
         console.step(f"Preparing boot chain ({self.target.product_type}, build {self.build_version})")
         images = self.core_chain(ticket, boot_args=boot_args, patch_kernel=patch_kernel,
+                                 kernel_max_stage=kernel_max_stage,
                                  allow_chip_mismatch=allow_chip_mismatch)
         if not self.plan.dry_run:
             images.validate()

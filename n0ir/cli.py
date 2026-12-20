@@ -130,10 +130,14 @@ def cmd_prepare(args) -> int:
     fw = firmware.Firmware(args.ipsw)
     target = _resolve_target(fw)
     prep = images.Preparer(fw, target, workdir=args.out, dry_run=args.dry_run)
+    # --ios6 builds a stage-3 iOS 6 host kernel and implies kernel patching.
+    patch_kernel = args.patch_kernel or args.ios6
+    kernel_max_stage = 3 if args.ios6 else 2
     built = prep.build(
         _ticket(args),
         boot_args=args.boot_args,
-        patch_kernel=args.patch_kernel,
+        patch_kernel=patch_kernel,
+        kernel_max_stage=kernel_max_stage,
         allow_chip_mismatch=args.allow_chip_mismatch,
     )
     if args.dry_run:
@@ -315,6 +319,9 @@ def build_parser() -> argparse.ArgumentParser:
                     help=f"kernel boot-args (default: {images.STOCK_BOOT_ARGS!r})")
     pr.add_argument("--patch-kernel", action="store_true",
                     help="patch the kernelcache (AMFI); off for a stock stage-1 boot")
+    pr.add_argument("--ios6", action="store_true",
+                    help="build an iOS 6 host kernel: also apply the stage-3 iOS 6 "
+                         "ABI patches (implies --patch-kernel); see docs/stage3-abi.md")
     pr.add_argument("--boot", action="store_true", help="send the chain to the device after building")
     pr.add_argument("--dry-run", action="store_true", help="print the commands without running them")
     pr.set_defaults(func=cmd_prepare)

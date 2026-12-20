@@ -167,7 +167,24 @@ added: the pthread traps above, `kdebug`, `__mac_syscall`, and any
 Already relaxed by the stage-2 patches (`amfi_get_out_of_my_way`,
 `cs_enforcement_disable`) so unsigned iOS 6 binaries load.
 
-## How stage 3 gets built (next, on hardware)
+## How stage 3 gets built
+
+A stage-3 kernel is produced by the normal boot-chain builder, now that the
+patcher can be driven past stage 2:
+
+```
+n0ir prepare --ios6 --ipsw <8.4 IPSW> --im4m <IM4M8> --out <dir>
+```
+
+`--ios6` implies `--patch-kernel` and sets the patcher to `max_stage=3`, so the
+chain carries the stage-2 relaxations **and** the stage-3 iOS 6 ABI patches
+(`commpage_base_32bit` today). A plain `--patch-kernel` build stays `max_stage=2`
+— the known-good SSH-ramdisk kernel is never changed by an unproven stage-3
+edit. Verified end-to-end against the real 8.4 kernelcache: `--ios6` reports
+`applied (stage<=3): …, commpage_base_32bit`, the default reports only the three
+stage-2 patches. (CLI wiring covered by `tests/test_cli_prepare.py`.)
+
+### Proving / extending it on hardware
 
 1. Boot the stage-2 SSH ramdisk, stage the iOS 6 rootfs (stage 2.2/2.3).
 2. `chroot`/exec a **static** armv7 iOS 6 test binary first (no dyld), then the
