@@ -7,10 +7,12 @@ Regression: PongoOS advertises the same CPID/BDID/ECID serial as DFU, so a
 device in PongoOS must be identified (not reported as 'unknown'). This serial
 format is the one a real iPod touch 6G returned in PongoOS.
 """
+import subprocess
 import unittest
+from unittest import mock
 
+from n0ir import device, targets
 from n0ir.device import _identify, _parse_serial, Mode
-from n0ir import targets
 
 # Verbatim from the real iPod7,1 in pwned DFU after `gaster pwn`.
 PWNED_DFU_SERIAL = ("CPID:7000 CPRV:11 CPFM:03 SCEP:01 BDID:10 "
@@ -62,6 +64,50 @@ class TestPwndParsing(unittest.TestCase):
     def test_pwned_serial_still_identifies_chip(self):
         d = _identify(Mode.PWNED_DFU, PWNED_DFU_SERIAL)
         self.assertIs(d.target, targets.IPOD_TOUCH_6)
+
+
+class TestNormalModeIdentification(unittest.TestCase):
+    @mock.patch.object(device.usb, "enumerate_apple", return_value=[(0x1234, "usb-serial")])
+    @mock.patch.object(device.toolchain, "find", return_value="/usr/bin/ideviceinfo")
+    @mock.patch.object(device.subprocess, "run")
+    def test_detect_reads_product_type(self, run, _find, _enumerate):
+        run.return_value = subprocess.CompletedProcess(
+            ["ideviceinfo"], 0, stdout="iPod7,1\n", stderr="",
+        )
+
+        d = device.detect()
+
+        self.assertEqual(d.mode, Mode.NORMAL)
+        self.assertEqual(d.product_type, "iPod7,1")
+        self.assertIs(d.target, targets.IPOD_TOUCH_6)
+        self.assertEqual(d.describe(), "iPod7,1 in normal (booted iOS)")
+        run.assert_called_once_with(
+            ["/usr/bin/ideviceinfo", "-k", "ProductType"],
+            capture_output=True, text=True, timeout=5, check=False,
+        )
+
+    @mock.patch.object(device.usb, "enumerate_apple", return_value=[(0x1234, "usb-serial")])
+    @mock.patch.object(device.toolchain, "find", return_value=None)
+    def test_missing_ideviceinfo_explains_how_to_enable_model_detection(self, _find, _enumerate):
+        d = device.detect()
+
+        self.assertEqual(d.mode, Mode.NORMAL)
+        self.assertIsNone(d.target)
+        self.assertIn("libimobiledevice", d.identity_warning)
+
+    @mock.patch.object(device.usb, "enumerate_apple", return_value=[(0x1234, "usb-serial")])
+    @mock.patch.object(device.toolchain, "find", return_value="/usr/bin/ideviceinfo")
+    @mock.patch.object(device.subprocess, "run")
+    def test_unlisted_product_type_is_still_reported(self, run, _find, _enumerate):
+        run.return_value = subprocess.CompletedProcess(
+            ["ideviceinfo"], 0, stdout="iPhone99,1\n", stderr="",
+        )
+
+        d = device.detect()
+
+        self.assertEqual(d.product_type, "iPhone99,1")
+        self.assertIsNone(d.target)
+        self.assertEqual(d.describe(), "iPhone99,1 in normal (booted iOS)")
 
 
 if __name__ == "__main__":

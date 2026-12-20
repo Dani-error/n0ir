@@ -37,12 +37,16 @@ def cmd_info(_args) -> int:
         console.info("Plug the iPod in; use `n0ir dfu` to enter DFU mode.")
         return 1
 
-    name = dev.target.name if dev.target else "unknown device"
+    name = dev.target.name if dev.target else dev.product_type or "unknown device"
     console.field("device", name)
     if dev.target:
         console.field("model", f"{dev.target.product_type} ({dev.target.board})")
         console.field("soc", dev.target.soc)
+    elif dev.product_type:
+        console.field("model", dev.product_type)
     console.field("mode", dev.mode.value)
+    if dev.identity_warning:
+        console.warn(dev.identity_warning)
     if dev.cpid is not None:
         console.field("cpid", f"{dev.cpid:#06x}")
     if dev.ecid:
@@ -61,7 +65,7 @@ def cmd_info(_args) -> int:
 def cmd_doctor(_args) -> int:
     console.step("Toolchain")
     ok = True
-    for name in ("gaster", "irecovery", "img4"):
+    for name in ("gaster", "irecovery", "img4", "ideviceinfo"):
         path = toolchain.find(name, required=False)
         if path:
             console.ok(f"{name:<10} {console.GREY}{path}{console.RESET}")

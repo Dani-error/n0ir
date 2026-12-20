@@ -30,6 +30,7 @@ Requires Python 3.9+, and these tools on your system:
 | **gaster** | checkm8 exploit + IMG4 decrypt | build from [0x7ff/gaster](https://github.com/0x7ff/gaster) |
 | **irecovery** | send images/commands over USB | `brew install libirecovery` / `apt install libirecovery-common` |
 | **libusb** | talk to PongoOS | `brew install libusb` / `apt install libusb-1.0-0` |
+| **ideviceinfo** | identify a device in normal (booted iOS) mode | `brew install libimobiledevice` / `apt install libimobiledevice-utils` |
 | **img4** *(for bring-up)* | stitch IMG4 files | [xerub/img4lib](https://github.com/xerub/img4lib) |
 
 ```bash

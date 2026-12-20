@@ -68,6 +68,11 @@ TOOLS = {
         "tunnels the device's SSH port over USB (usbmux)",
         "brew install libusbmuxd (macOS) / apt install libusbmuxd-tools (Linux)",
     ),
+    "ideviceinfo": Tool(
+        "ideviceinfo", "N0IR_IDEVICEINFO",
+        "reads device identity from booted iOS over Lockdown/usbmux",
+        "brew install libimobiledevice (macOS) / apt install libimobiledevice-utils (Linux)",
+    ),
 }
 
 

@@ -3,19 +3,21 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Detecting the connected device and reading its identity.
 
-A device is identified entirely from USB: the product id gives the mode
-(DFU / Recovery / PongoOS), and the serial string carries the Apple identity
-fields (CPID, BDID, MODEL, ECID, SRTG). We parse those ourselves so detection
-works before any external tool is involved and without shelling out.
+The product id gives the mode (DFU / Recovery / PongoOS), and boot-mode serials
+carry the Apple identity fields (CPID, BDID, MODEL, ECID, SRTG). A device in
+normal iOS mode instead needs Lockdown/usbmux to provide its ProductType,
+queried through ideviceinfo.
 """
 from __future__ import annotations
 
 import re
+import subprocess
 from dataclasses import dataclass
 from enum import Enum
 
 from . import usb
-from .targets import Target, by_chip
+from . import toolchain
+from .targets import Target, by_chip, by_product_type
 
 
 class Mode(Enum):
@@ -39,6 +41,8 @@ class Device:
     ecid: str | None = None
     srtg: str | None = None       # boot stage banner, e.g. iBoot-2261.30.37
     model: str | None = None      # board, e.g. N102AP
+    product_type: str | None = None
+    identity_warning: str | None = None
     raw: str = ""
 
     @property
@@ -48,7 +52,7 @@ class Device:
     def describe(self) -> str:
         if self.mode is Mode.NONE:
             return "no device connected"
-        t = self.target.product_type if self.target else "unknown device"
+        t = self.target.product_type if self.target else self.product_type or "unknown device"
         return f"{t} in {self.mode.value}"
 
 
@@ -72,6 +76,38 @@ def _identify(mode: Mode, serial: str) -> Device:
         mode=mode, target=target, cpid=cpid, bdid=bdid,
         ecid=fields.get("ECID"), srtg=fields.get("SRTG"),
         model=fields.get("MODEL"), raw=serial,
+    )
+
+
+def _identify_normal(serial: str) -> Device:
+    """Read the product type from a booted iOS device over Lockdown/usbmux."""
+    ideviceinfo = toolchain.find("ideviceinfo", required=False)
+    if ideviceinfo is None:
+        return Device(
+            Mode.NORMAL, raw=serial,
+            identity_warning="install libimobiledevice to read the model in normal iOS mode "
+                             "(brew install libimobiledevice / "
+                             "apt install libimobiledevice-utils)",
+        )
+
+    try:
+        result = subprocess.run(
+            [ideviceinfo, "-k", "ProductType"],
+            capture_output=True, text=True, timeout=5, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return Device(Mode.NORMAL, raw=serial,
+                      identity_warning=f"could not query the iOS device model: {exc}")
+
+    product_type = result.stdout.strip() if result.returncode == 0 else ""
+    if not product_type:
+        detail = result.stderr.strip() or "ideviceinfo returned no ProductType"
+        return Device(Mode.NORMAL, raw=serial,
+                      identity_warning=f"could not read the iOS device model: {detail}")
+
+    return Device(
+        Mode.NORMAL, target=by_product_type(product_type),
+        product_type=product_type, raw=serial,
     )
 
 
@@ -106,7 +142,7 @@ def detect() -> Device:
         return _identify(mode, serial)
 
     # Apple device present but booted into iOS (no recognisable boot-mode PID).
-    return Device(Mode.NORMAL, raw=devices[0][1])
+    return _identify_normal(devices[0][1])
 
 
 def wait_for(mode: Mode, *, timeout: float = 30.0, poll: float = 0.5) -> Device:
