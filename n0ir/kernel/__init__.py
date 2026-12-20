@@ -35,15 +35,19 @@ class KernelPatcher:
         """Locate every known patch site, without writing anything."""
         return _scan(self.kc)
 
-    def apply(self, *, names: set[str] | None = None) -> bytes:
+    def apply(self, *, names: set[str] | None = None, max_stage: int = 2) -> bytes:
         """Apply the patches whose edits are resolved. Returns patched bytes.
 
         Only patches with status 'applied' are written; each edit asserts its
-        original word first. `names` restricts to a subset.
+        original word first. `names` restricts to a subset. `max_stage` gates by
+        stage (default 2): stage-3 iOS 6 ABI patches are opt-in so the known-good
+        stage-2 ramdisk boot is never altered by unproven stage-3 edits.
         """
         applied: list[str] = []
         for result in self.scan():
             if result.status != "applied":
+                continue
+            if result.stage > max_stage:
                 continue
             if names is not None and result.name not in names:
                 continue

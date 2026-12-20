@@ -92,6 +92,18 @@ def cbz_x(rt: int, off: int) -> int:
     return 0xB4000000 | ((imm19 & 0x7FFFF) << 5) | rt
 
 
+def movz(rd: int, imm16: int, shift: int = 0) -> int:
+    """MOVZ Xd, #imm16, lsl #shift  (shift in {0,16,32,48})."""
+    hw = (shift // 16) & 3
+    return 0xD2800000 | (hw << 21) | ((imm16 & 0xFFFF) << 5) | rd
+
+
+def movk(rd: int, imm16: int, shift: int = 0) -> int:
+    """MOVK Xd, #imm16, lsl #shift  (shift in {0,16,32,48})."""
+    hw = (shift // 16) & 3
+    return 0xF2800000 | (hw << 21) | ((imm16 & 0xFFFF) << 5) | rd
+
+
 # AND (immediate) top-22 bits taken verbatim from the real iOS 8.4 kernel, so
 # the synthetic instructions decode to the genuine immediates and match the
 # finders' register-independent signatures.

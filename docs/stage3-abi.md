@@ -96,12 +96,34 @@ pervasive. This is the strongest first-fault candidate found.
 
 The fix is small and byte-assertable: our only 32-bit userland *is* iOS 6
 (the ramdisk/userland that runs the 8.4 kernel's own 32-bit ABI is arm64), so
-patch the base constant `0xFFFF4000 → 0xFFFF1000` at `0x203ada8`/`0x203adcc`
-(`movk x1,#0x4000 → movk x1,#0x1000`), or add a second map call so both bases
-resolve. Still to measure before landing it: that the 8.4 commpage **field
+patch the base constant `0xFFFF4000 → 0xFFFF1000`. The commpage init builds the
+base into x1 twice:
+
+```
+0x203ada4  movz x1, #0xffff, lsl #16   ; 0xD2BFFFE1
+0x203ada8  movk x1, #0x4000            ; 0xF2880001  -> site 1
+...
+0x203adcc  movz x1, #0xffff, lsl #16   ; 0xD2BFFFE1
+0x203add0  movk x1, #0x4000            ; 0xF2880001  -> site 2
+```
+
+Rewriting each `movk x1,#0x4000` (`0xF2880001`) to `movk x1,#0x1000`
+(`0xF2820001`) at `0x203ada8`/`0x203add0` relocates the 32-bit commpage to
+`0xFFFF1000`.
+
+**Implemented** as `commpage_base_32bit` in `n0ir/kernel/patches.py` — anchored
+on the `"commpage cpus==0"` panic-string xref, both sites byte-asserted
+(`0xF2880001`), `stage=3`. It is gated out of the default `apply()`
+(`max_stage=2`, the known-good stage-2 ramdisk boot) and lands only under
+`apply(max_stage=3)`. Synthetic-fixture tests cover it
+(`tests/test_patches.py`), like the stage-2 finders.
+
+Still to measure before trusting it on-device: that the 8.4 commpage **field
 offsets** (where it writes timebase/mult/shift) match iOS 6's `+0x40…+0x64` — if
-they also moved, the patch must relocate fields too, not just the base. This is
-the next concrete step and the first stage-3 kernel patch candidate.
+they also moved, the patch must relocate fields too, not just the base; a second
+map call that resolves both bases is the fallback. And whether moving the base
+alone is semantically sufficient is confirmed only when iOS 6 userland can be
+exec'd under the patched kernel (below).
 
 ### 3. Mach / BSD syscall ABI
 Mostly stable from 6 → 8.4, but audit the traps iOS 6 uses that changed or were
@@ -125,4 +147,7 @@ Already relaxed by the stage-2 patches (`amfi_get_out_of_my_way`,
 4. Land each as a `stage=3` entry in `n0ir/kernel/patches.py`.
 
 The anchors above (pthread-kext check, commpage init, 32-bit trap handler) are
-the starting map for that bisection.
+the starting map for that bisection. The first `stage=3` patch
+(`commpage_base_32bit`) is already landed from static analysis; the hardware
+bisection above is what proves it sufficient (or sends it back for the
+field-offset relocation).

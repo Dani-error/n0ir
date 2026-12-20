@@ -218,8 +218,62 @@ def root_mount_rw(kc: KernelCache) -> PatchResult:
                             "did not match; needs review")
 
 
-# Order matters only for display.
-ALL_PATCHES = (amfi_get_out_of_my_way, cs_enforcement_disable, root_mount_rw)
+def commpage_base_32bit(kc: KernelCache) -> PatchResult:
+    """Stage 3: map the 32-bit ARM commpage where iOS 6 reads it (0xFFFF1000).
+
+    iOS 8.4 maps the 32-bit commpage at user base 0xFFFF4000, but iOS 6 armv7
+    dyld/libSystem read it at 0xFFFF1000 (both measured — docs/stage3-abi.md).
+    The commpage init (the function that panics `"commpage cpus==0"`) builds the
+    32-bit base into x1 twice and hands it to the commpage mappers:
+
+        movz x1, #0xffff, lsl #16   ; 0xD2BFFFE1  (shown as mov x1, #0xffff0000)
+        movk x1, #0x4000            ; 0xF2880001  -> x1 = 0xFFFF4000
+
+    Rewriting each `movk x1, #0x4000` to `movk x1, #0x1000` relocates the 32-bit
+    commpage to 0xFFFF1000, where iOS 6 reads it. Our only 32-bit userland *is*
+    iOS 6 (the 8.4 ramdisk and its processes are arm64), so nothing else depends
+    on 0xFFFF4000.
+
+    stage=3 — not applied to the stage-2 ramdisk boot (apply(max_stage=2)). The
+    byte edit is asserted here; whether it is *semantically* sufficient (the
+    commpage field offsets +0x40..+0x64 also matching iOS 6, and iOS 6 userland
+    then running) is confirmed only on hardware, once iOS 6 can be exec'd.
+    """
+    name = "commpage_base_32bit"
+    desc = "map the 32-bit commpage at 0xFFFF1000 (iOS 6 armv7 ABI)"
+    MOVZ_X1_FFFF0000 = 0xD2BFFFE1   # movz x1, #0xffff, lsl #16
+    MOVK_X1_4000 = 0xF2880001       # movk x1, #0x4000  (x1 = 0xFFFF4000)
+    MOVK_X1_1000 = 0xF2820001       # movk x1, #0x1000  (x1 = 0xFFFF1000)
+    sva = arm64.find_cstring_prefix(kc, b'"commpage cpus==0')
+    if sva is None:
+        return PatchResult(name, "not_found", desc, stage=3)
+    refs = arm64.xrefs_to_va(kc, sva, limit=4)
+    if not refs:
+        return PatchResult(name, "not_found", desc, anchor_va=sva, stage=3,
+                           note="panic string present but unreferenced")
+    start, end = _func_bounds(kc, refs[0])
+    edits: list[Edit] = []
+    va = start
+    while va < end:
+        if kc.u32(va) == MOVZ_X1_FFFF0000 and kc.u32(va + 4) == MOVK_X1_4000:
+            edits.append(Edit(va + 4, MOVK_X1_4000, MOVK_X1_1000,
+                              "movk x1,#0x4000 -> #0x1000 (32-bit commpage base)"))
+            va += 8
+            continue
+        va += 4
+    if edits:
+        return PatchResult(name, "applied", desc, anchor_va=start, edits=edits, stage=3,
+                           note=f"{len(edits)} commpage-base site(s) rebased to 0xFFFF1000; "
+                                "field-offset match and iOS 6 exec still to verify on hardware")
+    return PatchResult(name, "located", desc, anchor_va=start, stage=3,
+                       note="commpage init found but the 0xFFFF4000 base pattern "
+                            "did not match; needs review")
+
+
+# Order matters only for display. Stage 3 entries are gated out of the default
+# apply() by KernelPatcher.apply(max_stage=...); scan() always reports them.
+ALL_PATCHES = (amfi_get_out_of_my_way, cs_enforcement_disable, root_mount_rw,
+               commpage_base_32bit)
 
 
 def scan(kc: KernelCache) -> list[PatchResult]:

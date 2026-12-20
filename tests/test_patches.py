@@ -15,20 +15,22 @@ DATA = 0x40000
 AMFI = b"amfi_get_out_of_my_way\0"
 CS = b"cs_enforcement_disable\0"
 PANIC = b'"mount_common(): mount of %s filesystem failed\0'
+COMMPAGE = b'"commpage cpus==0"\0'
 
 
 def _data_layout():
     amfi_va = DATA
     cs_va = amfi_va + len(AMFI)
     panic_va = cs_va + len(CS)
-    blob = AMFI + CS + PANIC
-    return blob, amfi_va, cs_va, panic_va
+    commpage_va = panic_va + len(PANIC)
+    blob = AMFI + CS + PANIC + COMMPAGE
+    return blob, amfi_va, cs_va, panic_va, commpage_va
 
 
 def _build():
     """A three-function __TEXT with the AMFI, cs_enforcement and mount_common
     patterns, plus a __DATA holding their anchor strings."""
-    blob, amfi_va, cs_va, panic_va = _data_layout()
+    blob, amfi_va, cs_va, panic_va, commpage_va = _data_layout()
     w = fx.words
 
     # Function A — AMFI gate: adr x0,amfi ; 6x nop ; cbnz w8,+0xc ; ret
@@ -67,9 +69,30 @@ def _build():
               fx.RET)
     mount_gate = c + 0x08
 
-    text = funcA + funcB + funcC
+    # Function D — commpage init (stage 3): two `movz x1,#0xffff0000; movk
+    # x1,#0x4000` pairs (the 32-bit commpage base 0xFFFF4000) plus a reference
+    # to the "commpage cpus==0" panic string the finder anchors on.
+    #   d+0x00 movz x1,#0xffff,lsl#16
+    #   d+0x04 movk x1,#0x4000        <- edit 1
+    #   d+0x08 movz x1,#0xffff,lsl#16
+    #   d+0x0c movk x1,#0x4000        <- edit 2
+    #   d+0x10 adr x0, commpage_str   (the xref anchor)
+    #   d+0x14 nop                    (stands in for the panic bl)
+    #   d+0x18 ret
+    d = c + len(funcC)
+    funcD = w(fx.movz(1, 0xFFFF, 16),
+              fx.movk(1, 0x4000),
+              fx.movz(1, 0xFFFF, 16),
+              fx.movk(1, 0x4000),
+              fx.adr(d + 0x10, 0, commpage_va),
+              fx.NOP,
+              fx.RET)
+    commpage_sites = (d + 0x04, d + 0x0C)
+
+    text = funcA + funcB + funcC + funcD
     img = fx.build_macho([("__TEXT", TEXT, text), ("__DATA", DATA, blob)])
-    return img, {"amfi": amfi_gate, "cs": cs_gate, "mount": mount_gate}
+    return img, {"amfi": amfi_gate, "cs": cs_gate, "mount": mount_gate,
+                 "commpage": commpage_sites}
 
 
 class TestPatchFinders(unittest.TestCase):
@@ -114,6 +137,34 @@ class TestPatchFinders(unittest.TestCase):
                    if self.img[i:i + 4] != out[i:i + 4]]
         self.assertEqual(len(changed), 3)
         self.assertEqual(KernelPatcher(out).apply(), out)   # idempotent
+
+    def test_commpage_applied_stage3_two_edits(self):
+        res = self._by_name(KernelPatcher(self.img).scan())
+        cp = res["commpage_base_32bit"]
+        self.assertEqual(cp.status, "applied")
+        self.assertEqual(cp.stage, 3)
+        self.assertEqual([e.va for e in cp.edits], list(self.sites["commpage"]))
+        for e in cp.edits:
+            self.assertEqual(e.old, fx.movk(1, 0x4000))   # 0xF2880001
+            self.assertEqual(e.new, fx.movk(1, 0x1000))   # 0xF2820001
+
+    def test_commpage_gated_out_of_default_apply(self):
+        # Default apply() is max_stage=2: the stage-3 commpage edit must NOT land.
+        kp = KernelPatcher(self.img)
+        kp.apply()
+        self.assertNotIn("commpage_base_32bit", kp.last_applied)
+        off = KernelCache(self.img).va_to_off(self.sites["commpage"][0])
+        self.assertEqual(KernelPatcher(self.img).apply()[off:off + 4],
+                         struct.pack("<I", fx.movk(1, 0x4000)))
+
+    def test_commpage_applied_when_stage3_opted_in(self):
+        kp = KernelPatcher(self.img)
+        out = kp.apply(max_stage=3)
+        self.assertIn("commpage_base_32bit", kp.last_applied)
+        for va in self.sites["commpage"]:
+            off = KernelCache(self.img).va_to_off(va)
+            self.assertEqual(out[off:off + 4], struct.pack("<I", fx.movk(1, 0x1000)))
+        self.assertEqual(KernelPatcher(out).apply(max_stage=3), out)   # idempotent
 
     def test_missing_strings_not_found(self):
         # a kernel with code but none of the anchor strings
