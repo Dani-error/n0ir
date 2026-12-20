@@ -250,3 +250,30 @@ Alternatives for later:
 - A `dyld-shared-cache-extractor` that lays out standalone dylibs on 16K pages
 - A statically-linked arm64 shell that only depends on libSystem.B.dylib (ships
   on the stock ramdisk), bypassing libiconv entirely
+
+## Realignment — stages 1 and 2.1 are closed on hardware
+
+Reread the project docs (README, ios6-bringup.md, stage2-plan.md, stage3-abi.md)
+and matched the tonight's hardware results against the plan:
+
+- **Stage 1 (boot patched 8.4 kernel):** verified. Verbose kernel log on the
+  iPod7,1 with the 3 patches embedded (amfi_get_out_of_my_way,
+  cs_enforcement_disable, root_mount_rw). The complzss fix (commit ba5e844)
+  closes the last stage-1 item the plan called out.
+- **Stage 2.1 (SSH ramdisk boot):** verified. Ramdisk mounts; restored runs
+  (confirmed over usbmux: Type=com.apple.mobile.restored, HardwareModel=N102AP);
+  dropbear listens on 22, completes an ECDSA SSH handshake, and authenticates
+  with root/alpine. The only unfinished piece is remote command exec through
+  SSH — dyld rejects /bin/sh on A8 because sshtars' `/bin/sh` (and any dylib
+  extracted with Apple's dsc_extractor on 8.4) is 8KB-aligned where A8 needs
+  16KB. This is a stage-2.1 refinement, not a stage-2.1 blocker.
+
+Rolled `work/rd8` back to the 58 MB sshtars+libiconv build (the one that boots
+and auths). The 489 MB `dyld_shared_cache_arm64` experiment panicked the kernel
+(ramdisk over iBoot's A8 size ceiling); abandoned, artifacts cleaned.
+
+**Plan-next (stage 2.2):** `n0ir rootfs --probe` to read the device's partition
+map in the running ramdisk. That path currently uses SSH too, so the libiconv
+issue blocks it as well — but the fix is bounded (statically-linked tools / a
+shell that only depends on libSystem.B.dylib, which does ship on the restore
+ramdisk), and `restored` is an alternative channel if SSH isn't practical.
