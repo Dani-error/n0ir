@@ -200,16 +200,28 @@ def cmd_ssh(args) -> int:
 
 def cmd_rootfs(args) -> int:
     from . import rootfs
-    if not os.path.isfile(args.dmg):
-        raise N0irError(f"no such root-fs DMG: {args.dmg}")
     stager = rootfs.RootfsStager(args.out, dry_run=args.dry_run, port=args.port)
-    decrypted = stager.decrypt(args.dmg, args.key or "")
+
+    # --probe only talks to the device; it needs no iOS 6 image.
     if args.probe:
         stager.probe()
-    if args.stage:
-        if not args.system_dev:
-            raise N0irError("--stage needs --system-dev (a partition node from --probe output)")
-        stager.stage(decrypted, system_dev=args.system_dev, confirm=args.write)
+
+    # Decrypting (offline prep) and staging both need the DMG.
+    if args.stage or (args.dmg and not args.probe):
+        if not args.dmg:
+            raise N0irError("--stage needs --dmg (the iOS 6 root-fs image)")
+        if not os.path.isfile(args.dmg):
+            raise N0irError(f"no such root-fs DMG: {args.dmg}")
+        decrypted = stager.decrypt(args.dmg, args.key or "")
+        if args.stage:
+            if not args.system_dev:
+                raise N0irError("--stage needs --system-dev (a partition node from "
+                                "--probe output)")
+            stager.stage(decrypted, system_dev=args.system_dev, confirm=args.write)
+
+    if not args.probe and not args.stage and not args.dmg:
+        raise N0irError("nothing to do: pass --probe (read the device map), "
+                        "--dmg (decrypt the iOS 6 image offline), or both plus --stage")
     return 0
 
 
@@ -332,7 +344,8 @@ def build_parser() -> argparse.ArgumentParser:
     kn.set_defaults(func=cmd_kernel)
 
     rf = sub.add_parser("rootfs", help="decrypt the iOS 6 root fs and stage it on the device")
-    rf.add_argument("--dmg", required=True, help="encrypted iOS 6 root-fs DMG (encrcdsa v2)")
+    rf.add_argument("--dmg", help="encrypted iOS 6 root-fs DMG (encrcdsa v2); "
+                    "needed for --stage and for offline decrypt, not for --probe")
     rf.add_argument("--key", help="72-hex-char RootFS key (public, device/build specific)")
     rf.add_argument("--out", default="work/rootfs", help="work directory (default: work/rootfs)")
     rf.add_argument("--probe", action="store_true", help="read the device partition map over SSH")

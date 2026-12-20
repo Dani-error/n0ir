@@ -174,3 +174,52 @@ def ssh(command: str | None = None, *, port: int = 2222, password: str = "alpine
         return subprocess.call(ssh_cmd)
     finally:
         tunnel.send_signal(signal.SIGTERM)
+
+
+def ssh_capture(command: str, *, port: int = 2222, password: str = "alpine",
+                timeout: int = 90) -> tuple[int, str]:
+    """Run a command on the device over SSH and return ``(exit_code, stdout)``.
+
+    Unlike :func:`ssh` (which streams to the terminal), this runs
+    non-interactively and captures stdout so n0ir can parse it *host-side*.
+    That matters on A8: the ramdisk's ``grep``/``awk`` link against
+    ``libiconv.2.dylib``, which fails to mmap on 16KB pages, so on-device text
+    filtering is unreliable — we pull the raw output back and filter here.
+
+    Uses ``sshpass`` for the 'alpine' password when it is installed; otherwise
+    falls back to key-based auth in ``BatchMode`` (the SSH payload may install a
+    ramdisk key). stderr is folded into the returned text so device-side errors
+    are visible to the caller.
+    """
+    import signal
+    import subprocess
+    import time
+
+    iproxy = toolchain.find("iproxy")
+    tunnel = subprocess.Popen([iproxy, str(port), "22"],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        time.sleep(1.0)
+        base = [
+            "-o", "StrictHostKeyChecking=no",
+            "-o", "UserKnownHostsFile=/dev/null",
+            "-o", "HostKeyAlgorithms=+ssh-rsa",
+            "-o", "ConnectTimeout=8",
+            "-o", "LogLevel=ERROR",
+            "-p", str(port), "root@localhost",
+        ]
+        sshpass = toolchain.find("sshpass", required=False)
+        if sshpass:
+            cmd = [sshpass, "-p", password, "ssh",
+                   "-o", "PreferredAuthentications=password",
+                   "-o", "PubkeyAuthentication=no",
+                   "-o", "NumberOfPasswordPrompts=1"] + base + [command]
+        else:
+            cmd = ["ssh", "-o", "BatchMode=yes"] + base + [command]
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return 124, "ssh timed out"
+        return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
+    finally:
+        tunnel.send_signal(signal.SIGTERM)

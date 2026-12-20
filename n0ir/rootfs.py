@@ -24,6 +24,7 @@ import hashlib
 import hmac
 import os
 import platform
+import re
 import struct
 from dataclasses import dataclass
 
@@ -32,6 +33,81 @@ from .errors import N0irError
 
 VFDECRYPT_MAGIC = b"encrcdsa"
 _MOUNTPOINT = "/tmp/n0ir-rootfs"
+
+# A block-device node under /dev: diskN (whole disk) or diskNsM… (slice).
+# The booted RAM disk shows up as md0 and is deliberately excluded — it is
+# never a staging target.
+_DISK_RE = re.compile(r"^disk\d+(?:s\d+)*$")
+
+
+def _parse_dev_disks(ls_output: str) -> list[str]:
+    """Pick block-device nodes out of a ``/bin/ls -1 /dev`` listing.
+
+    Filtering is done host-side on purpose: the stage-2.1 ramdisk's
+    ``grep``/``awk`` link against libiconv, which fails to load on A8, so we
+    pull the raw listing back and match here. Returns names like ``disk0`` /
+    ``disk0s1`` in natural order, de-duplicated.
+    """
+    nodes = {ln.strip() for ln in ls_output.splitlines() if _DISK_RE.match(ln.strip())}
+
+    def key(node: str) -> list[int]:
+        return [int(d) for d in re.findall(r"\d+", node)]
+
+    return sorted(nodes, key=key)
+
+
+def _parse_ioreg_media(ioreg_output: str) -> dict[str, dict]:
+    """Best-effort ``BSD-name -> {size, content, whole}`` from ``ioreg``.
+
+    ``ioreg -lw0 -rc IOMedia`` prints one node per ``+-o`` header followed by a
+    brace block of ``"Key" = Value`` properties. We group properties between
+    ``+-o`` markers (so key order within a node doesn't matter) and pull out the
+    few we care about. Lenient by design: a missing key just leaves a gap, it
+    never raises — the reliable partition list comes from :func:`_parse_dev_disks`,
+    and this only annotates it with sizes when ioreg cooperates.
+    """
+    media: dict[str, dict] = {}
+
+    def flush(props: list[str]) -> None:
+        text = "\n".join(props)
+        mn = re.search(r'"BSD Name"\s*=\s*"([^"]+)"', text)
+        if not mn:
+            return
+        entry = media.setdefault(mn.group(1), {})
+        ms = re.search(r'"Size"\s*=\s*(\d+)', text)
+        if ms:
+            entry["size"] = int(ms.group(1))
+        mc = re.search(r'"Content"\s*=\s*"([^"]*)"', text)
+        if mc and mc.group(1):
+            entry["content"] = mc.group(1)
+        mw = re.search(r'"Whole"\s*=\s*(Yes|No|true|false)', text, re.I)
+        if mw:
+            entry["whole"] = mw.group(1).lower() in ("yes", "true")
+
+    in_media = False
+    props: list[str] = []
+    for line in ioreg_output.splitlines():
+        if "+-o " in line:
+            if in_media:
+                flush(props)
+            in_media = "class IOMedia" in line
+            props = []
+            continue
+        if in_media:
+            props.append(line)
+    if in_media:
+        flush(props)
+    return media
+
+
+def _human_size(n: int) -> str:
+    size = float(n)
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if size < 1024 or unit == "TB":
+            text = f"{size:.1f}{unit}"
+            return text.replace(".0", "")
+        size /= 1024
+    return str(n)  # unreachable
 
 
 def _have_crypto() -> bool:
@@ -144,11 +220,40 @@ class RootfsStager:
         if rc != 0:
             raise N0irError(f"device command failed (exit {rc}): {command}")
 
-    def probe(self) -> None:
-        """Read the device's partition map (non-destructive)."""
+    def probe(self) -> list[str]:
+        """Read the device's partition map over the SSH ramdisk (non-destructive).
+
+        An 8.4 restore ramdisk has no ``diskutil`` and no ``/proc``, and the
+        payload's ``grep``/``awk`` are libiconv-broken on A8, so the old
+        ``diskutil || /proc/partitions || ls`` one-liner found nothing. Instead
+        we capture ``/bin/ls /dev`` and ``ioreg`` output and parse them
+        host-side. Returns the block-device nodes found, e.g.
+        ``['disk0', 'disk0s1', ...]``.
+        """
         console.step("Probing device partitions (SSH ramdisk)")
-        self._ssh("/usr/sbin/diskutil list 2>/dev/null || cat /proc/partitions 2>/dev/null "
-                  "|| ls -l /dev/disk*", desc="listing partitions")
+        if self.dry_run:
+            console.info(f"{console.GREY}$ ssh root@device  /bin/ls -1 /dev{console.RESET}")
+            console.info(f"{console.GREY}$ ssh root@device  /usr/sbin/ioreg -lw0 -rc IOMedia"
+                         f"{console.RESET}")
+            return []
+        rc, ls_out = ramdisk.ssh_capture("/bin/ls -1 /dev", port=self.port)
+        if rc != 0:
+            raise N0irError("could not list /dev on the device — is the SSH ramdisk "
+                            f"booted? (ssh said: {ls_out.strip() or 'no output'})")
+        nodes = _parse_dev_disks(ls_out)
+        if not nodes:
+            raise N0irError("no disk nodes under /dev; this does not look like the "
+                            "booted restore ramdisk")
+        io_rc, io_out = ramdisk.ssh_capture("/usr/sbin/ioreg -lw0 -rc IOMedia", port=self.port)
+        media = _parse_ioreg_media(io_out) if io_rc == 0 else {}
+        console.info("Device block devices:")
+        for n in nodes:
+            info = media.get(n, {})
+            human = _human_size(info["size"]) if "size" in info else "?"
+            content = f"  {info['content']}" if info.get("content") else ""
+            console.info(f"  /dev/{n:<9s} {human:>10s}{content}")
+        console.warn("Choose --system-dev deliberately: staging formats that node.")
+        return nodes
 
     def stage(self, decrypted_dmg: str, *, system_dev: str, confirm: bool = False) -> None:
         """Lay the decrypted root fs onto the device's system partition.
