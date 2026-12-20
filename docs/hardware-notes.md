@@ -218,3 +218,35 @@ compatibility gap; n0ir's boot chain is complete.
 Next: supply an **arm64 libiconv.2.dylib** compatible with iOS 8.4. The 8.4
 IPSW's main OS DMG (which n0ir can VFDecrypt via `n0ir rootfs`) carries the
 right one — extract it and ship it in the payload.
+
+## libiconv.2.dylib found, but A8 16KB-page alignment blocks the mmap
+
+With the arm64 libiconv.2.dylib extracted from the 8.4 rootfs (decrypted via
+n0ir's VFDecrypt with the public RootFS key) and shipped in the payload, dyld
+now finds the file but its loader fails:
+
+  dyld: Library not loaded: /usr/lib/libiconv.2.dylib
+    Reason: no suitable image found. Did find:
+      /usr/lib/libiconv.2.dylib: mmap() error 22 at address=0x104E02000,
+      size=0x00002000 segment=__DATA in Segment::map() mapping /usr/lib/libiconv.2.dylib
+
+Root cause: iOS on A8 uses 16KB pages, so every LC_SEGMENT_64 vmaddr+fileoff must
+be 16KB-aligned. Apple's `dsc_extractor.bundle` output lays this dylib with
+`__DATA` vmaddr `0x1976ea000` (8KB-aligned, NOT 16KB-aligned); dyld refuses to
+mmap. Verified with `otool -l`:
+
+  __TEXT     vmaddr=0x192a10000 fileoff=0x0      16K-aligned=True
+  __DATA     vmaddr=0x1976ea000 fileoff=0xf4000  16K-aligned=False (8K only)
+  __LINKEDIT vmaddr=0x197978000 fileoff=0xf6000  16K-aligned=False
+
+Simply shifting `__DATA` to a 16K vmaddr breaks every `adrp/add` → `__got`/`__data`
+reference in `__TEXT` (PIC dylib; those deltas are hard-coded at link time). A
+clean fix is to ship the *whole* arm64 `dyld_shared_cache_arm64` (489 MB,
+16K-aligned by construction) so dyld maps libiconv (and everything else) from
+the cache. The ramdisk would need to grow (~700 MB) and the device would need
+enough free RAM (iPod7,1 has 1 GB), but it's the lowest-risk path.
+
+Alternatives for later:
+- A `dyld-shared-cache-extractor` that lays out standalone dylibs on 16K pages
+- A statically-linked arm64 shell that only depends on libSystem.B.dylib (ships
+  on the stock ramdisk), bypassing libiconv entirely
