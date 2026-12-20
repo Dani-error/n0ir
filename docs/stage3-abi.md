@@ -7,11 +7,13 @@ part: the kernel already executes 32-bit code at EL0, so stage 3 is about
 closing the *behavioural* ABI gaps between what iOS 6 userland expects and what
 the iOS 8.4 kernel provides to a 32-bit process.
 
-Status: **investigation started.** The gaps below are identified against the
-real kernel; none of the stage-3 edits are implemented yet, because each one can
-only be designed and proven by watching a 32-bit iOS 6 process fault on hardware
-(see AI_POLICY.md). The stage-2 patcher (`n0ir/kernel/`) is the vehicle they
-will land in.
+Status: **investigation started; both sides now measured.** The gaps below are
+identified against the real kernel *and* the real iOS 6 `dyld` — the iPod5,1
+6.1.3 rootfs is decrypted (stage 2.3), so `/usr/lib/dyld` (armv7, symbol-rich)
+is disassembled directly rather than asserted from history. None of the stage-3
+edits are implemented yet: each can only be *proven* by watching a 32-bit iOS 6
+process fault on hardware (see AI_POLICY.md). The stage-2 patcher
+(`n0ir/kernel/`) is the vehicle they will land in.
 
 ## What the iOS 8.4 kernel already provides (measured)
 
@@ -33,25 +35,52 @@ All addresses are in the decrypted `kernelcache.release.n102` (xnu-2784.30.7,
 ## The ABI gaps (iOS 6 armv7 ⇄ iOS 8.4 arm64 32-bit)
 
 ### 1. pthread / TSD — the primary surface
-iOS 7 moved pthread out of the kernel into the `com.apple.kec.pthread` kext and
-reworked thread-local-storage setup. iOS 6's `libSystem`/`libpthread` expect the
-**in-kernel** iOS 6 ABI: `bsdthread_register`, `__pthread_set_self`, and the
-`thread_set_cthread_self` mach trap set the TSD base (`TPIDRURW` on armv7)
-directly. On iOS 8.4 those paths run through the pthread kext, which expects a
-different `bsdthread_register` parameter block (pthread-init / thread-start
-function pointers, dispatch-queue offsets, TSD offset). This is the most likely
-first fault when iOS 6 `dyld`/`libSystem` initialise.
+iOS 7 moved pthread out of the kernel into the `com.apple.kec.pthread` kext.
+iOS 6 keeps its pthread/workqueue runtime *in dyld itself* (pre-split): the
+decrypted `dyld` exports `___bsdthread_register`, `___bsdthread_create`,
+`___workq_open`, `___workq_kernreturn`, `___pthread_set_self` as dyld-local
+symbols. Measured from `dyld`:
 
-> Note: the iOS 6 side is asserted from the documented iOS 7 pthread-kext split,
-> not re-measured here — the iPod5,1 6.1.3 kernelcache in scratch is still
-> Img3-wrapped/encrypted (magic `3gmI`), so a plaintext comparison needs its
-> kernel key first.
+- **`bsdthread_register`** (`___bsdthread_register` @ `0x2fe1be3c`) issues BSD
+  syscall **366** (`mov r12,#256; orr r12,#110` → 366; `svc #0x80`) in the
+  classic **6-argument form**: `r0`=threadstart, `r1`=wqthread, `r2`=pthsize,
+  `r3`=pthread_init_data, then `[sp]`=targetconc and a 64-bit
+  dispatchqueue_offset in `r5:r6` (`ldm`'d off the stack). This is the *legacy*
+  shape — arg4 is a plain value, not a pointer to a versioned
+  `pthread_registration` struct (that's the iOS 7+ kext form).
+- **TSD set** (`___pthread_set_self` @ `0x2fe15ee4`) is a single machine trap:
+  `mov r3,#2; mov r12,#0x80000000; svc #0x80` — the ARM cthread-self / TSD-base
+  path (`TPIDRURW`), not a kext call.
 
-### 2. commpage layout / version
-iOS 6 `dyld`/`libSystem` read fixed `_COMM_PAGE_*` offsets (timebase, cache-line
-size, the `pfz`/preemption-free zone, and pthread-related fields the kext now
-writes). Confirm the 8.4 32-bit commpage layout and version match what iOS 6
-reads; a shifted field or a version byte iOS 6 rejects would break early.
+So the open question is sharp and **measurable on hardware**: does the 8.4
+`com.apple.kec.pthread` kext still honour the legacy NULL-`pthread_init_data`
+form of syscall 366 (and the `0x80000000` TSD trap), or does it `EINVAL` /
+mis-parse iOS 6's call? The kext routes these (`"pthread kernel extension not
+loaded (function table is NULL)."`, `_pthread_kext_register`), so if it dropped
+the legacy path this is the first fault, and the patch is to restore legacy
+acceptance (or shim dyld's register call) — located by the kext's
+`bsdthread_register` entry and byte-asserted like the stage-2 patches.
+
+> The real startup `bsdthread_register` is issued by libSystem's initializer
+> (in `dyld_shared_cache_armv7`), not by dyld's own copy — but both use this
+> identical syscall ABI, so dyld is the authoritative on-disk reference.
+
+### 2. commpage layout / base — a strong first-fault candidate
+Measured: iOS 6 `dyld`'s `___commpage_gettimeofday` (@ `0x2fe16444`)
+dereferences **absolute** virtual addresses `0xFFFF1040`, `0xFFFF1044`,
+`0xFFFF1048`, `0xFFFF104C`, `0xFFFF1050`, `0xFFFF1058`, `0xFFFF105C`,
+`0xFFFF1064` — i.e. a 32-bit commpage based at **`0xFFFF1000`** with the time
+fields at `+0x40…+0x64`. These are hard-wired (`movw`/`movt` immediates), so the
+8.4 kernel must map valid, identically-laid-out commpage data at exactly those
+VAs for a 32-bit process, or every commpage reader (time, spinlocks, the
+`memcpy`/`bcopy` variant selector, pthread fields) gets garbage or faults.
+
+The ARM 32-bit commpage **base moved across XNU versions**, so this is a prime
+early break. Next measurement: find the 8.4 kernel's 32-bit commpage base and
+field offsets (via the commpage init at `0xffffff800203ae54` / `"commpage
+cpus==0"` xref) and compare to iOS 6's `0xFFFF1000`+`0x40`. If they differ, the
+fix is a kernel patch to map the 32-bit commpage where iOS 6 reads it (or to
+match the field layout) — again byte-asserted.
 
 ### 3. Mach / BSD syscall ABI
 Mostly stable from 6 → 8.4, but audit the traps iOS 6 uses that changed or were
