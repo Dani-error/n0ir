@@ -9,7 +9,22 @@ used only when stdout is a TTY and NO_COLOR is unset; piped output stays plain.
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
+from pathlib import Path
+
+from ._version import __commit_id__, __version__
+
+_commit = __commit_id__[:8] if __commit_id__ else __version__
+_repo_root = Path(__file__).resolve().parent.parent
+_branch = subprocess.run(
+    ["git", "branch", "--show-current"],
+    cwd=_repo_root,
+    capture_output=True,
+    text=True,
+    check=False,
+).stdout.strip()
+VERSION = f"{_commit}/{_branch}" if _branch else _commit
 
 _USE_COLOR = sys.stdout.isatty() and os.environ.get("NO_COLOR") is None
 
@@ -27,8 +42,6 @@ YELLOW = _c("\033[33m")
 BLUE = _c("\033[34m")
 CYAN = _c("\033[36m")
 GREY = _c("\033[90m")
-
-VERSION = "0.1.0"
 
 _BANNER = r"""
                  █████     ███           
@@ -50,7 +63,7 @@ def banner() -> None:
         f"  {DIM}checkm8 boot framework for the iPod touch 6G"
         f"  ·  toward native iOS 6{RESET}\n"
     )
-    sys.stdout.write(f"  {GREY}v{VERSION}  ·  iPod7,1 (N102AP, A8/T7000){RESET}\n\n")
+    sys.stdout.write(f"  {GREY}{VERSION}  ·  iPod7,1 (N102AP, A8/T7000){RESET}\n\n")
 
 
 # ---------------------------------------------------------------- status lines

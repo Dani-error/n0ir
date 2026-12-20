@@ -1,10 +1,10 @@
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=61", "setuptools-scm>=8"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "n0ir"
-version = "0.1.0"
+dynamic = ["version"]
 description = "checkm8/PongoOS boot framework for the iPod touch 6G, toward native iOS 6"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -34,3 +34,6 @@ n0ir = "n0ir.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["n0ir*"]
+
+[tool.setuptools_scm]
+version_file = "n0ir/_version.py"
