@@ -107,6 +107,40 @@ def test_parse_ioreg_media_lenient_on_garbage():
     assert _parse_ioreg_media("totally unrelated\nioreg output\n") == {}
 
 
+# The real on-device ioreg wraps values in ANSI colour escapes and the whole-disk
+# node is "class IOMedia," while the BSD client is "class IOMediaBSDClient" (which
+# must NOT be treated as a media node). Captured from the booted iPod7,1 ramdisk.
+IOREG_REAL = (
+    '+-o Apple NAND Media  <class IOMedia, id 0x1000002d9, registered>\n'
+    '  | {\n'
+    '  |   "Content" = \x1b[0;31m"GUID_partition_scheme"\n\x1b[0;0m'
+    '  |   "Whole" = \x1b[0;31mYes\n\x1b[0;0m'
+    '  |   "BSD Name" = \x1b[0;31m"disk0"\n\x1b[0;0m'
+    '  |   "Size" = \x1b[0;31m32000000000\n\x1b[0;0m'
+    '  | }\n'
+    '  +-o IOMediaBSDClient  <class IOMediaBSDClient, id 0x1000002da>\n'
+    '  |   {\n'
+    '  |     "IOClass" = \x1b[0;31m"IOMediaBSDClient"\n\x1b[0;0m'
+    '  |   }\n'
+    '    +-o Container@1  <class IOMedia, id 0x1000002ee>\n'
+    '      | {\n'
+    '      |   "Content" = \x1b[0;31m"7C3457EF-0000-11AA-AA11-00306543ECAC"\n\x1b[0;0m'
+    '      |   "BSD Name" = \x1b[0;31m"disk0s1"\n\x1b[0;0m'
+    '      |   "Size" = \x1b[0;31m32000000000\n\x1b[0;0m'
+    '      | }\n'
+)
+
+
+def test_parse_ioreg_media_real_ansi_format():
+    media = _parse_ioreg_media(IOREG_REAL)
+    # ANSI escapes stripped, sizes parsed, BSDClient node ignored.
+    assert media["disk0"]["size"] == 32000000000
+    assert media["disk0"]["content"] == "GUID_partition_scheme"
+    assert media["disk0s1"]["size"] == 32000000000
+    assert media["disk0s1"]["content"] == "7C3457EF-0000-11AA-AA11-00306543ECAC"
+    assert "IOMediaBSDClient" not in media
+
+
 def test_human_size():
     assert _human_size(0) == "0B"
     assert _human_size(512) == "512B"

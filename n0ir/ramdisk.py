@@ -208,7 +208,8 @@ def ssh_capture(command: str, *, port: int = 2222, password: str = "alpine",
             "-o", "LogLevel=ERROR",
             "-p", str(port), "root@localhost",
         ]
-        sshpass = toolchain.find("sshpass", required=False)
+        import shutil
+        sshpass = shutil.which("sshpass")  # optional host convenience, not vendored
         if sshpass:
             cmd = [sshpass, "-p", password, "ssh",
                    "-o", "PreferredAuthentications=password",

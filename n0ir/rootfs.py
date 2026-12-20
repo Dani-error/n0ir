@@ -65,7 +65,12 @@ def _parse_ioreg_media(ioreg_output: str) -> dict[str, dict]:
     few we care about. Lenient by design: a missing key just leaves a gap, it
     never raises — the reliable partition list comes from :func:`_parse_dev_disks`,
     and this only annotates it with sizes when ioreg cooperates.
+
+    On-device ``ioreg`` wraps every value in ANSI colour escapes
+    (``"Size" = \\x1b[0;31m32000000000\\x1b[0;0m``), so strip those first or the
+    value regexes never match.
     """
+    ioreg_output = re.sub(r"\x1b\[[0-9;]*m", "", ioreg_output)
     media: dict[str, dict] = {}
 
     def flush(props: list[str]) -> None:
@@ -90,7 +95,7 @@ def _parse_ioreg_media(ioreg_output: str) -> dict[str, dict]:
         if "+-o " in line:
             if in_media:
                 flush(props)
-            in_media = "class IOMedia" in line
+            in_media = "class IOMedia," in line  # not IOMediaBSDClient
             props = []
             continue
         if in_media:
