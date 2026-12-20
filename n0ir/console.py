@@ -31,17 +31,21 @@ GREY = _c("\033[90m")
 VERSION = "0.1.0"
 
 _BANNER = r"""
-                   ___
-   _ __     ___   / _ \   (_)  _ __
-  | '_ \   / _ \ | | | |  | | | '__|
-  | | | | | (_) || |_| |  | | | |
-  |_| |_|  \___/  \___/   |_| |_|
+                 █████     ███           
+               ███░░░███  ░░░            
+   ████████   ███   ░░███ ████  ████████ 
+  ░░███░░███ ░███    ░███░░███ ░░███░░███
+   ░███ ░███ ░███    ░███ ░███  ░███ ░░░ 
+   ░███ ░███ ░░███   ███  ░███  ░███     
+   ████ █████ ░░░█████░   █████ █████    
+  ░░░░ ░░░░░    ░░░░░░   ░░░░░ ░░░░░     
 """
 
 
 def banner() -> None:
     """Print the ASCII header, Apple-tool style: logo, tagline, version."""
     sys.stdout.write(CYAN + BOLD + _BANNER + RESET)
+    print()
     sys.stdout.write(
         f"  {DIM}checkm8 boot framework for the iPod touch 6G"
         f"  ·  toward native iOS 6{RESET}\n"
