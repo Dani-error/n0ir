@@ -66,14 +66,24 @@ acceptance (or shim dyld's register call) — located by the kext's
 > identical syscall ABI, so dyld is the authoritative on-disk reference.
 
 ### 2. commpage layout / base — a strong first-fault candidate
-Measured: iOS 6 `dyld`'s `___commpage_gettimeofday` (@ `0x2fe16444`)
-dereferences **absolute** virtual addresses `0xFFFF1040`, `0xFFFF1044`,
-`0xFFFF1048`, `0xFFFF104C`, `0xFFFF1050`, `0xFFFF1058`, `0xFFFF105C`,
-`0xFFFF1064` — i.e. a 32-bit commpage based at **`0xFFFF1000`** with the time
-fields at `+0x40…+0x64`. These are hard-wired (`movw`/`movt` immediates), so the
-8.4 kernel must map valid, identically-laid-out commpage data at exactly those
-VAs for a 32-bit process, or every commpage reader (time, spinlocks, the
-`memcpy`/`bcopy` variant selector, pthread fields) gets garbage or faults.
+Measured: iOS 6 `dyld` loads the **absolute** commpage address `0xFFFF1020`
+from its literal pools — seven copies at `0x16592…0x1663a` (file offsets), each
+an `ldr rN,[pc,#…]` feeding a commpage read. `0xFFFF1020` is
+`_COMM_PAGE_CPU_CAPABILITIES` (`base + 0x20`), the field `dyld` reads at startup
+to pick its `bcopy`/`memcpy` variant. So iOS 6's 32-bit commpage base is
+**`0xFFFF1000`**. The field offset `+0x20` is the standard ARM
+`cpu_capabilities.h` layout (`VERSION` is the `uint16` at `+0x1e`,
+`CPU_CAPABILITIES` the `uint32` at `+0x20`).
+
+> **Correction.** An earlier draft of this section claimed `dyld`'s
+> `___commpage_gettimeofday` read the time fields at `0xFFFF1040…0xFFFF1064`.
+> That was a misread: those `movt rN,#0xffff` sites in `dyld` are followed by
+> `add rN, pc` — they are **negative PC-relative displacements**
+> (`setContext`, `__GLOBAL__I_a`'s `__cxa_atexit` setup), not commpage reads.
+> `dyld`'s only true absolute commpage read is `CPU_CAPABILITIES` at `+0x20`
+> (the literal above). The time fields live in libSystem (in the shared cache),
+> not dyld. The base conclusion (`0xFFFF1000`) is unchanged and now rests on the
+> `0xFFFF1020` constant, not the misread.
 
 **Measured — the bases do not match (leading first-fault).** The 8.4 commpage
 init (the function ending at the `"commpage cpus==0"` panic `0xffffff8002476086`)
@@ -89,10 +99,31 @@ first, then the 32-bit one with its user base in `x1`:
 So **iOS 8.4 maps the 32-bit ARM commpage at `0xFFFF4000`** — and a full static
 sweep of the kernel finds *no* mapping at `0xFFFF1000`. **iOS 6 reads the
 commpage at `0xFFFF1000`** (measured above). That is a hard **12 KB base
-mismatch**: every iOS 6 commpage read (`___commpage_gettimeofday` and the
-inlined time/spinlock/`memcpy`-selector/pthread readers) dereferences
-`0xFFFF104x`, which is unmapped under the 8.4 kernel → fault, very early and
-pervasive. This is the strongest first-fault candidate found.
+mismatch**: iOS 6's `CPU_CAPABILITIES` read at `0xFFFF1020` (and every other
+commpage reader in libSystem — time, spinlocks, the `memcpy`/`bcopy` selector,
+pthread fields) dereferences into `0xFFFF10xx`, which is unmapped under the 8.4
+kernel → fault, very early and pervasive. This is the strongest first-fault
+candidate found.
+
+**Field offsets match — the base-only patch is sound.** The populate tail that
+maps the 32-bit commpage then writes its fields through the kernel alias
+pointer `x8`:
+
+```
+0xffffff800203adf4  mov  w9, #3
+0xffffff800203adf8  strh w9, [x8, #0x1e]    ; _COMM_PAGE_VERSION = 3  at base+0x1e
+```
+
+`VERSION` (`uint16`) at `+0x1e`, immediately below `CPU_CAPABILITIES` at `+0x20`
+— the **identical** standard `cpu_capabilities.h` layout iOS 6 reads. The
+commpage struct is a single ABI contract (kernel and userland agree on the whole
+layout, not field-by-field), and the one field each side pins — 8.4's `VERSION`
+`+0x1e`, iOS 6's `CPU_CAPABILITIES` `+0x20` — are adjacent and standard. So only
+the **base** differs; patching `0xFFFF4000 → 0xFFFF1000` relocates every field
+consistently, with no per-field fix-up. (Not independently re-measured: the time
+fields' offsets on both sides — they live in the kernel's timestamp updater and
+libSystem; the shared ABI makes them follow, but the final proof is iOS 6
+running.)
 
 The fix is small and byte-assertable: our only 32-bit userland *is* iOS 6
 (the ramdisk/userland that runs the 8.4 kernel's own 32-bit ABI is arm64), so
@@ -118,12 +149,14 @@ on the `"commpage cpus==0"` panic-string xref, both sites byte-asserted
 `apply(max_stage=3)`. Synthetic-fixture tests cover it
 (`tests/test_patches.py`), like the stage-2 finders.
 
-Still to measure before trusting it on-device: that the 8.4 commpage **field
-offsets** (where it writes timebase/mult/shift) match iOS 6's `+0x40…+0x64` — if
-they also moved, the patch must relocate fields too, not just the base; a second
-map call that resolves both bases is the fallback. And whether moving the base
-alone is semantically sufficient is confirmed only when iOS 6 userland can be
-exec'd under the patched kernel (below).
+**Field offsets checked (above): they match the standard layout** — 8.4 writes
+`VERSION` at `+0x1e`, iOS 6 reads `CPU_CAPABILITIES` at `+0x20`, the same ABI —
+so the base-only patch relocates every field consistently; no per-field fix-up,
+and the "relocate fields / dual-map" fallback is not needed. The one thing the
+static work cannot settle is whether moving the base alone is *semantically*
+sufficient (the time fields were not independently re-measured, and a commpage
+reader could depend on something beyond the base); that is confirmed only when
+iOS 6 userland can be exec'd under the patched kernel (below).
 
 ### 3. Mach / BSD syscall ABI
 Mostly stable from 6 → 8.4, but audit the traps iOS 6 uses that changed or were

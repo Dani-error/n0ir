@@ -234,10 +234,15 @@ def commpage_base_32bit(kc: KernelCache) -> PatchResult:
     iOS 6 (the 8.4 ramdisk and its processes are arm64), so nothing else depends
     on 0xFFFF4000.
 
+    The field offsets are the shared ABI, so a base rebase is enough: iOS 6
+    reads CPU_CAPABILITIES at base+0x20 and the 8.4 kernel writes VERSION at
+    base+0x1e (both the standard cpu_capabilities.h layout) — only the base
+    differs. See docs/stage3-abi.md.
+
     stage=3 — not applied to the stage-2 ramdisk boot (apply(max_stage=2)). The
-    byte edit is asserted here; whether it is *semantically* sufficient (the
-    commpage field offsets +0x40..+0x64 also matching iOS 6, and iOS 6 userland
-    then running) is confirmed only on hardware, once iOS 6 can be exec'd.
+    byte edit is asserted here; whether moving the base alone is *semantically*
+    sufficient (and iOS 6 userland then runs) is confirmed only on hardware,
+    once iOS 6 can be exec'd.
     """
     name = "commpage_base_32bit"
     desc = "map the 32-bit commpage at 0xFFFF1000 (iOS 6 armv7 ABI)"
