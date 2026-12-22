@@ -130,16 +130,18 @@ class Preparer:
                 console.info(f"{console.GREY}$ (local AES decrypt {os.path.basename(im4p_path)} "
                              f"with published {self.build_version} key){console.RESET}")
             return
-        # No published key. From iOS 10 on, Apple ships the DeviceTree, ramdisk
-        # and kernelcache unencrypted (compressed only), so there is nothing to
-        # AES-decrypt — extract the plaintext payload directly instead of running
-        # gaster against a component that has no keybag.
+        # No published key. In dry-run the component may not be extracted yet,
+        # so don't inspect the file — just note the step and move on.
+        if self.plan.dry_run:
+            console.info(f"{console.GREY}$ (decrypt/extract {os.path.basename(im4p_path)}: no "
+                         f"published key — plaintext in iOS 10+, else on-device){console.RESET}")
+            return
+        # From iOS 10 on, Apple ships the DeviceTree, ramdisk and kernelcache
+        # unencrypted (compressed only), so there is nothing to AES-decrypt —
+        # extract the plaintext payload directly instead of running gaster
+        # against a component that has no keybag.
         if _have_pyimg4() and _im4p_is_plaintext(im4p_path):
-            if not self.plan.dry_run:
-                _extract_plaintext_payload(im4p_path, out_path)
-            else:
-                console.info(f"{console.GREY}$ (extract plaintext {os.path.basename(im4p_path)}; "
-                             f"unencrypted in iOS 10+){console.RESET}")
+            _extract_plaintext_payload(im4p_path, out_path)
             return
         # Fallback: on-device decryption via gaster (needs pwned DFU).
         self.plan.run("gaster", ["decrypt", im4p_path, out_path],
