@@ -27,7 +27,7 @@ import shutil
 import subprocess
 
 from . import boot as boot_mod
-from . import console, firmware, images, keys, toolchain
+from . import console, firmware, images, toolchain
 from .errors import N0irError
 from .targets import Target
 
@@ -92,16 +92,11 @@ class RamdiskBuilder:
         im4m = os.path.join(self.work, "IM4M")
         out = os.path.join(self.work, "ramdisk.img4")
 
-        # 1. decrypt the ramdisk payload (offline if the key is known).
-        kp = keys.key_for(self.prep.build_version, firmware.RESTORE_RAMDISK)
-        if kp is not None and images._have_pyimg4():
-            if self.plan.dry_run:
-                console.info(f"{console.GREY}$ (local AES decrypt {os.path.basename(im4p)}){console.RESET}")
-            else:
-                images._decrypt_local(im4p, dmg, kp.iv, kp.key)
-        else:
-            # No local key/pyimg4: decrypt on the device via gaster (pwned DFU).
-            self.plan.run("gaster", ["decrypt", im4p, dmg], desc="decrypting Restore ramdisk (on device)")
+        # 1. decrypt the ramdisk payload. _decrypt uses the published key offline
+        #    when available, extracts the plaintext payload directly when the
+        #    IM4P is unencrypted (iOS 10+ ships the ramdisk in the clear), and
+        #    otherwise falls back to on-device gaster (pwned DFU).
+        self.prep._decrypt(firmware.RESTORE_RAMDISK, im4p, dmg)
 
         # 2. grow it, mount it, inject the SSH payload, unmount, shrink it.
         self.plan.shell(["hdiutil", "resize", "-size", f"{size_mb}MB", dmg],
@@ -150,6 +145,7 @@ def ssh(command: str | None = None, *, port: int = 2222, password: str = "alpine
     Uses `iproxy` (libusbmuxd) to tunnel localhost:<port> → device:22, then ssh.
     The Restore-ramdisk root password is 'alpine' by convention.
     """
+    import shutil
     import signal
     import subprocess
     import time
@@ -161,16 +157,27 @@ def ssh(command: str | None = None, *, port: int = 2222, password: str = "alpine
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         time.sleep(1.0)
-        ssh_cmd = [
-            "ssh",
+        # The ramdisk's dropbear only offers password auth, and a modern OpenSSH
+        # client tries publickey first (and won't prompt non-interactively, e.g.
+        # for `ssh -c`), so force password auth and feed 'alpine' via sshpass when
+        # it is installed. HostKeyAlgorithms=+ssh-rsa accepts dropbear's RSA host
+        # key on new OpenSSH builds.
+        base = [
             "-o", "StrictHostKeyChecking=no",
             "-o", "UserKnownHostsFile=/dev/null",
             "-o", "HostKeyAlgorithms=+ssh-rsa",
             "-p", str(port), "root@localhost",
         ]
+        sshpass = shutil.which("sshpass")  # optional host convenience, not vendored
+        if sshpass:
+            ssh_cmd = [sshpass, "-p", password, "ssh",
+                       "-o", "PreferredAuthentications=password",
+                       "-o", "PubkeyAuthentication=no"] + base
+        else:
+            console.info(f"Password is '{password}'.")
+            ssh_cmd = ["ssh"] + base
         if command:
             ssh_cmd.append(command)
-        console.info(f"Password is '{password}'.")
         return subprocess.call(ssh_cmd)
     finally:
         tunnel.send_signal(signal.SIGTERM)
