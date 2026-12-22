@@ -130,6 +130,17 @@ class Preparer:
                 console.info(f"{console.GREY}$ (local AES decrypt {os.path.basename(im4p_path)} "
                              f"with published {self.build_version} key){console.RESET}")
             return
+        # No published key. From iOS 10 on, Apple ships the DeviceTree, ramdisk
+        # and kernelcache unencrypted (compressed only), so there is nothing to
+        # AES-decrypt — extract the plaintext payload directly instead of running
+        # gaster against a component that has no keybag.
+        if _have_pyimg4() and _im4p_is_plaintext(im4p_path):
+            if not self.plan.dry_run:
+                _extract_plaintext_payload(im4p_path, out_path)
+            else:
+                console.info(f"{console.GREY}$ (extract plaintext {os.path.basename(im4p_path)}; "
+                             f"unencrypted in iOS 10+){console.RESET}")
+            return
         # Fallback: on-device decryption via gaster (needs pwned DFU).
         self.plan.run("gaster", ["decrypt", im4p_path, out_path],
                       desc=f"decrypting {os.path.basename(im4p_path)} (on device)")
@@ -231,14 +242,20 @@ class Preparer:
         Uses the known build key in-process (pyimg4) when available; otherwise
         falls back to on-device decryption via gaster (needs pwned DFU).
         """
-        kp = keys.key_for(self.build_version, firmware.KERNELCACHE)
-        if kp is not None and _have_pyimg4():
+        if _have_pyimg4():
             import pyimg4
             im4p = pyimg4.IM4P(open(im4p_path, "rb").read())
-            im4p.payload.decrypt(
-                pyimg4.Keybag(iv=bytes.fromhex(kp.iv), key=bytes.fromhex(kp.key))
-            )
-            return bytes(im4p.payload.output().data)
+            if not im4p.payload.encrypted:
+                # iOS 10+: the kernelcache ships unencrypted (complzss only).
+                # output().data is the still-compressed plaintext payload, which
+                # is exactly what _split_complzss expects — no key, no gaster.
+                return bytes(im4p.payload.output().data)
+            kp = keys.key_for(self.build_version, firmware.KERNELCACHE)
+            if kp is not None:
+                im4p.payload.decrypt(
+                    pyimg4.Keybag(iv=bytes.fromhex(kp.iv), key=bytes.fromhex(kp.key))
+                )
+                return bytes(im4p.payload.output().data)
         tmp = os.path.join(self.work, "kernelcache.complzss")
         self.plan.run("gaster", ["decrypt", im4p_path, tmp],
                       desc="decrypting kernelcache (on device)")
@@ -334,6 +351,29 @@ def _decrypt_local(im4p_path: str, out_path: str, iv_hex: str, key_hex: str) -> 
     ct = bytes(payload._data)
     raw = AES.new(bytes.fromhex(key_hex), AES.MODE_CBC,
                   bytes.fromhex(iv_hex)).decrypt(ct[: len(ct) // 16 * 16])
+    if raw[:8] == b"complzss":
+        dec = pyimg4.IM4PData(raw)
+        dec.decompress()
+        raw = bytes(dec.output().data)
+    with open(out_path, "wb") as f:
+        f.write(raw)
+
+
+def _im4p_is_plaintext(im4p_path: str) -> bool:
+    """True if the IM4P payload carries no keybag (unencrypted, as iOS 10+ ships
+    the DeviceTree, ramdisk and kernelcache)."""
+    import pyimg4
+
+    im4p = pyimg4.IM4P(open(im4p_path, "rb").read())
+    return not im4p.payload.encrypted
+
+
+def _extract_plaintext_payload(im4p_path: str, out_path: str) -> None:
+    """Write an unencrypted IM4P's raw payload, decompressing an lzss kernelcache."""
+    import pyimg4
+
+    im4p = pyimg4.IM4P(open(im4p_path, "rb").read())
+    raw = bytes(im4p.payload.output().data)
     if raw[:8] == b"complzss":
         dec = pyimg4.IM4PData(raw)
         dec.decompress()

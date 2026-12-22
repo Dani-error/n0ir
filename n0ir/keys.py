@@ -38,6 +38,23 @@ KEYS: dict[str, dict[str, KeyPair]] = {
         "RestoreRamDisk": KeyPair("f9bc7df69942f502ef4156bcfe6341f2",
                                   "c72b57001fba724b58619ae6aea6d13b666e321e87f361c9cb712b9f91bd3105"),
     },
+    # iOS 10.2.1 (14D27, codename Dubois) — host-kernel target for the iOS 6
+    # route (Skeuse/retrora1n align on 14D27). In iOS 10 Apple no longer
+    # encrypts the Kernelcache, DeviceTree or ramdisks (they are only
+    # compressed), so only the bootloaders carry keys; the kernelcache is
+    # extracted and decompressed straight from the IPSW with no key.
+    "14D27": {
+        "iBSS": KeyPair("c2c0c416130c01a45507ef6de7de357c",
+                        "ac242a344ed64ac3a1cb93255c0c3d7f600ea7a3e918fde6432dfa9aaa9f2012"),
+        "iBEC": KeyPair("4c582de73e1b0419d17c92720b391680",
+                        "08fea0e7e6cd875915fb000adf66403d2b9ee5c5c8eea6f08b45641ade54fcfe"),
+        "iBoot": KeyPair("7d4c65bb8a5007490a5a339d73e408db",
+                         "a98612bd924e557223703df772ae51943c21607b22fc7fb27241a62869eb92a7"),
+        "LLB": KeyPair("06d42cc33f4760fc8ece8bfb02001539",
+                       "8d5a260353405c955954b8b17d9e77746d7f418c08a59cce9e48a87160cf8a00"),
+        "SEP": KeyPair("8379cc32a9476799e4166850b02aece4",
+                       "94aded296e09cde953d0d5ac432a7983228b26e8d1cc1009d862a22db35cb750"),
+    },
     # iOS 8.4.1 (12H321)
     "12H321": {
         "iBEC": KeyPair("da3f74ed0ed87681e48a39469943b842",

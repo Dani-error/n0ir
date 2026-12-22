@@ -58,6 +58,8 @@ IPOD_TOUCH_6 = Target(
     firmwares=(
         Firmware("8.4", "12H143", signed=False, kernel="xnu-2784.30.7 RELEASE_ARM64_T7000"),
         Firmware("8.4.1", "12H321", signed=False, kernel="xnu-2784.31~1 RELEASE_ARM64_T7000"),
+        # Host-kernel target for the iOS 6 route (Skeuse/retrora1n align on 14D27).
+        Firmware("10.2.1", "14D27", signed=False, kernel="xnu-3789.42.2 RELEASE_ARM64_T7000"),
         Firmware("12.5.6", "16H71", signed=False, kernel="xnu-4903.278.70 RELEASE_ARM64_T7000"),
         # Apple's own signing window moves; `n0ir info` reports the live state.
         Firmware("12.5.8", "16H88", signed=True, kernel="xnu-4903.278.70 RELEASE_ARM64_T7000"),
