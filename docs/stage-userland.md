@@ -28,22 +28,74 @@ patches are a *map of what to patch*, not bytes we can copy.
 
 | step | Skeuse tool | portable? |
 |---|---|---|
-| dyld_shared_cache: 16 K mapping alignment | `patch_dyld_cache_16k.py` | **algorithm** portable; the 3 mapping addrs/sizes + codeSignatureOffset are computed per-cache, so re-derive from *our* armv7 cache header (Skeuse hardcodes 6.1.4 armv7s values) |
+| dyld_shared_cache: 16 K mapping alignment | `patch_dyld_cache_16k.py` | **done (experimental)** — `n0ir/dsc.py` `align_shared_cache_16k`, computed from our armv7 cache header (Skeuse hardcodes 6.1.4 armv7s values). See note below. |
 | dyld_shared_cache: pthread QoS→priority, dispatch drain, IOKit OOL-MIG compat caves | `patch_dyld_cache_16k.py` / `patch_dyld_cache7.py` | **no** — hand-built Thumb-2 caves at fixed armv7s offsets inside libsystem/libdispatch/IOKit; must be located + re-assembled against our armv7 dylibs (REA) |
 | `/usr/lib/dyld`: keep PROT_WRITE on 4 K segments sharing a 16 K page | `patch_dyld7_4k.py` | mostly — same idea as the kernel `mmap_fourk`, but patches the dyld binary; re-derive offsets |
 | per-binary fixups (locationd hardware model, cc_fips_test removal, …) | inline in `prepare_se_rootfs*.sh` | **no** — each is an offset in a specific 6.1.4 binary; re-find in ours |
+
+**DSC 16K alignment, as actually found on our cache.** The real iPod5,1 6.1.3
+`dyld_shared_cache_armv7` (233 MB, magic `dyld_v1   armv7`) has 3 mappings:
+`__TEXT` (0x30000000) and `__DATA` (0x39398000) start 16 K-aligned, but
+`__LINKEDIT` starts at `0x3ae15000` — only **4 K-aligned**. Skeuse's SE cache
+happened to land `__LINKEDIT` on a 16 K boundary, so a header-only edit sufficed;
+ours does not. `align_shared_cache_16k` rounds `__LINKEDIT` **down** to
+`0x3ae14000` (shrinking `__DATA` by 4 K, preserving the `addr − fileOffset =
+0x30000000` invariant and moving no file bytes), zeros slideInfo (no ASLR on a
+tethered boot ⇒ dyld does no rebase writes), and pushes codeSignatureOffset to a
+16 K boundary. **Caveat:** that reclassified 4 K page is not pure padding — it
+holds 0x571 live `__DATA` bytes that become read-only. With slideInfo zeroed dyld
+writes nothing there at load, but if a dylib writes those addresses at runtime it
+will fault; the tool warns, and this must be **boot-tested**. If it faults, the
+fallback is a full cache rebuild that physically relocates `__DATA`/`__LINKEDIT`
+onto 16 K file offsets.
 
 The 16 K wall is why all this exists: the armv7 cache + dylibs are built for 4 K
 pages, and the A8 kernel is 16 K. The kernel patches (`mmap_fourk`,
 `commpage_mirror`, `shared_region_map_bypass`, `ustk_align`) handle the *runtime*
 side; the cache alignment + the dyld 4 K patch handle the *mapping* side.
 
-**C. On-device layout** — surrealra1n-style non-destructive dual-boot: carve a
-second system volume out of the APFS container that holds iOS 12.4.8 and copy the
-adapted tree in, rather than reformatting (the current `RootfsStager.stage()`
-does a destructive `newfs_hfs` on a chosen partition — to be replaced). Done over
-the SSH ramdisk. Needs surrealra1n's exact volume/boot mechanism (its source is
-not yet pulled into scratch).
+**C. On-device layout** — non-destructive dual-boot with stock iOS 12.4.8.
+
+surrealra1n turned out **not** to be a dual-boot for our device: its iPod-touch-6
+path is a destructive futurerestore that wipes the device for a fresh iOS 13, and
+its `dualboot/fstab` (`/dev/disk0s1s3 / apfs ro`, `/dev/disk0s1s4 /private/var`)
+is an unused target-layout artifact. But its `create_fakevar_a12` gives us the
+one verified primitive we need, run over the SSH ramdisk as root@127.0.0.1:2222
+(password `alpine`):
+
+```
+/sbin/newfs_apfs -A -D -o role=r -v <name> /dev/disk0s1
+```
+
+`newfs_apfs` **adds** a volume to the existing container `disk0s1` without
+reformatting it — so stock iOS 12's `disk0s1s1` (system) / `disk0s1s2` (data) are
+untouched. Plan:
+
+1. Over the ramdisk, `newfs_apfs` two new volumes in `disk0s1` → they appear as
+   `disk0s1s3` (iOS 6 system) and `disk0s1s4` (iOS 6 data). **Non-destructive**;
+   never touch s1/s2.
+2. Copy the Phase-B-adapted iOS 6 tree in (asr or cp/rsync over the ramdisk);
+   write an `/etc/fstab` matching surrealra1n's (`/` ro on s3, `/private/var` rw
+   on s4).
+3. **Boot selection is free under n0ir's tethered model** — no bootpicker, no
+   boot-nonce, no patched LLB. Stock iOS 12 boots normally when the device is
+   *not* tethered (completely untouched). iOS 6 boots **only** when n0ir tethers
+   it: gaster → the iOS-6-patched kernelcache with the root pointed at the iOS 6
+   system volume. The tether *is* the OS selector. This is why the tethered
+   approach is strictly safer here than surrealra1n's restore flow.
+
+The current `RootfsStager.stage()` (destructive `newfs_hfs` on a chosen
+partition) is to be replaced by this `newfs_apfs`-add-volume flow.
+
+Open questions to resolve **on-device** (Phase C/D, can't be settled offline):
+the exact APFS `role` flags for a bootable iOS-6 *system* volume vs its data
+volume; how the iOS 10 kernel is told which volume is root (boot-arg `rd=`/root
+path vs a DeviceTree/boot-manifest field); and whether 10.2.1 APFS needs a
+Preboot entry for a non-stock system volume (APFS *sealing* is post-10, so a
+plain volume should mount). Fallback per [[stage4-dualboot-pref]]: if the
+add-volume dual-boot proves intractable, a single-volume iOS 6 install is
+acceptable — but anything destructive to the iOS 12 volume is confirmed with the
+user first.
 
 **D. Boot** — point the boot chain's root at the iOS 6 volume and boot verbose;
 iterate on the inevitable early-userland faults (launchd, the cache mapping, the
