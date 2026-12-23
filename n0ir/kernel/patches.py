@@ -19,6 +19,7 @@ only on hardware — see AI_POLICY.md and docs/stage2-plan.md.
 """
 from __future__ import annotations
 
+import os
 import struct
 from dataclasses import dataclass, field
 
@@ -570,6 +571,15 @@ def commpage_mirror(kc: KernelCache) -> PatchResult:
     map1 = anchors[0]
     map2 = map1 + 0x14
     hook = map1 + 0x28
+    if os.environ.get("N0IR_COMMPAGE_MAP_ONLY"):
+        # Diagnostic variant: relocate the *user* commpage base to 0xFFFF1000 but
+        # leave the derived kernel write pointer (add x8,x8,x9) untouched. On A8
+        # (n102) that pointer is a kernel-side commpage address independent of the
+        # user base, so the +0x1000 cave corrupts it and panics before mountroot.
+        return PatchResult(name, "applied", desc, anchor_va=map1, stage=3,
+                           edits=[Edit(map1, MAP_OLD, MAP_NEW, "mov w1,#0xffff4000 -> #0xffff1000 (map call 1)"),
+                                  Edit(map2, MAP_OLD, MAP_NEW, "mov w1,#0xffff4000 -> #0xffff1000 (map call 2)")],
+                           note="MAP-ONLY diagnostic (no derived-pointer hook)")
     base = _cave_base(kc, name)
     region_start, region_len = _cave_region(kc)
     if base + 0xC > region_start + region_len:

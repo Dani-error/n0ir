@@ -392,3 +392,31 @@ from userland and should be safe unconditionally; the kernel-global ones
 mprotect_compat) run during the kernel's own init and are the early-panic
 suspects. Built `work/boot_safe` = CS + userland-ABI (14 patches), excluding
 those 5, to confirm the safe base and the must-gate set.
+
+### commpage_mirror is the early-panic culprit (kernel pointer, not user)
+
+safe-base (CS + userland-ABI, 14 patches) also SIGSEGVs at launchd -- no early
+panic -- so the early kext data-abort comes from one of the 5 excluded
+kernel-global patches. Of those, only **commpage_mirror** executes before
+mountroot: mprotect_compat/mmap_fourk/pthread_t_offset are userland syscall
+hooks (user_mprotect / mmap / bsdthread_create) that cannot run until launchd
+exists, which is after mountroot. The early panic is pre-mountroot -> it must be
+commpage_mirror. (commpage_base_32bit has edits=[] on 14D27, not applied.)
+
+Disassembly of the 14D27 commpage init at the hook confirms why:
+
+    ldr  x8,[x21,#0x80] ; sub x8,x23,x8 ; ldr x9,[x22,#0x88] ; add x8,x8,x9  <-HOOK
+    str  x8,[x23,#0xad8] ; str x8,[x28,#0xad0] ; strh w20,[x8,#0x1e]  (kernel WRITES)
+
+x8 is the **kernel-side** address the commpage contents are written through --
+independent of the user-base constant (0xFFFF4000) that map1/map2 pass to the
+mappers. Relocating the user base to 0xFFFF1000 does NOT move this kernel
+pointer, so the cave's `add x8,x8,#0x1000` shifts a live kernel write pointer by
+4K and corrupts commpage-adjacent memory, panicking during early init. (The
+patch's own comment is self-inconsistent: "re-apply the 0x4000->0x1000 delta" is
+-0x3000, not +0x1000.) On Skeuse's A9 the derived pointer must be user-relative;
+on A8/n102 it is kernel-relative.
+
+Fix candidate: keep map1/map2 (relocate the *user* commpage to 0xFFFF1000) and
+DROP the derived-pointer hook. Gated behind N0IR_COMMPAGE_MAP_ONLY=1 for the
+test; built work/boot_maponly = safe-base + map-only commpage_mirror.
