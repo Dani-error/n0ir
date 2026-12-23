@@ -529,45 +529,49 @@ def csops_bypass(kc: KernelCache) -> PatchResult:
 
 
 def commpage_mirror(kc: KernelCache) -> PatchResult:
-    """Stage 3: put the 32-bit ARM commpage content at 0xFFFF1000 (iOS 6 armv7).
+    """Stage 3: relocate the 32-bit ARM commpage user base to 0xFFFF0000 (map-only).
 
-    Skeuse's A9 se.py #1, applied identically on A8/n102 — the commpage-populate
-    code is byte-for-byte structurally the same on both kernels (verified by
-    disassembling our 14D27 iPod7,1 kernel against Skeuse's n69 A9 reference:
-    identical `ldr/sub/ldr/add` pointer derivation, the same two `mov w1` map
-    calls, the same store-to-two-globals and `strh [x8,#0x1e]` write). The init
-    calls the mapper twice with the user base in w1, then derives the kernel
-    write pointer:
+    The commpage init maps the 32-bit commpage twice (user base in w1) then
+    derives the kernel write pointer:
 
         mov w1, #-0xc000        ; 0x1297FFE1  user base 0xFFFF4000  (map call 1)
         ...
         mov w1, #-0xc000        ; 0x1297FFE1  user base 0xFFFF4000  (map call 2)
         ...
-        add x8, x8, x9          ; 0x8B090108  commPagePtr (kernel write pointer)   <- hook
+        add x8, x8, x9          ; 0x8B090108  commPagePtr (kernel write pointer)
 
     iOS 8.4/10 map the 32-bit commpage at user base 0xFFFF4000; iOS 6 armv7 reads
-    it at 0xFFFF1000. Two edits together land it there:
+    it at 0xFFFF1000. We rewrite both `mov w1` to #-0xf000 (0x129FFFE1 =
+    MOVN w1,#0xFFFF = user base 0xFFFF0000; 16K-aligned, as the mapper asserts
+    `and x9,x9,addr; cbnz x9,<panic>` with the page mask 0x3FFF and rejects a
+    4K base like 0xFFFF1000).
 
-      * both `mov w1` -> #-0xf000 (0x129FFFE1 = MOVN w1,#0xFFFF = user base
-        0xFFFF0000). 0xFFFF0000 is 16K-aligned; the mapper asserts alignment
-        (`and x9,x9,addr; cbnz x9,<panic>` with x9 = page mask 0x3FFF), so a
-        4K-granular base like 0xFFFF1000 is rejected — we must map the page at
-        0xFFFF0000 and offset the *content* instead.
-      * the `add x8,x8,x9` is hooked through a cave that also adds +0x1000 to
-        commPagePtr, so the kernel writes the commpage fields 0x1000 into the
-        0xFFFF0000 page; they appear at user 0xFFFF1000, where iOS 6 reads.
+    MAP-ONLY on A8/n102 — the +0x1000 content hook is UNSAFE here. Skeuse's A9
+    se.py #1 also hooks `add x8,x8,x9` through a cave that adds +0x1000 to
+    commPagePtr, so the commpage *content* lands at 0xFFFF1000 (where iOS 6
+    reads). That hook is byte-identical on A8, BUT on A8 it corrupts kernel
+    memory: a bisection boot (CS bypass + commpage-hook only) panicked the arm64
+    ramdisk's launchd with SIGTRAP (ns 2 subcode 0x5). The +0x1000 write overflows
+    the A8 32-bit commpage backing into the adjacent 64-bit commpage that arm64
+    userland uses (A9's backing layout leaves room, so the identical hook is safe
+    there). In an armv7-only disk0s1s3 boot the corruption is invisible (no arm64
+    userland), but it is real, so we do not ship it.
 
-    (An earlier build ran map-only — base moved, no content offset — on a theory
-    that the +0x1000 hook corrupted kernel memory on A8; that was a misattributed
-    early panic from a pre-cache-fix build. The A9 reference applies the identical
-    hook, so it is restored here; map-only leaves the content at 0xFFFF0000 and
-    launchd SIGSEGVs reading an empty commpage at 0xFFFF1000.)
+    Consequence: map-only leaves the 32-bit commpage *content* at 0xFFFF0000,
+    while iOS 6 reads 0xFFFF1000. This is NOT the launchd blocker — the armv7
+    launchd SIGSEGV is identical with no commpage patch (boot_csonly), map-only
+    (boot_maponly) and the hook (boot_ios6_v2). TODO: land the content at
+    0xFFFF1000 on A8 without overflowing the backing (e.g. grow the 32-bit
+    commpage allocation, or a separate 16K-aligned alias mapping) once the real
+    launchd blocker is understood.
+
+    The two map words are asserted; the hook word (0x8B090108) is required at
+    +0x28 only to disambiguate the map/map/add signature, not edited.
     """
     name = "commpage_mirror"
-    desc = "map 32-bit commpage content at 0xFFFF1000 (iOS 6 armv7)"
+    desc = "relocate 32-bit commpage user base to 0xFFFF0000 (iOS 6 armv7, map-only)"
     MAP_OLD, MAP_NEW = 0x1297FFE1, 0x129FFFE1     # user base 0xFFFF4000 -> 0xFFFF0000
-    HOOK_OLD = 0x8B090108                         # add x8, x8, x9 (commPagePtr)
-    ADD_X8_4K = 0x91400508                        # add x8, x8, #0x1000  (#1, lsl #12)
+    HOOK_OLD = 0x8B090108                         # add x8, x8, x9 (signature only)
     anchors = [va for va in _find_word(kc, MAP_OLD)
                if kc.u32(va + 0x14) == MAP_OLD and kc.u32(va + 0x28) == HOOK_OLD]
     if not anchors:
@@ -577,26 +581,10 @@ def commpage_mirror(kc: KernelCache) -> PatchResult:
                            note=f"{len(anchors)} commpage candidates; ambiguous")
     map1 = anchors[0]
     map2 = map1 + 0x14
-    hook = map1 + 0x28
-    base = _cave_base(kc, name)
-    region_start, region_len = _cave_region(kc)
-    if base + 0x10 > region_start + region_len:
-        return PatchResult(name, "located", desc, anchor_va=map1, stage=3,
-                           note="cave scratch too small for commpage trampoline")
-    cave = [
-        HOOK_OLD,                   # +0x00 add x8,x8,x9     (displaced original)
-        ADD_X8_4K,                  # +0x04 add x8,x8,#0x1000 (content -> 0xFFFF1000)
-        _b(base + 8, hook + 4),     # +0x08 b hook+4
-    ]
-    edits = [
-        Edit(map1, MAP_OLD, MAP_NEW, "map call 1: user base 0xFFFF4000 -> 0xFFFF0000"),
-        Edit(map2, MAP_OLD, MAP_NEW, "map call 2: user base 0xFFFF4000 -> 0xFFFF0000"),
-        Edit(hook, HOOK_OLD, _b(hook, base), "add x8,x8,x9 -> B cave (+0x1000 on commPagePtr)"),
-    ]
-    edits += _cave_fill(base, cave, "commpage cave")
-    return PatchResult(name, "applied", desc, anchor_va=map1, stage=3, edits=edits,
-                       note=f"user base 0xFFFF0000 + commPagePtr +0x1000 -> content at 0xFFFF1000 "
-                            f"(Skeuse-exact); cave @ {base:#x}")
+    return PatchResult(name, "applied", desc, anchor_va=map1, stage=3,
+                       edits=[Edit(map1, MAP_OLD, MAP_NEW, "map call 1: user base 0xFFFF4000 -> 0xFFFF0000"),
+                              Edit(map2, MAP_OLD, MAP_NEW, "map call 2: user base 0xFFFF4000 -> 0xFFFF0000")],
+                       note="user base 0xFFFF4000 -> 0xFFFF0000 only (A8 +0x1000 hook corrupts the 64-bit commpage)")
 
 
 def mprotect_compat(kc: KernelCache) -> PatchResult:

@@ -315,29 +315,22 @@ class TestCaveInfra(unittest.TestCase):
         off -= 0x04000000 if off & 0x02000000 else 0
         self.assertEqual(0x1010 + (off << 2), 0x1000)
 
-    def test_commpage_mirror_hook_and_cave(self):
-        # Skeuse-exact: relocate the USER commpage base (both map calls) to
-        # 0xFFFF0000 AND hook the derived commPagePtr (add x8,x8,x9) through a
-        # cave that adds +0x1000, so the content lands at user 0xFFFF1000.
-        from n0ir.kernel.patches import commpage_mirror, _cave_base, _b
+    def test_commpage_mirror_map_only(self):
+        # A8/n102: relocate the USER commpage base (both map calls) to 0xFFFF0000
+        # but leave the derived commPagePtr (add x8,x8,x9) untouched -- the
+        # +0x1000 content hook corrupts the A8 64-bit commpage (ramdisk SIGTRAP).
+        from n0ir.kernel.patches import commpage_mirror
         img = self._build()
         r = commpage_mirror(KernelCache(img))
         self.assertEqual((r.status, r.stage), ("applied", 3))
-        self.assertEqual(len(r.edits), 6)       # 2 map + 1 hook + 3 cave words
-        # the two map edits assert the original base
-        self.assertEqual(sum(1 for e in r.edits if e.old == self.MAP), 2)
+        self.assertEqual(len(r.edits), 2)                        # two map edits, no cave
+        self.assertTrue(all(e.old == self.MAP for e in r.edits))
 
         out = KernelPatcher(img).apply(max_stage=3)
         okc = KernelCache(out)
-        base = _cave_base(okc, "commpage_mirror")
-        self.assertEqual(okc.u32(self.EXEC), 0x129FFFE1)         # map1 -> 0xFFFF0000
+        self.assertEqual(okc.u32(self.EXEC), 0x129FFFE1)         # map1 base -> 0xFFFF0000
         self.assertEqual(okc.u32(self.EXEC + 0x14), 0x129FFFE1)  # map2
-        # hook word now branches to the cave
-        self.assertEqual(okc.u32(self.EXEC + 0x28), _b(self.EXEC + 0x28, base))
-        # cave: displaced add, +0x1000, branch back to hook+4
-        self.assertEqual(okc.u32(base), self.HOOK)               # add x8,x8,x9
-        self.assertEqual(okc.u32(base + 4), 0x91400508)          # add x8,x8,#0x1000
-        self.assertEqual(okc.u32(base + 8), _b(base + 8, self.EXEC + 0x28 + 4))
+        self.assertEqual(okc.u32(self.EXEC + 0x28), self.HOOK)   # derived-ptr add untouched
         self.assertEqual(KernelPatcher(out).apply(max_stage=3), out)  # idempotent
 
     def test_commpage_mirror_gated_out_of_stage2(self):
