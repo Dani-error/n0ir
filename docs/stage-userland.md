@@ -30,7 +30,7 @@ patches are a *map of what to patch*, not bytes we can copy.
 |---|---|---|
 | dyld_shared_cache: 16 K mapping alignment | `patch_dyld_cache_16k.py` | **done (experimental)** — `n0ir/dsc.py` `align_shared_cache_16k`, computed from our armv7 cache header (Skeuse hardcodes 6.1.4 armv7s values). See note below. |
 | dyld_shared_cache: pthread QoS→priority, dispatch drain, IOKit OOL-MIG compat caves | `patch_dyld_cache_16k.py` / `patch_dyld_cache7.py` | **no** — hand-built Thumb-2 caves at fixed armv7s offsets inside libsystem/libdispatch/IOKit; must be located + re-assembled against our armv7 dylibs (REA) |
-| `/usr/lib/dyld`: keep PROT_WRITE on 4 K segments sharing a 16 K page | `patch_dyld7_4k.py` | mostly — same idea as the kernel `mmap_fourk`, but patches the dyld binary; re-derive offsets |
+| `/usr/lib/dyld`: keep PROT_WRITE on 4 K segments sharing a 16 K page | `patch_dyld_4k.py` | **done** — `n0ir/userland.py` `patch_dyld_4k`, re-derived for our 6.1.3 dyld via REA (3 sites, signature-anchored) |
 | per-binary fixups (locationd hardware model, cc_fips_test removal, …) | inline in `prepare_se_rootfs*.sh` | **no** — each is an offset in a specific 6.1.4 binary; re-find in ours |
 
 **DSC 16K alignment, as actually found on our cache.** The real iPod5,1 6.1.3
@@ -48,6 +48,19 @@ writes nothing there at load, but if a dylib writes those addresses at runtime i
 will fault; the tool warns, and this must be **boot-tested**. If it faults, the
 fallback is a full cache rebuild that physically relocates `__DATA`/`__LINKEDIT`
 onto 16 K file offsets.
+
+**dyld 4K patch, re-derived (not ported).** dyld on iOS 6 is *not* stripped — it
+keeps C++ mangled symbols — so the three sites were located precisely in our
+6.1.3 armv7 build with REA rather than copied from Skeuse's 6.1.4 armv7s offsets:
+`ImageLoaderMachO::mapSegments` @`0xdbcc` computes the mmap protection as
+`fp = r5 | PROT_WRITE` unless `segWriteable()==0` — the gate `cmp r0,#0`
+(then `it eq; moveq fp,r5`) becomes `cmp r5,#5`, so write is dropped only for a
+pure R|X segment (`r5 == VM_PROT_READ|EXECUTE == 5`); and the two `bl _vm_protect`
+calls in `segMakeWritable` @`0xcb7a` and `segProtect` @`0xcc8c` become
+`movs r0,#0; nop` (return KERN_SUCCESS without touching the protection). Each is
+anchored by a unique byte signature and asserts the original, so it self-checks
+that it is editing the 6.1.3 dyld. This is the same intent as Skeuse's
+`patch_dyld_4k.py`, at our own offsets.
 
 The 16 K wall is why all this exists: the armv7 cache + dylibs are built for 4 K
 pages, and the A8 kernel is 16 K. The kernel patches (`mmap_fourk`,
