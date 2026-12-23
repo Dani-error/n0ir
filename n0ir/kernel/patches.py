@@ -118,6 +118,51 @@ def _find_pair(kc: KernelCache, w0: int, w1: int) -> list[int]:
     return [va for va in _find_word(kc, w0) if kc.u32(va + 4) == w1]
 
 
+def _b(src_va: int, dst_va: int) -> int:
+    """Encode an unconditional `B` from `src_va` to `dst_va` (±128 MB)."""
+    return 0x14000000 | (((dst_va - src_va) >> 2) & 0x03FFFFFF)
+
+
+def _cave_region(kc: KernelCache) -> tuple[int, int]:
+    """The free executable scratch at the tail of __TEXT_EXEC: (start_va, nbytes).
+
+    iOS 10 kernelcaches pad __TEXT_EXEC with zeros up to the page boundary; that
+    tail is RX-mapped and unused, so hook-and-cave patches carve their trampoline
+    code from it (the same region Skeuse uses on the SE). The start is rounded up
+    to 16 bytes and the final word is left as a guard.
+    """
+    seg = next(s for s in kc.segments if s.name == "__TEXT_EXEC")
+    blob = bytes(kc.data[seg.fileoff:seg.fileoff + seg.filesize])
+    n = 0
+    for i in range(len(blob) - 1, -1, -1):
+        if blob[i] != 0:
+            break
+        n += 1
+    start_va = (seg.vmaddr + seg.filesize - n + 0xF) & ~0xF
+    return start_va, (seg.vmaddr + seg.filesize - 4) - start_va
+
+
+# Fixed byte slots within the __TEXT_EXEC tail cave, so independent cave patches
+# never collide (there is ~0x3a00 of scratch; the largest, mmap, needs < 0x200).
+_CAVE_SLOTS = {
+    "commpage_mirror": 0x000,
+    "mprotect_compat": 0x040,
+    "ustk_align":      0x0A0,
+    "mmap_fourk":      0x0E0,
+}
+
+
+def _cave_base(kc: KernelCache, name: str) -> int:
+    start, _ = _cave_region(kc)
+    return start + _CAVE_SLOTS[name]
+
+
+def _cave_fill(base_va: int, words: list[int], note: str) -> list[Edit]:
+    """Edits that write `words` into a cave, asserting each slot is currently 0."""
+    return [Edit(base_va + 4 * i, 0x00000000, wrd, f"{note}[{i}]")
+            for i, wrd in enumerate(words)]
+
+
 # ---------------------------------------------------------------- patches
 def amfi_get_out_of_my_way(kc: KernelCache) -> PatchResult:
     """Force AMFI's 'amfi_get_out_of_my_way' gate so the relaxed path is always taken.
@@ -452,11 +497,68 @@ def csops_bypass(kc: KernelCache) -> PatchResult:
                        note="Skeuse A9 se.py csops bypass; anchored on the unique MAC-check cbnz w22")
 
 
+def commpage_mirror(kc: KernelCache) -> PatchResult:
+    """Stage 3: map the 32-bit ARM commpage at 0xFFFF1000 (iOS 6 armv7 ABI).
+
+    This is Skeuse's A9 se.py #1 — the correct iOS-10 mechanism, superseding the
+    8.4-era `commpage_base_32bit` (which stays `located` on 14D27). The commpage
+    init calls the mapper twice with the base in w1, then derives a related
+    pointer:
+
+        mov w1, #-0xc000        ; 0x1297FFE1  base = 0xFFFF4000  (map call 1)
+        ...
+        mov w1, #-0xc000        ; 0x1297FFE1  base = 0xFFFF4000  (map call 2)
+        ...
+        add x8, x8, x9          ; 0x8B090108  derived commpage pointer  <- hook
+
+    Rewriting both `mov w1` to #-0xf000 moves the mapped base to 0xFFFF1000, and
+    the hook redirects the derived-pointer `add` through a cave that re-adds the
+    0x1000 delta so the derived pointer still lands inside the relocated page:
+
+        cave: add x8, x8, x9        (the displaced instruction)
+              add x8, x8, #0x1000   (re-apply the 0x4000->0x1000 base delta)
+              b    <hook+4>
+
+    The map/map/hook triple is a unique signature in this kernel; the two map
+    words and the hook word are asserted, and the cave is written into the
+    __TEXT_EXEC tail scratch (each slot asserted zero first).
+    """
+    name = "commpage_mirror"
+    desc = "map the 32-bit commpage at 0xFFFF1000 (iOS 6 armv7, Skeuse se.py #1)"
+    MAP_OLD, MAP_NEW = 0x1297FFE1, 0x129FFFE1     # mov w1,#0xffff4000 -> #0xffff1000
+    HOOK_OLD = 0x8B090108                         # add x8, x8, x9
+    ADD_X8_X9 = 0x8B090108
+    ADD_X8_4K = 0x91400508                        # add x8, x8, #0x1000
+    anchors = [va for va in _find_word(kc, MAP_OLD)
+               if kc.u32(va + 0x14) == MAP_OLD and kc.u32(va + 0x28) == HOOK_OLD]
+    if not anchors:
+        return PatchResult(name, "not_found", desc, stage=3)
+    if len(anchors) > 1:
+        return PatchResult(name, "located", desc, anchor_va=anchors[0], stage=3,
+                           note=f"{len(anchors)} commpage candidates; ambiguous")
+    map1 = anchors[0]
+    map2 = map1 + 0x14
+    hook = map1 + 0x28
+    base = _cave_base(kc, name)
+    region_start, region_len = _cave_region(kc)
+    if base + 0xC > region_start + region_len:
+        return PatchResult(name, "located", desc, anchor_va=map1, stage=3,
+                           note="cave scratch too small for commpage trampoline")
+    cave_words = [ADD_X8_X9, ADD_X8_4K, _b(base + 8, hook + 4)]
+    edits = [Edit(map1, MAP_OLD, MAP_NEW, "mov w1,#0xffff4000 -> #0xffff1000 (map call 1)"),
+             Edit(map2, MAP_OLD, MAP_NEW, "mov w1,#0xffff4000 -> #0xffff1000 (map call 2)"),
+             Edit(hook, HOOK_OLD, _b(hook, base), "add x8,x8,x9 -> B commpage cave")]
+    edits += _cave_fill(base, cave_words, "commpage cave")
+    return PatchResult(name, "applied", desc, anchor_va=map1, stage=3, edits=edits,
+                       note=f"cave @ {base:#x}; Skeuse se.py #1, originals byte-identical on 14D27")
+
+
 # Order matters only for display. Stage 3 entries are gated out of the default
 # apply() by KernelPatcher.apply(max_stage=...); scan() always reports them.
 ALL_PATCHES = (amfi_get_out_of_my_way, cs_enforcement_disable, root_mount_rw,
                commpage_base_32bit, bsdthread_register_legacy,
-               shared_region_base_arm, posix_spawn_compat, csops_bypass)
+               shared_region_base_arm, posix_spawn_compat, csops_bypass,
+               commpage_mirror)
 
 
 def scan(kc: KernelCache) -> list[PatchResult]:

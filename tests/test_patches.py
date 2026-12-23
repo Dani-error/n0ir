@@ -287,5 +287,62 @@ class TestPatchFinders(unittest.TestCase):
         self.assertEqual(out[off:off + 4], struct.pack("<I", 0xDEADBEEF))
 
 
+class TestCaveInfra(unittest.TestCase):
+    """The __TEXT_EXEC tail-cave allocator and the commpage_mirror patch that
+    exercises it (hook -> cave trampoline), on a synthetic exec segment."""
+
+    EXEC = 0x8000
+    MAP, HOOK = 0x1297FFE1, 0x8B090108
+
+    def _build(self):
+        w = fx.words
+        body = w(self.MAP, fx.NOP, fx.NOP, fx.NOP, fx.NOP,   # map1 @ +0x00
+                 self.MAP, fx.NOP, fx.NOP, fx.NOP, fx.NOP,   # map2 @ +0x14
+                 self.HOOK, fx.RET)                          # hook @ +0x28
+        return fx.build_macho([("__TEXT_EXEC", self.EXEC, body + b"\x00" * 0x80)])
+
+    def test_cave_region_finds_tail_padding(self):
+        from n0ir.kernel.patches import _cave_region, _b
+        kc = KernelCache(self._build())
+        start, length = _cave_region(kc)
+        self.assertTrue(start % 16 == 0)
+        self.assertGreaterEqual(length, 0x40)
+        self.assertEqual(kc.u32(start), 0)                   # scratch is zero
+        # _b round-trips forward and backward
+        self.assertEqual(_b(0x1000, 0x1010), 0x14000004)
+        back = _b(0x1010, 0x1000)
+        off = back & 0x03FFFFFF
+        off -= 0x04000000 if off & 0x02000000 else 0
+        self.assertEqual(0x1010 + (off << 2), 0x1000)
+
+    def test_commpage_mirror_trampoline(self):
+        from n0ir.kernel.patches import commpage_mirror
+        img = self._build()
+        r = commpage_mirror(KernelCache(img))
+        self.assertEqual((r.status, r.stage), ("applied", 3))
+        cave = [e for e in r.edits if e.old == 0]
+        self.assertEqual(len(r.edits), 6)       # 3 in-place + 3 cave fills
+        self.assertEqual([e.new for e in cave][:2], [0x8B090108, 0x91400508])
+
+        out = KernelPatcher(img).apply(max_stage=3)
+        okc = KernelCache(out)
+        self.assertEqual(okc.u32(self.EXEC), 0x129FFFE1)        # map1 base -> 0xFFFF0000
+        self.assertEqual(okc.u32(self.EXEC + 0x14), 0x129FFFE1)  # map2
+        hook = self.EXEC + 0x28
+        self.assertEqual(okc.u32(hook) & 0xFC000000, 0x14000000)  # hook -> B
+        base = cave[0].va
+        self.assertEqual(hook + ((okc.u32(hook) & 0x03FFFFFF) << 2), base)  # B targets cave
+        bb = cave[2].new                                        # cave branch-back
+        off = bb & 0x03FFFFFF
+        off -= 0x04000000 if off & 0x02000000 else 0
+        self.assertEqual(cave[2].va + (off << 2), hook + 4)     # returns to hook+4
+        self.assertEqual(KernelPatcher(out).apply(max_stage=3), out)  # idempotent
+
+    def test_commpage_mirror_gated_out_of_stage2(self):
+        kp = KernelPatcher(self._build())
+        kp.apply()   # max_stage=2
+        self.assertNotIn("commpage_mirror", kp.last_applied)
+
+
 if __name__ == "__main__":
     unittest.main()

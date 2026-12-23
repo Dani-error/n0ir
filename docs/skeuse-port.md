@@ -13,14 +13,15 @@ Status legend: **done** (finder in `n0ir/kernel/patches.py`, applies + tested),
 **todo** (not yet ported), **cave** (needs the code-cave allocator, not built
 yet), **n/a** (not needed for our target).
 
-## Code-cave infrastructure — todo (blocks every `cave` row)
+## Code-cave infrastructure — done
 
-Skeuse's hook-and-cave patches branch to a free region of the kernelcache
-(`write_cave(va, [words])` at e.g. `0xfffffff0074fb430` on the SE) and run a few
-hand-assembled instructions. n0ir's patcher only does in-place word edits so
-far. Needed: a free-exec-space allocator + a cave-fill edit that does not assert
-an original word + a `B`-to-cave helper. Until then the `cave` rows below are
-blocked.
+Skeuse's hook-and-cave patches branch to a free region of the kernelcache and
+run a few hand-assembled instructions. n0ir now carves caves from the **zero
+padding at the tail of `__TEXT_EXEC`** (~0x3a00 bytes on 14D27, RX-mapped),
+via `patches.py`: `_cave_region(kc)` locates the padding, `_CAVE_SLOTS` gives
+each cave patch a fixed non-colliding offset, `_cave_fill(base, words, note)`
+emits edits that assert each slot is zero before writing, and `_b(src, dst)`
+encodes the hook/return branches. Proven end-to-end by `commpage_mirror`.
 
 ## Core iOS-6 ABI (`patch_kernelcache_se.py`) — the boot-critical set
 
@@ -35,10 +36,10 @@ blocked.
 | `load_machfile_resid` | <16 KB Mach-O header resid bypass | todo |
 | `hdr_cs_valid` / `hdr_cs_tainted` | NOP the CS_VALID/CS_TAINTED header gates | todo (2 candidate sites) |
 | `pthread_t_offset` | bsdthread_create PTHREAD_T_OFFSET (pthread kext) | todo |
-| `commpage_mirror` | 32-bit commpage mirror at 0xFFFF1000 (map1/map2/hook) | **cave** (supersedes the 8.4-era `commpage_base_32bit`, which stays `located` on 14D27) |
-| `mprotect_compat` | sub-16 KB permission-restricting mprotect no-op | **cave** |
-| `ustk_align` | 16 KB user_stack alignment in exec_mach_imgact | **cave** |
-| `mmap_fourk` | 4 KB mmap on a 16 KB kernel (hook + several caves) | **cave** (largest) |
+| `commpage_mirror` | 32-bit commpage mirror at 0xFFFF1000 (map1/map2/hook + cave) | **done** (supersedes the 8.4-era `commpage_base_32bit`, which stays `located` on 14D27) |
+| `mprotect_compat` | sub-16 KB permission-restricting mprotect no-op | cave (todo) |
+| `ustk_align` | 16 KB user_stack alignment in exec_mach_imgact | cave (todo) |
+| `mmap_fourk` | 4 KB mmap on a 16 KB kernel (hook + several caves) | cave (todo, largest) |
 
 ## Device / feature patches (`p28`/`p29`/`p30`/`p31_touch`) — selectable
 
