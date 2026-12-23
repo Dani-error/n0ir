@@ -123,23 +123,24 @@ def _b(src_va: int, dst_va: int) -> int:
     return 0x14000000 | (((dst_va - src_va) >> 2) & 0x03FFFFFF)
 
 
+_CAVE_RESERVE = 0x600   # scratch reserved at the __TEXT_EXEC tail (<< the padding)
+
+
 def _cave_region(kc: KernelCache) -> tuple[int, int]:
-    """The free executable scratch at the tail of __TEXT_EXEC: (start_va, nbytes).
+    """The reserved executable scratch at the tail of __TEXT_EXEC: (start, nbytes).
 
     iOS 10 kernelcaches pad __TEXT_EXEC with zeros up to the page boundary; that
-    tail is RX-mapped and unused, so hook-and-cave patches carve their trampoline
-    code from it (the same region Skeuse uses on the SE). The start is rounded up
-    to 16 bytes and the final word is left as a guard.
+    tail is RX-mapped and unused, so hook-and-cave patches carve trampoline code
+    from it (the same region Skeuse uses on the SE). The start is derived from the
+    *segment geometry* (end − _CAVE_RESERVE, 16-aligned), never from the current
+    byte contents, so it is stable whether or not caves are already written — and
+    each cave word is still asserted zero on first write (see ``_cave_fill``), so
+    a reserve that would overlap real code fails loudly instead of corrupting it.
     """
     seg = next(s for s in kc.segments if s.name == "__TEXT_EXEC")
-    blob = bytes(kc.data[seg.fileoff:seg.fileoff + seg.filesize])
-    n = 0
-    for i in range(len(blob) - 1, -1, -1):
-        if blob[i] != 0:
-            break
-        n += 1
-    start_va = (seg.vmaddr + seg.filesize - n + 0xF) & ~0xF
-    return start_va, (seg.vmaddr + seg.filesize - 4) - start_va
+    end = seg.vmaddr + seg.filesize
+    start = (end - _CAVE_RESERVE) & ~0xF
+    return start, end - start
 
 
 # Fixed byte slots within the __TEXT_EXEC tail cave, so independent cave patches
@@ -553,12 +554,129 @@ def commpage_mirror(kc: KernelCache) -> PatchResult:
                        note=f"cave @ {base:#x}; Skeuse se.py #1, originals byte-identical on 14D27")
 
 
+def mprotect_compat(kc: KernelCache) -> PatchResult:
+    """Stage 3: let iOS 6's sub-16 KB mprotect calls succeed (Skeuse se.py #5).
+
+    user_mprotect rejects (EINVAL) any address that is not page-aligned; on a
+    16 KB kernel that kills iOS 6's 4 KB-granular mprotect calls. The function
+    computes `x8 = addr & (page_size-1)` and gates on it:
+
+        ... and x8, x8, x19          ; x8 = addr & 0x3fff
+        cbz  x8, normal              ; aligned -> normal body          <- hook
+        mov  w0, #0x16               ; EINVAL                          (hook+0x4)
+        b    epilogue
+      normal: ldr x21,[x1,#8] ...                                      (hook+0xc)
+      epilogue: ldp x29,x30 ...                                        (hook+0x90)
+
+    The hook sends the gate through a cave that keeps the original behaviour but
+    adds a bypass: if the region is NOT requesting PROT_WRITE|EXEC and is only
+    sub-16 KB-misaligned, return success (a no-op) instead of EINVAL. Return
+    targets are taken from *our* layout (normal = hook+0xc, not the SE kernel's
+    +0x10). Anchored on the unique alignment-mask compute; the EINVAL / normal /
+    epilogue words are all asserted.
+    """
+    name = "mprotect_compat"
+    desc = "sub-16KB mprotect no-op for iOS 6 (non-W|X) instead of EINVAL"
+    sig = [0x320003E9, 0x1AC82128, 0x51000508, 0x93407D08, 0x8A130108, 0xB4000068]
+    needle = struct.pack("<%dI" % len(sig), *sig)
+    anchors: list[int] = []
+    for seg in arm64.exec_segments(kc):
+        blob = bytes(kc.data[seg.fileoff:seg.fileoff + seg.filesize])
+        off = 0
+        while True:
+            i = blob.find(needle, off)
+            if i < 0:
+                break
+            off = i + 4
+            if i % 4 == 0:
+                anchors.append(seg.vmaddr + i)
+    if not anchors:
+        return PatchResult(name, "not_found", desc, stage=3)
+    if len(anchors) > 1:
+        return PatchResult(name, "located", desc, anchor_va=anchors[0], stage=3,
+                           note=f"{len(anchors)} candidates; ambiguous")
+    hook = anchors[0] + 0x14               # the `cbz x8` gate
+    einval, normal, epilogue = hook + 0x4, hook + 0xC, hook + 0x90
+    HOOK_OLD = 0xB4000068
+    for va, want, lbl in ((einval, 0x528002C0, "EINVAL mov w0,#0x16"),
+                          (normal, 0xF9400435, "normal ldr x21,[x1,#8]"),
+                          (epilogue, 0xA9427BFD, "epilogue ldp x29,x30")):
+        if kc.u32(va) != want:
+            return PatchResult(name, "located", desc, anchor_va=hook, stage=3,
+                               note=f"{lbl} @ {va:#x} was {kc.u32(va):#010x}; needs review")
+    base = _cave_base(kc, name)
+    region_start, region_len = _cave_region(kc)
+    if base + 0x30 > region_start + region_len:
+        return PatchResult(name, "located", desc, anchor_va=hook, stage=3,
+                           note="cave scratch too small for mprotect trampoline")
+    cave = [
+        0xF9400435,                 # +0x00 ldr x21,[x1,#8]      (len)
+        0xB9401029,                 # +0x04 ldr w9,[x1,#0x10]    (prot)
+        0x721F053F,                 # +0x08 tst w9,#0x6          (W|X?)
+        0x540000C1,                 # +0x0c b.ne +0x18 -> do_align
+        0xAA15026A,                 # +0x10 orr x10,x19,x21
+        0xF240355F,                 # +0x14 tst x10,#0x3fff      (16K-aligned?)
+        0x54000060,                 # +0x18 b.eq +0xc -> do_align
+        0x52800000,                 # +0x1c mov w0,#0            (sub-16K & !W|X: success)
+        _b(base + 0x20, epilogue),  # +0x20 b epilogue
+        0xB4000048,                 # +0x24 cbz x8,+0x8 -> normal   [do_align]
+        _b(base + 0x28, einval),    # +0x28 b EINVAL
+        _b(base + 0x2C, normal),    # +0x2c b normal
+    ]
+    edits = [Edit(hook, HOOK_OLD, _b(hook, base), "cbz x8 -> B mprotect cave")]
+    edits += _cave_fill(base, cave, "mprotect cave")
+    return PatchResult(name, "applied", desc, anchor_va=hook, stage=3, edits=edits,
+                       note=f"cave @ {base:#x}; Skeuse se.py #5 adapted to our layout "
+                            "(normal=hook+0xc); EINVAL/normal/epilogue asserted")
+
+
+def ustk_align(kc: KernelCache) -> PatchResult:
+    """Stage 3: 16 KB-align the user stack in exec_mach_imgact (Skeuse se.py #7).
+
+    iOS 6's 32-bit crt lays the main thread's stack out 4 KB-aligned, but the
+    16 KB kernel needs the user_stack pointer 16 KB-aligned or the first stack
+    page maps short. exec_mach_imgact loads the stack pointer:
+
+        ldr x21, [x8, #0x20]         ; 0xF9401115  (anchor: preceding load)
+        ldr x22, [sp, #0x100]        ; 0xF94083F6  user_stack                <- hook
+
+    The hook routes through a cave that rounds x22 down to a 16 KB boundary and
+    writes it back before returning to hook+4. Anchored on the unique
+    (ldr x21,[x8,#0x20]; ldr x22,[sp,#0x100]) pair.
+    """
+    name = "ustk_align"
+    desc = "16KB-align the user stack for iOS 6 (exec_mach_imgact)"
+    PREV, HOOK_OLD = 0xF9401115, 0xF94083F6
+    hits = _find_pair(kc, PREV, HOOK_OLD)
+    if not hits:
+        return PatchResult(name, "not_found", desc, stage=3)
+    if len(hits) > 1:
+        return PatchResult(name, "located", desc, anchor_va=hits[0], stage=3,
+                           note=f"{len(hits)} candidates; ambiguous")
+    hook = hits[0] + 4
+    base = _cave_base(kc, name)
+    region_start, region_len = _cave_region(kc)
+    if base + 0x10 > region_start + region_len:
+        return PatchResult(name, "located", desc, anchor_va=hook, stage=3,
+                           note="cave scratch too small for ustk trampoline")
+    cave = [
+        0xF94083F6,                 # ldr x22,[sp,#0x100]   (displaced)
+        0x9272C6D6,                 # and x22,x22,#~0x3fff  (round down to 16K)
+        0xF90083F6,                 # str x22,[sp,#0x100]
+        _b(base + 0xC, hook + 4),   # b hook+4
+    ]
+    edits = [Edit(hook, HOOK_OLD, _b(hook, base), "ldr x22 -> B ustk cave")]
+    edits += _cave_fill(base, cave, "ustk cave")
+    return PatchResult(name, "applied", desc, anchor_va=hook, stage=3, edits=edits,
+                       note=f"cave @ {base:#x}; Skeuse se.py #7")
+
+
 # Order matters only for display. Stage 3 entries are gated out of the default
 # apply() by KernelPatcher.apply(max_stage=...); scan() always reports them.
 ALL_PATCHES = (amfi_get_out_of_my_way, cs_enforcement_disable, root_mount_rw,
                commpage_base_32bit, bsdthread_register_legacy,
                shared_region_base_arm, posix_spawn_compat, csops_bypass,
-               commpage_mirror)
+               commpage_mirror, mprotect_compat, ustk_align)
 
 
 def scan(kc: KernelCache) -> list[PatchResult]:

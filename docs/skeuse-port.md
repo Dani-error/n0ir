@@ -37,8 +37,8 @@ encodes the hook/return branches. Proven end-to-end by `commpage_mirror`.
 | `hdr_cs_valid` / `hdr_cs_tainted` | NOP the CS_VALID/CS_TAINTED header gates | todo (2 candidate sites) |
 | `pthread_t_offset` | bsdthread_create PTHREAD_T_OFFSET (pthread kext) | todo |
 | `commpage_mirror` | 32-bit commpage mirror at 0xFFFF1000 (map1/map2/hook + cave) | **done** (supersedes the 8.4-era `commpage_base_32bit`, which stays `located` on 14D27) |
-| `mprotect_compat` | sub-16 KB permission-restricting mprotect no-op | cave (todo) |
-| `ustk_align` | 16 KB user_stack alignment in exec_mach_imgact | cave (todo) |
+| `mprotect_compat` | sub-16 KB permission-restricting mprotect no-op | **done** |
+| `ustk_align` | 16 KB user_stack alignment in exec_mach_imgact | **done** |
 | `mmap_fourk` | 4 KB mmap on a 16 KB kernel (hook + several caves) | cave (todo, largest) |
 
 ## Device / feature patches (`p28`/`p29`/`p30`/`p31_touch`) — selectable

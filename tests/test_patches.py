@@ -299,7 +299,7 @@ class TestCaveInfra(unittest.TestCase):
         body = w(self.MAP, fx.NOP, fx.NOP, fx.NOP, fx.NOP,   # map1 @ +0x00
                  self.MAP, fx.NOP, fx.NOP, fx.NOP, fx.NOP,   # map2 @ +0x14
                  self.HOOK, fx.RET)                          # hook @ +0x28
-        return fx.build_macho([("__TEXT_EXEC", self.EXEC, body + b"\x00" * 0x80)])
+        return fx.build_macho([("__TEXT_EXEC", self.EXEC, body + b"\x00" * 0x620)])
 
     def test_cave_region_finds_tail_padding(self):
         from n0ir.kernel.patches import _cave_region, _b
@@ -342,6 +342,16 @@ class TestCaveInfra(unittest.TestCase):
         kp = KernelPatcher(self._build())
         kp.apply()   # max_stage=2
         self.assertNotIn("commpage_mirror", kp.last_applied)
+
+    def test_cave_region_stable_across_reapply(self):
+        # The reserved region must not move once caves are written, or a re-apply
+        # would misplace them. Geometry-based start makes it content-independent.
+        from n0ir.kernel.patches import _cave_region
+        img = self._build()
+        before = _cave_region(KernelCache(img))
+        out = KernelPatcher(img).apply(max_stage=3)
+        self.assertEqual(_cave_region(KernelCache(out)), before)
+        self.assertEqual(KernelPatcher(out).apply(max_stage=3), out)   # idempotent
 
 
 if __name__ == "__main__":
