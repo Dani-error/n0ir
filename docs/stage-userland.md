@@ -124,6 +124,24 @@ blockers surfaced, both fixed by rebuilding the staging ramdisk:
 Nothing was written during the probe — `newfs_apfs` failed closed, so iOS 12 is
 untouched.
 
+**Staging ramdisk built (fixes both blockers).** `n0ir ramdisk --staging` builds
+a ramdisk whose iBEC boot-args are `STAGING_BOOT_ARGS`. For the archiver, the
+real arm64 `libiconv.2.dylib` was extracted from the 10.2.1 shared cache and
+added to the SSH payload:
+
+    ipsw extract --dyld --dyld-arch arm64 -o <out> iPodtouch_10.2.1_14D27_Restore.ipsw
+    ipsw dyld split <out>/14D27__iPod7,1/dyld_shared_cache_arm64 -o <split>
+    # -> <split>/usr/lib/libiconv.2.dylib : arm64, install name /usr/lib/libiconv.2.dylib,
+    #    compat 7.0.0 (exactly what the payload's /usr/bin/tar links against),
+    #    deps = libSystem.B.dylib only (resolved by the ramdisk's own dyld cache).
+
+(`ipsw dyld macho --extract` fails on this cache — it assumes chained fixups,
+which iOS 10 predates; `split` uses Xcode's dsc_extractor and works.) The dylib
+is dropped at `usr/lib/libiconv.2.dylib` in the payload tree (the existing
+`libiconv.dylib -> libiconv.2.dylib` symlink now resolves), repacked, and fed to
+`n0ir ramdisk --staging --payload <tar>`. amfi is off on the ramdisk so the
+unsigned dylib loads. Built chain: `work/rd10_staging/`.
+
 Open questions to resolve **on-device** (Phase C/D, can't be settled offline):
 the exact APFS `role` flags for a bootable iOS-6 *system* volume vs its data
 volume; how the iOS 10 kernel is told which volume is root (boot-arg `rd=`/root

@@ -189,8 +189,11 @@ def cmd_ramdisk(args) -> int:
         raise N0irError("--payload <ssh.tar.gz> is required (the SSH payload); or use --dry-run")
 
     builder = ramdisk.RamdiskBuilder(fw, target, workdir=args.out, dry_run=args.dry_run)
+    boot_args = ramdisk.STAGING_BOOT_ARGS if args.staging else ramdisk.RAMDISK_BOOT_ARGS
+    if args.staging:
+        console.info("Staging ramdisk: boot-args include -restore (writable on-disk APFS container)")
     built = builder.build(_ticket(args), args.payload or "", size_mb=args.size,
-                          patch_kernel=not args.stock_kernel)
+                          patch_kernel=not args.stock_kernel, boot_args=boot_args)
     if args.dry_run:
         return 0
 
@@ -342,6 +345,9 @@ def build_parser() -> argparse.ArgumentParser:
     rd.add_argument("--boot", action="store_true", help="boot the ramdisk after building")
     rd.add_argument("--stock-kernel", action="store_true",
                     help="use the unpatched stock kernelcache (bring-up isolation test)")
+    rd.add_argument("--staging", action="store_true",
+                    help="boot-args for stage-4 staging (-restore nand-enable-reformat=1): "
+                         "lets newfs_apfs add volumes to the on-disk APFS container")
     rd.add_argument("--dry-run", action="store_true", help="print the commands without running them")
     rd.set_defaults(func=cmd_ramdisk)
 
