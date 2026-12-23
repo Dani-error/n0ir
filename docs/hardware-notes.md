@@ -434,3 +434,30 @@ Built work/boot_ios6_v2 = FULL stage-3 (all 19 patches, commpage fixed) --
 mprotect_compat/mmap_fourk/pthread_t_offset are now included and are userland-
 triggered, so they cannot re-introduce the early panic. This is the real
 integration test of iOS 6 launchd bring-up.
+
+### Full stage-3 boots cleanly to launchd; launchd SIGSEGVs deterministically
+
+Booted work/boot_ios6_v2 (all 19 stage-3 patches, commpage map-only): NO early
+panic. Same `initproc exited namespace 2 subcode 0xb` (SIGSEGV, pid 1 launchd) as
+the CS-only and safe builds -- adding mmap_fourk/mprotect_compat/pthread_t_offset
+did NOT change the outcome. The panic caller's low bits (...9c4dc) are identical
+every boot (only the KASLR slide varies), so launchd faults *deterministically*
+at a fixed point.
+
+Reading of the state:
+* Kernel side is healthy through mountroot + exec of launchd.
+* launchd/dyld faults at the same early spot no matter which ABI patches are
+  present -> the fault is BEFORE those patches are exercised. The frontier is now
+  USERLAND bring-up, not the kernel patch set.
+
+Prime suspects (userland), to isolate next:
+1. the 16K-realigned shared cache (n0ir/dsc.py) -- if dyld maps it and the
+   internal layout/slide is off, it faults immediately. Test: boot with the cache
+   removed/renamed on disk0s1s3 so dyld falls back to individual dylibs; if it
+   gets further, the cache adaptation is the problem.
+2. our 4K-page-patched dyld overlay -- compare against Skeuse/retrora1n's exact
+   dyld handling for the device.
+3. the commpage read offset -- confirm iOS 6 libSystem reads the commpage at
+   0xFFFF1000 (now relocated there) and not a sub-offset we got wrong.
+Note: the userland fault PC is not visible (the panic only reports "initproc
+exited SIGSEGV"); getting that address (corpse/boot-arg) would sharpen this.
