@@ -372,3 +372,23 @@ csops_bypass, exec_fat_imgact, amfi_inherit_ipc_ports) -- NO broad ABI patches
 (commpage/pthread/mmap/mprotect/shared_region/...). If it boots past the early
 kext panic and launchd survives CS_KILLED -> the early-panic culprit is in the
 ABI group, and the CS patches work. Then re-add ABI patches to bisect.
+
+### Bisection: CS-bypass-only boots past CS_KILLED → launchd SIGSEGVs
+
+Booted `work/boot_csonly` (CS/exec-bypass patches only, no broad ABI patches):
+- the early kext data-abort is GONE (so a broad ABI patch caused it), and
+- CS_KILLED is GONE (the CS-bypass patches work) -- launchd now passes signing.
+New panic: `initproc exited -- exit reason namespace 2 subcode 0xb` =
+OS_REASON_SIGNAL / signal 11 = **SIGSEGV**. So launchd runs but segfaults,
+because without the ABI patches (commpage, mmap-4K, pthread) the armv7 launchd
+hits missing ABI.
+
+Conclusion: the broad ABI patches are BOTH needed by launchd AND harmful to the
+arm64 kernel's own early init -> they must be **gated on 32-bit processes** (as
+Skeuse/retrora1n do). The userland-triggered ones (bsdthread_register_legacy,
+shared_region_*, posix_spawn_compat, ustk_align, gettimeofday_compat) only fire
+from userland and should be safe unconditionally; the kernel-global ones
+(commpage_mirror, commpage_base_32bit, pthread_t_offset, mmap_fourk,
+mprotect_compat) run during the kernel's own init and are the early-panic
+suspects. Built `work/boot_safe` = CS + userland-ABI (14 patches), excluding
+those 5, to confirm the safe base and the must-gate set.
