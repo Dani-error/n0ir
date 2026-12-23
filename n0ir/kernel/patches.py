@@ -118,6 +118,23 @@ def _find_pair(kc: KernelCache, w0: int, w1: int) -> list[int]:
     return [va for va in _find_word(kc, w0) if kc.u32(va + 4) == w1]
 
 
+def _find_sig(kc: KernelCache, words: list[int]) -> list[int]:
+    """VAs (of words[0]) where the consecutive word sequence `words` occurs."""
+    needle = struct.pack("<%dI" % len(words), *words)
+    out: list[int] = []
+    for seg in arm64.exec_segments(kc):
+        blob = bytes(kc.data[seg.fileoff:seg.fileoff + seg.filesize])
+        off = 0
+        while True:
+            i = blob.find(needle, off)
+            if i < 0:
+                break
+            off = i + 4
+            if i % 4 == 0:
+                out.append(seg.vmaddr + i)
+    return out
+
+
 def _b(src_va: int, dst_va: int) -> int:
     """Encode an unconditional `B` from `src_va` to `dst_va` (±128 MB)."""
     return 0x14000000 | (((dst_va - src_va) >> 2) & 0x03FFFFFF)
@@ -671,12 +688,127 @@ def ustk_align(kc: KernelCache) -> PatchResult:
                        note=f"cave @ {base:#x}; Skeuse se.py #7")
 
 
+def shared_region_map_bypass(kc: KernelCache) -> PatchResult:
+    """Stage 3: skip the uid and CS-blob checks in shared_region_map_and_slide_np.
+
+    iOS 6's dyld maps its shared cache without the per-uid ownership and
+    code-signature-blob checks XNU 3789 enforces, so both are bypassed (Skeuse A9
+    se.py #2):
+
+        cbz  w8, +0x44        ; 0x34000228  uid check  -> unconditional B (skip)
+        ...
+        mov  x20, #0          ; 0xD2800014  -> B +0xc0 (skip the CS-blob check)
+
+    The uid `cbz w8` becomes an unconditional branch at the same +0x44 offset
+    (layout-independent). The CS-blob `mov x20,#0` is replaced by `B +0xc0`;
+    that offset is the SE-proven value and this function is byte-identical on our
+    14D27 build. Each site is a unique 3-word signature and its original word is
+    asserted.
+    """
+    name = "shared_region_map_bypass"
+    desc = "skip uid + CS-blob checks in shared_region_map_and_slide_np (iOS 6)"
+    uid = _find_sig(kc, [0xB9420FE8, 0x34000228, 0xB944B388])
+    cs = _find_sig(kc, [0xB40008C8, 0xD2800014, 0x910323E8])
+    if not uid or not cs:
+        return PatchResult(name, "not_found", desc, stage=3)
+    if len(uid) > 1 or len(cs) > 1:
+        return PatchResult(name, "located", desc, stage=3, note="ambiguous signature")
+    uid_va, cs_va = uid[0] + 4, cs[0] + 4
+    return PatchResult(name, "applied", desc, anchor_va=uid_va, stage=3,
+                       edits=[Edit(uid_va, 0x34000228, _cb_to_branch(0x34000228),
+                                   "cbz w8 -> B (skip uid check)"),
+                              Edit(cs_va, 0xD2800014, 0x14000030,
+                                   "mov x20,#0 -> B +0xc0 (skip CS-blob check)")],
+                       note="Skeuse se.py #2; sr_cs offset is the SE-proven +0xc0 (same build)")
+
+
+def cs_kill_bypass(kc: KernelCache) -> PatchResult:
+    """Stage 3: don't SIGKILL unsigned iOS 6 processes in vm_fault_enter.
+
+    vm_fault_enter, on a CS_KILLED page, raises SIGKILL and refuses the fault.
+    Skeuse A9 se.py #4 NOPs the signal and forces the allow branch:
+
+        tbnz w8, #9, +0x20    ; 0x37480108  CS_KILLED -> SIGKILL   -> NOP
+        ...
+        cbz  w22, +0xf4       ; 0x340007B6  -> unconditional B (allow)
+
+    The `cbz w22` becomes an unconditional branch at the same +0xf4 offset. Both
+    sites are unique 3-word signatures; originals asserted.
+    """
+    name = "cs_kill_bypass"
+    desc = "don't SIGKILL unsigned iOS 6 processes (vm_fault_enter CS_KILLED)"
+    sig = _find_sig(kc, [0xB902AB08, 0x37480108, 0x52800014])
+    allow = _find_sig(kc, [0x52800015, 0x340007B6, 0xF90073F5])
+    if not sig or not allow:
+        return PatchResult(name, "not_found", desc, stage=3)
+    if len(sig) > 1 or len(allow) > 1:
+        return PatchResult(name, "located", desc, stage=3, note="ambiguous signature")
+    tbnz, cbz = sig[0] + 4, allow[0] + 4
+    return PatchResult(name, "applied", desc, anchor_va=tbnz, stage=3,
+                       edits=[Edit(tbnz, 0x37480108, NOP, "tbnz w8,#9 -> NOP (skip SIGKILL)"),
+                              Edit(cbz, 0x340007B6, _cb_to_branch(0x340007B6),
+                                   "cbz w22 -> B (allow)")],
+                       note="Skeuse se.py #4")
+
+
+def load_machfile_resid(kc: KernelCache) -> PatchResult:
+    """Stage 3: accept iOS 6's <16 KB Mach-O header residency in load_machfile.
+
+    load_machfile rejects an executable whose mapped header region is smaller
+    than a page; iOS 6 binaries are 4 KB-paged, so the `cbz w8` guard is made
+    unconditional at the same +0x20 offset (Skeuse A9 se.py #8). Unique 3-word
+    signature; original asserted.
+    """
+    name = "load_machfile_resid"
+    desc = "accept <16KB Mach-O header residency in load_machfile (iOS 6)"
+    s = _find_sig(kc, [0xF940DBE8, 0x34000108, 0xF940B7E1])
+    if not s:
+        return PatchResult(name, "not_found", desc, stage=3)
+    if len(s) > 1:
+        return PatchResult(name, "located", desc, stage=3, note="ambiguous signature")
+    va = s[0] + 4
+    return PatchResult(name, "applied", desc, anchor_va=va, stage=3,
+                       edits=[Edit(va, 0x34000108, _cb_to_branch(0x34000108),
+                                   "cbz w8 -> B (accept short header resid)")],
+                       note="Skeuse se.py #8")
+
+
+def machfile_cs_hdr(kc: KernelCache) -> PatchResult:
+    """Stage 3: accept the CS check of <16 KB Mach-O header pages (parse_machfile).
+
+    parse_machfile validates the header region (rounded up to 16 KB) against the
+    code signature; for an iOS 6 binary whose whole file is smaller than that,
+    the CS_VALID and CS_TAINTED gates are NOP'd (Skeuse A9 se.py #18):
+
+        cbz  w0, +0x14        ; 0x340000A0  CS_VALID    -> NOP
+        ldrb w8, [sp, #0x1b0]
+        tbnz w8, #0, +0x0c    ; 0x37000068  CS_TAINTED  -> NOP
+
+    The three-word run (both gates and the ldrb between them) is unique, which
+    also disambiguates from the identical pair in a prelinked kext.
+    """
+    name = "machfile_cs_hdr"
+    desc = "accept CS check of <16KB Mach-O header pages (iOS 6)"
+    s = _find_sig(kc, [0x340000A0, 0x3946C3E8, 0x37000068])
+    if not s:
+        return PatchResult(name, "not_found", desc, stage=3)
+    if len(s) > 1:
+        return PatchResult(name, "located", desc, stage=3, note="ambiguous signature")
+    valid, tainted = s[0], s[0] + 8
+    return PatchResult(name, "applied", desc, anchor_va=valid, stage=3,
+                       edits=[Edit(valid, 0x340000A0, NOP, "cbz w0 -> NOP (CS_VALID hdr page)"),
+                              Edit(tainted, 0x37000068, NOP, "tbnz w8,#0 -> NOP (CS_TAINTED hdr page)")],
+                       note="Skeuse se.py #18")
+
+
 # Order matters only for display. Stage 3 entries are gated out of the default
 # apply() by KernelPatcher.apply(max_stage=...); scan() always reports them.
 ALL_PATCHES = (amfi_get_out_of_my_way, cs_enforcement_disable, root_mount_rw,
                commpage_base_32bit, bsdthread_register_legacy,
                shared_region_base_arm, posix_spawn_compat, csops_bypass,
-               commpage_mirror, mprotect_compat, ustk_align)
+               commpage_mirror, mprotect_compat, ustk_align,
+               shared_region_map_bypass, cs_kill_bypass, load_machfile_resid,
+               machfile_cs_hdr)
 
 
 def scan(kc: KernelCache) -> list[PatchResult]:

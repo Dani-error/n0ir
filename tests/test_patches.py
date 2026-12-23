@@ -354,5 +354,55 @@ class TestCaveInfra(unittest.TestCase):
         self.assertEqual(KernelPatcher(out).apply(max_stage=3), out)   # idempotent
 
 
+class TestNoCaveRemainder(unittest.TestCase):
+    """The layout-independent stage-3 finders that anchor on a unique 3-word
+    signature: shared-region bypass, cs_kill bypass, load_machfile, header CS."""
+
+    EXEC = 0x8000
+
+    def _build(self):
+        w = fx.words
+        body = w(
+            0xB9420FE8, 0x34000228, 0xB944B388,   # sr uid   : cbz w8    @ +0x04
+            0xB40008C8, 0xD2800014, 0x910323E8,   # sr cs    : mov x20   @ +0x10
+            0xB902AB08, 0x37480108, 0x52800014,   # cs_kill  : tbnz w8   @ +0x1c
+            0x52800015, 0x340007B6, 0xF90073F5,   # cs_kill  : cbz w22   @ +0x28
+            0xF940DBE8, 0x34000108, 0xF940B7E1,   # machfile : cbz w8    @ +0x34
+            0x340000A0, 0x3946C3E8, 0x37000068,   # hdr cs   : valid @ +0x3c, tainted @ +0x44
+        )
+        return fx.build_macho([("__TEXT_EXEC", self.EXEC, body)])
+
+    def _edits(self, name):
+        r = {x.name: x for x in KernelPatcher(self._build()).scan()}[name]
+        self.assertEqual((r.status, r.stage), ("applied", 3), name)
+        return {e.va - self.EXEC: (e.old, e.new) for e in r.edits}
+
+    def test_shared_region_map_bypass(self):
+        e = self._edits("shared_region_map_bypass")
+        self.assertEqual(e[0x04], (0x34000228, 0x14000011))   # cbz w8 -> b +0x44
+        self.assertEqual(e[0x10], (0xD2800014, 0x14000030))   # mov x20 -> b +0xc0
+
+    def test_cs_kill_bypass(self):
+        e = self._edits("cs_kill_bypass")
+        self.assertEqual(e[0x1C], (0x37480108, 0xD503201F))   # tbnz -> NOP
+        self.assertEqual(e[0x28], (0x340007B6, 0x1400003D))   # cbz w22 -> b +0xf4
+
+    def test_load_machfile_resid(self):
+        e = self._edits("load_machfile_resid")
+        self.assertEqual(e[0x34], (0x34000108, 0x14000008))   # cbz w8 -> b +0x20
+
+    def test_machfile_cs_hdr(self):
+        e = self._edits("machfile_cs_hdr")
+        self.assertEqual(e[0x3C], (0x340000A0, 0xD503201F))   # CS_VALID -> NOP
+        self.assertEqual(e[0x44], (0x37000068, 0xD503201F))   # CS_TAINTED -> NOP
+
+    def test_all_gated_out_of_stage2(self):
+        kp = KernelPatcher(self._build())
+        kp.apply()
+        for n in ("shared_region_map_bypass", "cs_kill_bypass",
+                  "load_machfile_resid", "machfile_cs_hdr"):
+            self.assertNotIn(n, kp.last_applied)
+
+
 if __name__ == "__main__":
     unittest.main()

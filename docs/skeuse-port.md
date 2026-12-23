@@ -31,11 +31,11 @@ encodes the hook/return branches. Proven end-to-end by `commpage_mirror`.
 | `posix_spawn_compat` | accept iOS 6's 32-bit posix_spawn descriptor (10 edits) | **done** |
 | `csops_bypass` | csops() MAC + CS_VALID bypass for unsigned binaries | **done** |
 | `bsdthread_register_legacy` | legacy 6-arg bsdthread_register, tsd_offset=0 | **done** (earlier) |
-| `sr_uid` / `sr_cs` | shared_region_map_and_slide_np uid + CS-blob bypass | todo (needs fn-string anchor) |
-| `cs_kill_sig` / `cs_kill_allow` | vm_fault_enter CS_KILLED/SIGKILL bypass | todo |
-| `load_machfile_resid` | <16 KB Mach-O header resid bypass | todo |
-| `hdr_cs_valid` / `hdr_cs_tainted` | NOP the CS_VALID/CS_TAINTED header gates | todo (2 candidate sites) |
-| `pthread_t_offset` | bsdthread_create PTHREAD_T_OFFSET (pthread kext) | todo |
+| `shared_region_map_bypass` (`sr_uid`+`sr_cs`) | shared_region_map_and_slide_np uid + CS-blob bypass | **done** |
+| `cs_kill_bypass` (`cs_kill_sig`+`cs_kill_allow`) | vm_fault_enter CS_KILLED/SIGKILL bypass | **done** |
+| `load_machfile_resid` | <16 KB Mach-O header resid bypass | **done** |
+| `machfile_cs_hdr` (`hdr_cs_valid`+`hdr_cs_tainted`) | NOP the CS_VALID/CS_TAINTED header gates | **done** |
+| `pthread_t_offset` | bsdthread_create PTHREAD_T_OFFSET (pthread kext, device-specific) | todo |
 | `commpage_mirror` | 32-bit commpage mirror at 0xFFFF1000 (map1/map2/hook + cave) | **done** (supersedes the 8.4-era `commpage_base_32bit`, which stays `located` on 14D27) |
 | `mprotect_compat` | sub-16 KB permission-restricting mprotect no-op | **done** |
 | `ustk_align` | 16 KB user_stack alignment in exec_mach_imgact | **done** |
