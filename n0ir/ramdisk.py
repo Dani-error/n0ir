@@ -59,6 +59,17 @@ def _gnu_tar() -> str:
 # A ramdisk boot loads root from the in-memory disk (`md0`).
 RAMDISK_BOOT_ARGS = "rd=md0 -v debug=0x2014e wdt=-1 amfi_get_out_of_my_way=1 cs_enforcement_disable=1"
 
+# Staging the iOS 6 userland (stage 4) needs to add APFS volumes to the on-disk
+# container (disk0s1). A plain ramdisk boot leaves that container write-protected
+# -- newfs_apfs returns EPERM ("unable to format volume inside /dev/disk0s1:
+# Permission denied"). `-restore nand-enable-reformat=1` boots the kernel in the
+# restore context that permits writing the NAND container, matching surrealra1n's
+# / SSHRD_Script restore ramdisk. sshd still comes up, so staging works over SSH.
+STAGING_BOOT_ARGS = (
+    "rd=md0 -v debug=0x2014e wdt=-1 amfi_get_out_of_my_way=1 "
+    "cs_enforcement_disable=1 -restore nand-enable-reformat=1"
+)
+
 _MOUNTPOINT = "/tmp/n0ir-ramdisk"
 _DEFAULT_SIZE_MB = 210
 
@@ -116,12 +127,14 @@ class RamdiskBuilder:
 
     # -------------------------------------------------------------- build
     def build(self, shsh: str, payload_tar: str, *, size_mb: int = _DEFAULT_SIZE_MB,
-              patch_kernel: bool = True) -> boot_mod.BootImages:
+              patch_kernel: bool = True, boot_args: str = RAMDISK_BOOT_ARGS) -> boot_mod.BootImages:
         console.step(f"Building SSH ramdisk ({self.target.product_type}, build {self.prep.build_version})")
         # The boot chain: iBEC boots the in-memory ramdisk; the kernel is patched
         # so it accepts the modified (injected) ramdisk's binaries. patch_kernel
         # can be turned off to boot the stock kernel as an isolation test.
-        chain = self.prep.core_chain(shsh, boot_args=RAMDISK_BOOT_ARGS, patch_kernel=patch_kernel)
+        # Pass boot_args=STAGING_BOOT_ARGS to build a ramdisk that can add APFS
+        # volumes to the on-disk container (stage-4 staging).
+        chain = self.prep.core_chain(shsh, boot_args=boot_args, patch_kernel=patch_kernel)
         chain.ramdisk = self._assemble_ramdisk(payload_tar, size_mb)
         if self.plan.dry_run:
             console.ok(f"Dry run: {len(self.plan.commands)} commands planned")

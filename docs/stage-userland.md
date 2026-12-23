@@ -100,6 +100,30 @@ untouched. Plan:
 The current `RootfsStager.stage()` (destructive `newfs_hfs` on a chosen
 partition) is to be replaced by this `newfs_apfs`-add-volume flow.
 
+**On-device probe (done, read-only).** Booted the 10.2.1 SSH ramdisk (`work/rd10`
+— note `work/rd8` is the stale 8.4 ramdisk) and confirmed over SSH
+(root@localhost:2222, pw `alpine`): kernel is `xnu-3789.42.2 RELEASE_ARM64_T7000
+iPod7,1`; the container is `disk0s1` with iOS 12 on `disk0s1s1` (system) +
+`disk0s1s2` (data); `newfs_apfs` usage confirms `-A` = add-to-existing-container
+(vs `-C` = new container, which would wipe iOS 12). Two ramdisk-capability
+blockers surfaced, both fixed by rebuilding the staging ramdisk:
+
+1. **Write permission.** `newfs_apfs -A ... /dev/disk0s1` → `Permission denied`.
+   The ramdisk booted with `rd=md0 -v debug=0x2014e wdt=-1
+   amfi_get_out_of_my_way=1 cs_enforcement_disable=1` — no restore context, so
+   the on-disk APFS container is write-protected. Fix: `STAGING_BOOT_ARGS` in
+   `n0ir/ramdisk.py` adds `-restore nand-enable-reformat=1` (matches surrealra1n's
+   restore ramdisk); `RamdiskBuilder.build(boot_args=...)` now takes it.
+2. **No archiver.** The ramdisk's `/usr/bin/tar` fails (`libiconv.2.dylib` not
+   loaded — the known dangling symlink); no `/bin/tar`, no `df`, `asr` is present.
+   The SSH payload is injected into the ramdisk at build time, so the fix is to
+   ship a working arm64 `libiconv.2.dylib` (from the 10.2.1 shared cache) in that
+   payload. Then `tar`-over-SSH (local `tar -cf - | ssh "tar -xf -"`) populates
+   the volume; the two adapted files (dyld, aligned cache) are overlaid after.
+
+Nothing was written during the probe — `newfs_apfs` failed closed, so iOS 12 is
+untouched.
+
 Open questions to resolve **on-device** (Phase C/D, can't be settled offline):
 the exact APFS `role` flags for a bootable iOS-6 *system* volume vs its data
 volume; how the iOS 10 kernel is told which volume is root (boot-arg `rd=`/root
