@@ -861,6 +861,38 @@ def exec_fat_imgact(kc: KernelCache) -> PatchResult:
                        note="Skeuse p28 (also retrora1n); CPU_TYPE_ARM=12, exact mask")
 
 
+def gettimeofday_compat(kc: KernelCache) -> PatchResult:
+    """Stage 3: ignore iOS 10's 3rd gettimeofday arg for iOS 6's 2-arg form.
+
+    The 14D27 SYS_gettimeofday handler takes a 3rd argument -- a user pointer at
+    [x19,#0x10] into which it copies out mach_absolute_time. iOS 6's 2-arg stub
+    never supplies it, so the kernel would deref/copyout to garbage. Skeuse p28 #1
+    nulls the pointer at both use sites (the handler then takes the `cbz` skip):
+
+        ldr x8, [x19, #0x10]   ; 0xF9400A68  early-out guard -> mov x8, #0
+        ...  (+0x218)
+        ldr x1, [x19, #0x10]   ; 0xF9400A61  copyout dest    -> mov x1, #0
+
+    The two sites are 0x218 apart; located device-agnostically as the early-out
+    load whose +0x218 word is the copyout load (retrora1n uses the same words at
+    its own VAs). Both originals asserted.
+    """
+    name = "gettimeofday_compat"
+    desc = "ignore iOS 10's 3rd gettimeofday arg (mach_absolute_time out-ptr) for iOS 6"
+    cand = [va for va in _find_sig(kc, [0xF9400A68]) if kc.u32(va + 0x218) == 0xF9400A61]
+    if not cand:
+        return PatchResult(name, "not_found", desc, stage=3)
+    if len(cand) > 1:
+        return PatchResult(name, "located", desc, stage=3, note="ambiguous signature")
+    eo, cp = cand[0], cand[0] + 0x218
+    return PatchResult(name, "applied", desc, anchor_va=eo, stage=3,
+                       edits=[Edit(eo, 0xF9400A68, 0xD2800008,
+                                   "ldr x8,[x19,#0x10] -> mov x8,#0 (mach_time early-out)"),
+                              Edit(cp, 0xF9400A61, 0xD2800001,
+                                   "ldr x1,[x19,#0x10] -> mov x1,#0 (mach_time copyout)")],
+                       note="Skeuse p28 #1 (also retrora1n); device-agnostic (early-out, +0x218) pair")
+
+
 # Order matters only for display. Stage 3 entries are gated out of the default
 # apply() by KernelPatcher.apply(max_stage=...); scan() always reports them.
 ALL_PATCHES = (amfi_get_out_of_my_way, cs_enforcement_disable, root_mount_rw,
@@ -868,7 +900,8 @@ ALL_PATCHES = (amfi_get_out_of_my_way, cs_enforcement_disable, root_mount_rw,
                shared_region_base_arm, posix_spawn_compat, csops_bypass,
                commpage_mirror, mprotect_compat, ustk_align,
                shared_region_map_bypass, cs_kill_bypass, load_machfile_resid,
-               machfile_cs_hdr, pthread_t_offset, exec_fat_imgact)
+               machfile_cs_hdr, pthread_t_offset, exec_fat_imgact,
+               gettimeofday_compat)
 
 
 def scan(kc: KernelCache) -> list[PatchResult]:

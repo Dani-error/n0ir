@@ -440,5 +440,30 @@ class TestKextAndFatFinders(unittest.TestCase):
         self.assertNotIn("exec_fat_imgact", kp.last_applied)
 
 
+class TestGettimeofday(unittest.TestCase):
+    """gettimeofday_compat: an early-out/copyout pair 0x218 apart."""
+
+    EXEC = 0x8000
+
+    def _build(self):
+        w = fx.words
+        body = (w(0xF9400A68)                  # early-out @ +0x000
+                + b"\x00" * (0x218 - 4)         # gap so copyout lands at +0x218
+                + w(0xF9400A61))               # copyout @ +0x218
+        return fx.build_macho([("__TEXT_EXEC", self.EXEC, body)])
+
+    def test_gettimeofday_compat(self):
+        r = {x.name: x for x in KernelPatcher(self._build()).scan()}["gettimeofday_compat"]
+        self.assertEqual((r.status, r.stage), ("applied", 3))
+        e = {x.va - self.EXEC: (x.old, x.new) for x in r.edits}
+        self.assertEqual(e[0x000], (0xF9400A68, 0xD2800008))   # early-out -> mov x8,#0
+        self.assertEqual(e[0x218], (0xF9400A61, 0xD2800001))   # copyout   -> mov x1,#0
+
+    def test_gated_out_of_stage2(self):
+        kp = KernelPatcher(self._build())
+        kp.apply()
+        self.assertNotIn("gettimeofday_compat", kp.last_applied)
+
+
 if __name__ == "__main__":
     unittest.main()

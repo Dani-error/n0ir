@@ -45,10 +45,12 @@ encodes the hook/return branches. Proven end-to-end by `commpage_mirror`.
 
 Boot-critical-ish: `exec_fat_imgact` (**done** — force CPU_TYPE_ARM affinity +
 exact subtype mask so fat Mach-Os run their armv7 slice; unique 2-word sequence,
-Skeuse p28 / also retrora1n). `gettimeofday` (zero the iOS-10 3rd-arg
-mach_absolute_time out-ptr that iOS 6's 2-arg form never provides — **todo**, the
-last no-cave item; needs the handler located with REA, it has no
-`bl mach_absolute_time`).
+Skeuse p28 / also retrora1n). `gettimeofday_compat` (**done** — null the iOS-10
+3rd-arg mach_absolute_time out-ptr at both use sites so iOS 6's 2-arg form is
+safe; two `ldr [x19,#0x10]` -> `mov #0`, located device-agnostically as the
+early-out/copyout pair 0x218 apart, Skeuse p28 #1 / also retrora1n). This clears
+the entire no-cave remainder; the only unported boot-critical patch left is the
+cave `mmap_fourk`.
 
 Feature (enable-gated in Skeuse, we port as opt-in stage-3): HID / multitouch,
 AES, GasGauge, memstat, IOSurface get_info, Wi-Fi multi-SSID scan, AppleSPU /
