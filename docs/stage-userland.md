@@ -229,3 +229,35 @@ byte stays writable; the <=16 KB of `__LINKEDIT` head that becomes rw is only ev
 read by dyld. No file bytes move. Re-adapted cache: map[1] `__DATA` rw ->
 `0x3ae18000`, map[2] `__LINKEDIT` r @ `0x3ae18000`; the 0x3ae14000 page is now
 writable. Next: re-stage this cache to disk0s1s3 and boot work/boot_ios6_v2.
+
+## Cache fix landed; launchd still SIGSEGVs -> commpage content offset
+
+Pushed the round-up-fixed cache to disk0s1s3 (verified on-device: __DATA rw ends
+0x3ae18000, __LINKEDIT r @ 0x3ae18000) and booted work/boot_ios6_v2: SAME launchd
+SIGSEGV (namespace 2 subcode 0xb). So the read-only __DATA page was a real bug
+(needed for later daemons) but NOT launchd's blocker.
+
+Next suspect, from Skeuse's exact patch (tools/patch_kernelcache_se.py #1):
+  map1/map2  0x1297ffe1 -> 0x129fffe1   # MOVN w1,#0xFFFF = base 0xFFFF0000 (16K-aligned)
+  hook       0x8b090108 -> B cave       # add x8,x8,x9 (derived commPagePtr)
+  cave       [add x8,x8,x9; add x8,x8,#0x1000; b hook+4]   # content +0x1000 -> 0xFFFF1000
+
+Skeuse maps the 16K commpage at 0xFFFF0000 (aligned) and offsets commPagePtr by
++0x1000 so the content lands at 0xFFFF1000, where iOS 6 armv7 reads it. Our
+commpage_mirror is now MAP-ONLY: it does the two map edits (content ends up at
+0xFFFF0000) but DROPS the +0x1000 hook, because that hook crashed A8 early init
+(null-deref in a kext, pre-mountroot). So on our build the commpage CONTENT is at
+0xFFFF0000 while iOS 6 reads 0xFFFF1000 -> wrong/zero commpage data -> launchd's
+libSystem/dyld faults. This is the leading launchd-SIGSEGV suspect.
+
+The knot: our cave is byte-identical to Skeuse's and the map/hook site has the
+same +0x14/+0x28 layout on A8 as on A9, yet the +0x1000 hook crashes A8 early
+init while it works on A9. Either the A8 commPagePtr derivation puts +0x1000 out
+of the commpage allocation, or our cave placement/branch is subtly off.
+
+Two ways forward:
+  (A) Make the A8 commpage put content at 0xFFFF1000 without the crashing hook
+      (re-derive the offset against the A8 commpage allocation, or map differently).
+  (B) Add a kernel diagnostic that prints launchd's user fault PC/address before
+      the initproc-exit panic, to CONFIRM the fault is a commpage read near
+      0xFFFF1000 before investing (no serial cable available otherwise).
