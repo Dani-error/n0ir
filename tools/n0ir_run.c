@@ -75,8 +75,41 @@ static void report(exc_msg_t *msg) {
     } else {
         printf("THREAD: (thread_get_state failed)\n");
     }
-    // Is the dyld shared cache mapped in the child? Read its base (0x30000000).
+    // If we trapped at the injected trap after syscall-438 (pc = 0x2fe05522 + slide),
+    // read dyld's errno global (unslid 0x2fe4a6fc) to recover the kernel error code.
     mach_port_t task = msg->task.name;
+    {
+        uint32_t pc = ts.__pc;
+        long slide = (long)pc - 0x2fe05522L;   // dyld unslid syscall-ret VA
+        mach_vm_address_t errno_addr = 0x2fe4a6fcULL + slide;
+        uint32_t ev = 0; mach_vm_size_t got = 0;
+        kern_return_t k = mach_vm_read_overwrite(task, errno_addr, 4,
+                                                 (mach_vm_address_t)(uintptr_t)&ev, &got);
+        if (k == KERN_SUCCESS)
+            printf("SYSCALL438: slide=0x%lx dyld_errno@0x%llx = %u (0x%x)\n",
+                   slide, (unsigned long long)errno_addr, ev, ev);
+        else
+            printf("SYSCALL438: errno read failed kr=0x%x (slide=0x%lx)\n", k, slide);
+        // Recover the 438 args stored at [sp],[sp+4],[sp+8] = slide,slide_start,slide_size
+        uint32_t stk[6]; mach_vm_size_t sg = 0;
+        if (mach_vm_read_overwrite(task, ts.__sp, 24,
+                                   (mach_vm_address_t)(uintptr_t)stk, &sg) == KERN_SUCCESS) {
+            printf("438 ARGS: fd=r5=0x%x count=r6=0x%x mappings=r4=0x%x | slide=[sp]=0x%x slide_start=[sp+4]=0x%x slide_size=[sp+8]=0x%x\n",
+                   ts.__r[5], ts.__r[6], ts.__r[4], stk[0], stk[1], stk[2]);
+            // Dump the mapping array (count * 32 bytes): addr(8) size(8) foff(8) maxp(4) initp(4)
+            uint32_t n = ts.__r[6]; if (n > 8) n = 8;
+            uint32_t mp[8*8]; mach_vm_size_t mg = 0;
+            if (mach_vm_read_overwrite(task, ts.__r[4], n*32,
+                                       (mach_vm_address_t)(uintptr_t)mp, &mg) == KERN_SUCCESS) {
+                for (uint32_t j = 0; j < n; j++) {
+                    uint32_t *m = mp + j*8;
+                    printf("  map[%u] addr=0x%x_%08x size=0x%x_%08x foff=0x%x_%08x maxp=%u initp=%u\n",
+                           j, m[1],m[0], m[3],m[2], m[5],m[4], m[6], m[7]);
+                }
+            }
+        }
+    }
+
     for (mach_vm_address_t probe = 0x30000000ULL, i = 0; i < 1; i++, probe = 0x30000000ULL) {
         char buf[16]; mach_vm_size_t got = 0;
         kern_return_t k = mach_vm_read_overwrite(task, probe, 16,
