@@ -315,27 +315,22 @@ class TestCaveInfra(unittest.TestCase):
         off -= 0x04000000 if off & 0x02000000 else 0
         self.assertEqual(0x1010 + (off << 2), 0x1000)
 
-    def test_commpage_mirror_trampoline(self):
+    def test_commpage_mirror_map_only(self):
+        # A8/n102: relocate the USER commpage base (both map calls) to 0xFFFF1000,
+        # but leave the derived kernel write pointer (add x8,x8,x9) untouched --
+        # on this kernel it is a kernel-side address and adjusting it panics.
         from n0ir.kernel.patches import commpage_mirror
         img = self._build()
         r = commpage_mirror(KernelCache(img))
         self.assertEqual((r.status, r.stage), ("applied", 3))
-        cave = [e for e in r.edits if e.old == 0]
-        self.assertEqual(len(r.edits), 6)       # 3 in-place + 3 cave fills
-        self.assertEqual([e.new for e in cave][:2], [0x8B090108, 0x91400508])
+        self.assertEqual(len(r.edits), 2)                        # two map edits, no cave
+        self.assertTrue(all(e.old == self.MAP for e in r.edits))
 
         out = KernelPatcher(img).apply(max_stage=3)
         okc = KernelCache(out)
-        self.assertEqual(okc.u32(self.EXEC), 0x129FFFE1)        # map1 base -> 0xFFFF0000
+        self.assertEqual(okc.u32(self.EXEC), 0x129FFFE1)        # map1 base -> 0xFFFF1000
         self.assertEqual(okc.u32(self.EXEC + 0x14), 0x129FFFE1)  # map2
-        hook = self.EXEC + 0x28
-        self.assertEqual(okc.u32(hook) & 0xFC000000, 0x14000000)  # hook -> B
-        base = cave[0].va
-        self.assertEqual(hook + ((okc.u32(hook) & 0x03FFFFFF) << 2), base)  # B targets cave
-        bb = cave[2].new                                        # cave branch-back
-        off = bb & 0x03FFFFFF
-        off -= 0x04000000 if off & 0x02000000 else 0
-        self.assertEqual(cave[2].va + (off << 2), hook + 4)     # returns to hook+4
+        self.assertEqual(okc.u32(self.EXEC + 0x28), self.HOOK)   # derived-ptr add untouched
         self.assertEqual(KernelPatcher(out).apply(max_stage=3), out)  # idempotent
 
     def test_commpage_mirror_gated_out_of_stage2(self):

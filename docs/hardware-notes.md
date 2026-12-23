@@ -420,3 +420,17 @@ on A8/n102 it is kernel-relative.
 Fix candidate: keep map1/map2 (relocate the *user* commpage to 0xFFFF1000) and
 DROP the derived-pointer hook. Gated behind N0IR_COMMPAGE_MAP_ONLY=1 for the
 test; built work/boot_maponly = safe-base + map-only commpage_mirror.
+
+### Confirmed: map-only commpage clears the early panic
+
+Booted work/boot_maponly (safe-base + map-only commpage_mirror): the early kext
+data-abort is GONE, launchd reaches the same SIGSEGV (namespace 2 subcode 0xb).
+So the +0x1000 derived-pointer hook WAS the pre-mountroot panic. Made map-only
+the permanent behavior for commpage_mirror (relocate the user base 0xFFFF4000 ->
+0xFFFF1000, leave the kernel-side derived pointer untouched; the kernel writes
+the same backing page, so iOS 6 reads correct commpage data at 0xFFFF1000).
+
+Built work/boot_ios6_v2 = FULL stage-3 (all 19 patches, commpage fixed) --
+mprotect_compat/mmap_fourk/pthread_t_offset are now included and are userland-
+triggered, so they cannot re-introduce the early panic. This is the real
+integration test of iOS 6 launchd bring-up.

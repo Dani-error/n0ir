@@ -19,7 +19,6 @@ only on hardware — see AI_POLICY.md and docs/stage2-plan.md.
 """
 from __future__ import annotations
 
-import os
 import struct
 from dataclasses import dataclass, field
 
@@ -532,35 +531,36 @@ def csops_bypass(kc: KernelCache) -> PatchResult:
 def commpage_mirror(kc: KernelCache) -> PatchResult:
     """Stage 3: map the 32-bit ARM commpage at 0xFFFF1000 (iOS 6 armv7 ABI).
 
-    This is Skeuse's A9 se.py #1 — the correct iOS-10 mechanism, superseding the
-    8.4-era `commpage_base_32bit` (which stays `located` on 14D27). The commpage
-    init calls the mapper twice with the base in w1, then derives a related
-    pointer:
+    Derived from Skeuse's A9 se.py #1, superseding the 8.4-era
+    `commpage_base_32bit` (which stays `located` on 14D27). The commpage init
+    calls the mapper twice with the user base in w1:
 
         mov w1, #-0xc000        ; 0x1297FFE1  base = 0xFFFF4000  (map call 1)
         ...
         mov w1, #-0xc000        ; 0x1297FFE1  base = 0xFFFF4000  (map call 2)
         ...
-        add x8, x8, x9          ; 0x8B090108  derived commpage pointer  <- hook
+        add x8, x8, x9          ; 0x8B090108  derived commpage pointer
 
-    Rewriting both `mov w1` to #-0xf000 moves the mapped base to 0xFFFF1000, and
-    the hook redirects the derived-pointer `add` through a cave that re-adds the
-    0x1000 delta so the derived pointer still lands inside the relocated page:
+    iOS 8.4/10 map the 32-bit commpage at user base 0xFFFF4000; iOS 6 armv7 reads
+    it at 0xFFFF1000. Rewriting both `mov w1` to #-0xf000 moves the *user* mapping
+    to 0xFFFF1000; the kernel still writes the commpage through its own backing
+    pointer, so the same data appears at the new user VA. (Our only 32-bit
+    userland is iOS 6, so nothing else depends on the old base.)
 
-        cave: add x8, x8, x9        (the displaced instruction)
-              add x8, x8, #0x1000   (re-apply the 0x4000->0x1000 base delta)
-              b    <hook+4>
-
-    The map/map/hook triple is a unique signature in this kernel; the two map
-    words and the hook word are asserted, and the cave is written into the
-    __TEXT_EXEC tail scratch (each slot asserted zero first).
+    NOTE — map-only on A8/n102: Skeuse's A9 additionally hooks the derived
+    `add x8,x8,x9` through a cave that re-adds the base delta. On A8 (n102,
+    verified by disassembly + on-device boot) that derived pointer `x8` is a
+    *kernel* write address (stored to the commpage globals and written through:
+    `strh w20,[x8,#0x1e]`), independent of the user base; adjusting it corrupts
+    kernel memory and panics before mountroot. So on this kernel we relocate the
+    user base only and leave the derived kernel pointer untouched. The two map
+    words are asserted; the hook word (0x8B090108) is required at +0x28 only to
+    disambiguate the map/map/add signature, not edited.
     """
     name = "commpage_mirror"
-    desc = "map the 32-bit commpage at 0xFFFF1000 (iOS 6 armv7, Skeuse se.py #1)"
+    desc = "map the 32-bit commpage at 0xFFFF1000 (iOS 6 armv7, user base only)"
     MAP_OLD, MAP_NEW = 0x1297FFE1, 0x129FFFE1     # mov w1,#0xffff4000 -> #0xffff1000
-    HOOK_OLD = 0x8B090108                         # add x8, x8, x9
-    ADD_X8_X9 = 0x8B090108
-    ADD_X8_4K = 0x91400508                        # add x8, x8, #0x1000
+    HOOK_OLD = 0x8B090108                         # add x8, x8, x9 (signature only)
     anchors = [va for va in _find_word(kc, MAP_OLD)
                if kc.u32(va + 0x14) == MAP_OLD and kc.u32(va + 0x28) == HOOK_OLD]
     if not anchors:
@@ -570,28 +570,10 @@ def commpage_mirror(kc: KernelCache) -> PatchResult:
                            note=f"{len(anchors)} commpage candidates; ambiguous")
     map1 = anchors[0]
     map2 = map1 + 0x14
-    hook = map1 + 0x28
-    if os.environ.get("N0IR_COMMPAGE_MAP_ONLY"):
-        # Diagnostic variant: relocate the *user* commpage base to 0xFFFF1000 but
-        # leave the derived kernel write pointer (add x8,x8,x9) untouched. On A8
-        # (n102) that pointer is a kernel-side commpage address independent of the
-        # user base, so the +0x1000 cave corrupts it and panics before mountroot.
-        return PatchResult(name, "applied", desc, anchor_va=map1, stage=3,
-                           edits=[Edit(map1, MAP_OLD, MAP_NEW, "mov w1,#0xffff4000 -> #0xffff1000 (map call 1)"),
-                                  Edit(map2, MAP_OLD, MAP_NEW, "mov w1,#0xffff4000 -> #0xffff1000 (map call 2)")],
-                           note="MAP-ONLY diagnostic (no derived-pointer hook)")
-    base = _cave_base(kc, name)
-    region_start, region_len = _cave_region(kc)
-    if base + 0xC > region_start + region_len:
-        return PatchResult(name, "located", desc, anchor_va=map1, stage=3,
-                           note="cave scratch too small for commpage trampoline")
-    cave_words = [ADD_X8_X9, ADD_X8_4K, _b(base + 8, hook + 4)]
-    edits = [Edit(map1, MAP_OLD, MAP_NEW, "mov w1,#0xffff4000 -> #0xffff1000 (map call 1)"),
-             Edit(map2, MAP_OLD, MAP_NEW, "mov w1,#0xffff4000 -> #0xffff1000 (map call 2)"),
-             Edit(hook, HOOK_OLD, _b(hook, base), "add x8,x8,x9 -> B commpage cave")]
-    edits += _cave_fill(base, cave_words, "commpage cave")
-    return PatchResult(name, "applied", desc, anchor_va=map1, stage=3, edits=edits,
-                       note=f"cave @ {base:#x}; Skeuse se.py #1, originals byte-identical on 14D27")
+    return PatchResult(name, "applied", desc, anchor_va=map1, stage=3,
+                       edits=[Edit(map1, MAP_OLD, MAP_NEW, "mov w1,#0xffff4000 -> #0xffff1000 (map call 1)"),
+                              Edit(map2, MAP_OLD, MAP_NEW, "mov w1,#0xffff4000 -> #0xffff1000 (map call 2)")],
+                       note="user base 0xFFFF4000 -> 0xFFFF1000 only (A8 derived ptr is kernel-side)")
 
 
 def mprotect_compat(kc: KernelCache) -> PatchResult:
