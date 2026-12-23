@@ -206,3 +206,26 @@ point release), best done with the actual cache/dylibs open in REA. Phase C need
 surrealra1n's dual-boot mechanism pulled and understood. None of B/C/D can be
 *validated* without the rootfs in hand and the device in the loop — which is
 exactly how Skeuse itself was built, feature by feature, on hardware.
+
+## Shared-cache 16K realignment: round UP, not down (launchd SIGSEGV fix)
+
+Full stage-3 (commpage fixed) booted to a *deterministic* launchd SIGSEGV
+(`initproc exited namespace 2 subcode 0xb`), unchanged by any ABI patch -- so the
+fault is in userland bring-up, before the ABI patches matter. Root cause found by
+studying Skeuse's refs + inspecting our cache:
+
+The iPod5,1 6.1.3 armv7 `dyld_shared_cache_armv7` ends `__DATA`(rw) at
+`0x3ae15000` -- a 4 KB, not 16 KB, boundary -- and `__LINKEDIT`(r) starts there.
+Our `dsc.py` rounded the `__LINKEDIT` start DOWN to `0x3ae14000`, pulling the last
+page of `__DATA` into the read-only `__LINKEDIT` mapping. That page holds 392
+live bytes of cache pointer tables, so when launchd's libSystem/dyld writes them
+at startup it faults -> the SIGSEGV. (Skeuse's armv7s 6.1.4 cache happened to end
+`__DATA` on a 16 KB boundary, so they never hit this.)
+
+Fix (`plan_alignment`): round the boundary UP instead. Grow the previous (`__DATA`
+rw) mapping to the next 16 KB boundary to absorb `__LINKEDIT`'s unaligned head,
+and give the absorbed bytes the UNION of both protections. Every live `__DATA`
+byte stays writable; the <=16 KB of `__LINKEDIT` head that becomes rw is only ever
+read by dyld. No file bytes move. Re-adapted cache: map[1] `__DATA` rw ->
+`0x3ae18000`, map[2] `__LINKEDIT` r @ `0x3ae18000`; the 0x3ae14000 page is now
+writable. Next: re-stage this cache to disk0s1s3 and boot work/boot_ios6_v2.

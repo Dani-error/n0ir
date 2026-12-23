@@ -37,13 +37,13 @@ class TestDscAligner(unittest.TestCase):
         self.addCleanup(os.remove, path)
         return path
 
-    def test_rounds_linkedit_down_to_16k(self):
-        # map2 starts at a 4K (not 16K) boundary, contiguous with map1.
+    def test_rounds_linkedit_up_to_16k(self):
+        # map2 (__LINKEDIT) starts at a 4K (not 16K) boundary, contiguous with map1.
         buf = build_cache([
             (0x30000000, 0x8000, 0x0000, 5, 5),      # __TEXT  16K
-            (0x30008000, 0x5000, 0x8000, 3, 3),      # __DATA  ends 0xd000 (4K)
-            (0x3000d000, 0x3000, 0xd000, 1, 1),      # __LINKEDIT misaligned
-        ], file_size=0x10000)
+            (0x30008000, 0x5000, 0x8000, 3, 3),      # __DATA (rw)  ends 0xd000 (4K)
+            (0x3000d000, 0x7000, 0xd000, 1, 1),      # __LINKEDIT (r) misaligned, ends 0x14000
+        ], file_size=0x14000)
         path = self._write(buf)
         dsc.align_shared_cache_16k(path, quiet=True)
 
@@ -53,17 +53,19 @@ class TestDscAligner(unittest.TestCase):
         for m in h.mappings:
             self.assertEqual(m.address % dsc.PAGE16, 0)
             self.assertEqual(m.file_offset % dsc.PAGE16, 0)
-        # boundary moved down 0x1000: __DATA shrank, __LINKEDIT grew at the front
-        self.assertEqual(h.mappings[1].size, 0x4000)
+        # boundary moved UP 0x3000: __DATA grew to absorb __LINKEDIT's head, so its
+        # own live tail stays writable; __LINKEDIT shrank at the front.
+        self.assertEqual(h.mappings[1].size, 0x8000)                       # __DATA 0x5000 -> 0x8000
+        self.assertEqual(h.mappings[1].init_prot, 3)                       # still writable (union 3|1)
         self.assertEqual((h.mappings[2].address, h.mappings[2].file_offset, h.mappings[2].size),
-                         (0x3000c000, 0xc000, 0x4000))
+                         (0x30010000, 0x10000, 0x4000))                    # __LINKEDIT 0x7000 -> 0x4000
         # addr - fileOffset invariant preserved for every mapping
         for m in h.mappings:
             self.assertEqual(m.address - m.file_offset, 0x30000000)
         # slideInfo zeroed; codeSignatureOffset rounded up to 16K at/after EOF
         self.assertEqual((h.slide_offset, h.slide_size), (0, 0))
         self.assertEqual(h.cs_offset % dsc.PAGE16, 0)
-        self.assertGreaterEqual(h.cs_offset, 0x10000)
+        self.assertGreaterEqual(h.cs_offset, 0x14000)
 
     def test_idempotent(self):
         buf = build_cache([
