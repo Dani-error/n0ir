@@ -9,19 +9,22 @@ import unittest
 from n0ir import userland
 from n0ir.errors import N0irError
 
-# the three dyld signatures, embedded in filler so offsets are realistic
+# the four dyld signatures, embedded in filler so offsets are realistic
 MAP_SIG = bytes.fromhex("45f0020b002808bfab46")      # ...cmp r0,#0; it eq; mov fp,r5
 MKW_SIG = bytes.fromhex("006800680ff035f90446")      # ldr;ldr; bl _vm_protect; mov r4,r0
 PROT_SIG = bytes.fromhex("006800680ff0acf80646")     # ldr;ldr; bl _vm_protect; mov r6,r0
+SIG_SIG = bytes.fromhex("3d2180680890284616f04bfbb0f1ff3f")  # movs r1,#0x3d; ... bl _fcntl; cmp r0,#-1
 
 
 def build_dyld(filler=b"\xaa"):
-    parts = [filler * 0x40, MAP_SIG, filler * 0x80, MKW_SIG, filler * 0x40, PROT_SIG, filler * 0x20]
+    parts = [filler * 0x40, MAP_SIG, filler * 0x80, MKW_SIG, filler * 0x40, PROT_SIG,
+             filler * 0x20, SIG_SIG, filler * 0x20]
     blob = b"".join(parts)
     off = {
         "map": 0x40 + 4,                                   # the cmp within MAP_SIG
         "mkw": 0x40 + len(MAP_SIG) + 0x80 + 4,             # the bl within MKW_SIG
         "prot": 0x40 + len(MAP_SIG) + 0x80 + len(MKW_SIG) + 0x40 + 4,
+        "sig": 0x40 + len(MAP_SIG) + 0x80 + len(MKW_SIG) + 0x40 + len(PROT_SIG) + 0x20 + 8,
     }
     return bytearray(blob), off
 
@@ -35,20 +38,21 @@ class TestDyld4kPatch(unittest.TestCase):
         self.addCleanup(os.remove, path)
         return path
 
-    def test_patches_all_three_sites(self):
+    def test_patches_all_four_sites(self):
         buf, off = build_dyld()
         path = self._write(buf)
         n = userland.patch_dyld_4k(path, quiet=True)
-        self.assertEqual(n, 3)
+        self.assertEqual(n, 4)
         d = open(path, "rb").read()
         self.assertEqual(d[off["map"]:off["map"] + 2], bytes.fromhex("052d"))      # cmp r5,#5
         self.assertEqual(d[off["mkw"]:off["mkw"] + 4], bytes.fromhex("002000bf"))  # movs r0,#0;nop
         self.assertEqual(d[off["prot"]:off["prot"] + 4], bytes.fromhex("002000bf"))
+        self.assertEqual(d[off["sig"]:off["sig"] + 4], bytes.fromhex("4ff00000"))  # mov.w r0,#0
 
     def test_idempotent(self):
         buf, _ = build_dyld()
         path = self._write(buf)
-        self.assertEqual(userland.patch_dyld_4k(path, quiet=True), 3)
+        self.assertEqual(userland.patch_dyld_4k(path, quiet=True), 4)
         first = open(path, "rb").read()
         self.assertEqual(userland.patch_dyld_4k(path, quiet=True), 0)   # no re-change
         self.assertEqual(open(path, "rb").read(), first)

@@ -55,6 +55,19 @@ _DYLD_PATCHES = [
     BinPatch("segProtect_vm_protect",
              bytes.fromhex("006800680ff0acf80646"), 4, bytes.fromhex("0ff0acf8"), _RET0_NOP,
              "do not re-strip PROT_WRITE on shared 16K pages after rebasing"),
+    # mapSharedCache: `movs r1,#0x3d` (F_ADDFILESIGS) ; mov r0,r5(fd) ; bl _fcntl ;
+    # cmp r0,#-1 ; bne continue. We rewrite the shared cache (dsc.py 16K realign +
+    # in-cache patches), which invalidates its embedded CS blob, so the kernel
+    # rejects F_ADDFILESIGS (on-device: "code signature for shared cache failed
+    # with errno=7") and dyld maps a cache it will not resolve dylibs from ->
+    # libSystem.B.dylib "image not found" -> fatal. amfi is off, so replace the
+    # `bl _fcntl` with `mov.w r0,#0`: dyld sees signature registration "succeed"
+    # and uses the cache normally. (No signature is actually registered; the
+    # kernel does not enforce it with amfi_get_out_of_my_way=1.)
+    BinPatch("sharedcache_skip_sig",
+             bytes.fromhex("3d2180680890284616f04bfbb0f1ff3f"), 8,
+             bytes.fromhex("16f04bfb"), bytes.fromhex("4ff00000"),
+             "force fcntl(F_ADDFILESIGS) success so dyld accepts the rewritten cache"),
 ]
 
 
