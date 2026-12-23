@@ -261,3 +261,39 @@ Two ways forward:
   (B) Add a kernel diagnostic that prints launchd's user fault PC/address before
       the initproc-exit panic, to CONFIRM the fault is a commpage read near
       0xFFFF1000 before investing (no serial cable available otherwise).
+
+## Commpage fix booted -> SAME launchd SIGSEGV; patches now match Skeuse
+
+Restored the Skeuse-exact commpage +0x1000 content offset (commit) and booted
+work/boot_ios6_v2: SAME deterministic launchd SIGSEGV (ns 2 subcode 0xb, pid 1,
+caller low bits ...9c4dc every boot). So the commpage content offset is correct
+(kept) but was not the blocker either.
+
+Key reframing: boot_csonly (CS bypass ONLY, zero stage-3 ABI patches) hit the
+SAME launchd SIGSEGV. So launchd faults regardless of our kernel ABI patches,
+and none of {commpage, cache, mmap_fourk, mprotect, pthread} changes it. The
+fault is structural to running the iOS 6 userland, not a missing kernel patch.
+
+Ruled out this session:
+  * dyld patch completeness: Skeuse patch_dyld_4k.py has exactly 3 sites
+    (mapSegments_keep_rw + 2 vm_protect); ours has the same 3, re-derived for
+    6.1.3 armv7. The staged dyld (adapted/usr/lib/dyld) is verified PATCHED 3/3.
+  * Skeuse WORKING.md: launchd + all LaunchDaemons run with this exact patch set
+    on A9 -> the patch set is sufficient there.
+
+Standout remaining divergence from Skeuse: ROOT FILESYSTEM.
+  * Skeuse: HFS+ root (iPhone 5 armv7s, iOS 6.1.4).
+  * n0ir:   APFS root on disk0s1s3 (iPod5,1 armv7 6.1.3 userland). iOS 10.2.1's
+    APFS is the early preview; dyld's shared-cache / dylib mmap access pattern
+    on APFS may return wrong data on the 16K kernel -> launchd SIGSEGV.
+
+Blocked on seeing the actual userland fault address (no serial cable; the panic
+prints only the kernel caller, not launchd's user PC/FAR). Two ways forward:
+  (A) Kernel diagnostic: at the unhandled EL0 abort -> EXC_BAD_ACCESS delivery,
+      panic with FAR + user PC so the panic screen shows exactly where launchd
+      faults. Turns guessing into knowing; tells us if it's an mmap/APFS read
+      fault (FAR in the cache/dylib range) vs a bad branch (PC=0 / garbage).
+  (B) Switch disk0s1s3 to HFS+ to match Skeuse exactly, re-stage, re-boot.
+      Eliminates the biggest remaining variable but is a large, semi-destructive
+      re-stage (and HFS+ alongside the APFS iOS 12 container needs care).
+Recommend (A) first: it is cheap and tells us whether (B) is even the answer.
