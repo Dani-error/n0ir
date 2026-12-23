@@ -99,10 +99,44 @@ def _build():
               fx.RET)
     bsdthread_site = e + 0x08
 
-    text = funcA + funcB + funcC + funcD + funcE
+    # Function F — shared-region base/size (stage 3): the consecutive
+    # `mov w27,#0x1a000000 ; mov w26,#0x26000000` the finder rewrites.
+    f = e + len(funcE)
+    funcF = w(0x52A3401B, 0x52A4C01A, fx.RET)
+    sr_sites = (f, f + 4)
+
+    def _poke(span_bytes, pokes, tail=(fx.RET,)):
+        """A word array of span_bytes filled with NOP, with pokes {off: word}."""
+        arr = [fx.NOP] * (span_bytes // 4)
+        for off, word in pokes.items():
+            arr[off // 4] = word
+        arr += list(tail)
+        return w(*arr)
+
+    # Function G — posix_spawn 32-bit compat (stage 3). The finder anchors on the
+    # six stride-8 `str x8,[sp,#...]` words; the other edits sit at fixed deltas.
+    g = f + len(funcF)
+    g_anchor = g + 0x40
+    funcG = _poke(0x118, {
+        0x00: 0x321C07E2,  # g_anchor-0x40  adp_sz
+        0x40: 0xF900A7E8, 0x48: 0xF900ABE8, 0x50: 0xF900AFE8,
+        0x58: 0xF900B3E8, 0x60: 0xF900B7E8, 0x68: 0xF900BBE8,
+        0x84: 0x321B07E2,  # g_anchor+0x44  attr_sz
+        0x110: 0x91018260,  # g_anchor+0xd0  bzero_off
+        0x114: 0x321B03E1,  # g_anchor+0xd4  bzero_sz
+    })
+
+    # Function H — csops bypass (stage 3): the unique `cbnz w22` anchor and the
+    # `cbz w8` CS_VALID check at +0x394.
+    h = g + len(funcG)
+    funcH = _poke(0x398, {0x00: 0x35003876, 0x394: 0x34000848})
+    csops_sites = (h, h + 0x394)
+
+    text = funcA + funcB + funcC + funcD + funcE + funcF + funcG + funcH
     img = fx.build_macho([("__TEXT", TEXT, text), ("__DATA", DATA, blob)])
     return img, {"amfi": amfi_gate, "cs": cs_gate, "mount": mount_gate,
-                 "commpage": commpage_sites, "bsdthread": bsdthread_site}
+                 "commpage": commpage_sites, "bsdthread": bsdthread_site,
+                 "sr": sr_sites, "posix_spawn_anchor": g_anchor, "csops": csops_sites}
 
 
 class TestPatchFinders(unittest.TestCase):
@@ -196,6 +230,41 @@ class TestPatchFinders(unittest.TestCase):
         self.assertIn("bsdthread_register_legacy", kp3.last_applied)
         off = KernelCache(self.img).va_to_off(self.sites["bsdthread"])
         self.assertEqual(out[off:off + 4], struct.pack("<I", 0x52800007))
+
+    def test_shared_region_base_applied_stage3(self):
+        res = self._by_name(KernelPatcher(self.img).scan())
+        r = res["shared_region_base_arm"]
+        self.assertEqual((r.status, r.stage), ("applied", 3))
+        self.assertEqual([e.va for e in r.edits], list(self.sites["sr"]))
+        self.assertEqual(r.edits[0].new, 0x52A6001B)   # mov w27,#0x30000000
+        self.assertEqual(r.edits[1].new, 0x52A2001A)   # mov w26,#0x10000000
+
+    def test_posix_spawn_compat_ten_edits_stage3(self):
+        res = self._by_name(KernelPatcher(self.img).scan())
+        r = res["posix_spawn_compat"]
+        self.assertEqual((r.status, r.stage), ("applied", 3))
+        self.assertEqual(len(r.edits), 10)
+        self.assertEqual(r.anchor_va, self.sites["posix_spawn_anchor"])
+        # the six stride-8 stores become `str xzr`
+        strs = [e for e in r.edits if e.old & 0xFFFFFFE0 == 0xF900A7E0 or
+                e.old in (0xF900ABE8, 0xF900AFE8, 0xF900B3E8, 0xF900B7E8, 0xF900BBE8)]
+        self.assertEqual(len(strs), 6)
+        for e in strs:
+            self.assertEqual(e.new & 0x1F, 0x1F)       # Rt = xzr
+
+    def test_csops_bypass_nops_both_checks_stage3(self):
+        res = self._by_name(KernelPatcher(self.img).scan())
+        r = res["csops_bypass"]
+        self.assertEqual((r.status, r.stage), ("applied", 3))
+        self.assertEqual([e.va for e in r.edits], list(self.sites["csops"]))
+        for e in r.edits:
+            self.assertEqual(e.new, fx.NOP)
+
+    def test_new_stage3_gated_out_of_default_apply(self):
+        kp = KernelPatcher(self.img)
+        kp.apply()   # max_stage=2
+        for n in ("shared_region_base_arm", "posix_spawn_compat", "csops_bypass"):
+            self.assertNotIn(n, kp.last_applied)
 
     def test_missing_strings_not_found(self):
         # a kernel with code but none of the anchor strings

@@ -1,0 +1,66 @@
+# Porting the Skeuse / retrora1n patch set to n0ir (iPod7,1, 14D27)
+
+Goal: genuine iOS 6 armv7 userland on an iOS 10.2.1 (14D27) host kernel, A8 /
+T7000, matching what Skeuse does on the A9 (iPhone SE, same 14D27 /
+`xnu-3789.42.2` / 16 KB pages). Because the SE and iPod7,1 ship the **same xnu
+build**, the XNU-core functions are byte-identical except for their base; the
+relevant XNU-core delta measured so far is a constant **+0xd180**. We still
+anchor every patch by a unique instruction signature in *our* kernel and assert
+each original word — never by a hardcoded VA or by the delta — so a wrong build
+fails loudly (see `AI_POLICY.md`).
+
+Status legend: **done** (finder in `n0ir/kernel/patches.py`, applies + tested),
+**todo** (not yet ported), **cave** (needs the code-cave allocator, not built
+yet), **n/a** (not needed for our target).
+
+## Code-cave infrastructure — todo (blocks every `cave` row)
+
+Skeuse's hook-and-cave patches branch to a free region of the kernelcache
+(`write_cave(va, [words])` at e.g. `0xfffffff0074fb430` on the SE) and run a few
+hand-assembled instructions. n0ir's patcher only does in-place word edits so
+far. Needed: a free-exec-space allocator + a cave-fill edit that does not assert
+an original word + a `B`-to-cave helper. Until then the `cave` rows below are
+blocked.
+
+## Core iOS-6 ABI (`patch_kernelcache_se.py`) — the boot-critical set
+
+| patch | what | status |
+|---|---|---|
+| `shared_region_base_arm` | SHARED_REGION_BASE/SIZE_ARM → 0x30000000/0x10000000 | **done** |
+| `posix_spawn_compat` | accept iOS 6's 32-bit posix_spawn descriptor (10 edits) | **done** |
+| `csops_bypass` | csops() MAC + CS_VALID bypass for unsigned binaries | **done** |
+| `bsdthread_register_legacy` | legacy 6-arg bsdthread_register, tsd_offset=0 | **done** (earlier) |
+| `sr_uid` / `sr_cs` | shared_region_map_and_slide_np uid + CS-blob bypass | todo (needs fn-string anchor) |
+| `cs_kill_sig` / `cs_kill_allow` | vm_fault_enter CS_KILLED/SIGKILL bypass | todo |
+| `load_machfile_resid` | <16 KB Mach-O header resid bypass | todo |
+| `hdr_cs_valid` / `hdr_cs_tainted` | NOP the CS_VALID/CS_TAINTED header gates | todo (2 candidate sites) |
+| `pthread_t_offset` | bsdthread_create PTHREAD_T_OFFSET (pthread kext) | todo |
+| `commpage_mirror` | 32-bit commpage mirror at 0xFFFF1000 (map1/map2/hook) | **cave** (supersedes the 8.4-era `commpage_base_32bit`, which stays `located` on 14D27) |
+| `mprotect_compat` | sub-16 KB permission-restricting mprotect no-op | **cave** |
+| `ustk_align` | 16 KB user_stack alignment in exec_mach_imgact | **cave** |
+| `mmap_fourk` | 4 KB mmap on a 16 KB kernel (hook + several caves) | **cave** (largest) |
+
+## Device / feature patches (`p28`/`p29`/`p30`/`p31_touch`) — selectable
+
+Boot-critical-ish: `gettimeofday` (zero the iOS-10 3rd-arg mach_absolute_time
+out-ptr that iOS 6's 2-arg form never provides — todo, needs the handler
+located; it has no `bl mach_absolute_time`, so find it with REA), `exec_fat_imgact`
+(CPU_TYPE_ARM affinity / exact-match — todo).
+
+Feature (enable-gated in Skeuse, we port as opt-in stage-3): HID / multitouch,
+AES, GasGauge, memstat, IOSurface get_info, Wi-Fi multi-SSID scan, AppleSPU /
+RTBuddy firmware, `hw_jpeg`, `iosurf_accel` (p28); camera IOSurfaceAccelerator
+(p29); Cydia AMFI/sandbox exec (p30); multitouch DisablePowerForUILock (p31).
+Most use caves. `arm64ul`, `fence`, `halt`, `vsync`, `absinthed_bb8`, `p34` are
+later stability/boot-quieting passes.
+
+## ipodtouch6-ios13 driver hax — n/a
+
+`mthax` / `pmuhax` / `wifihax` / `bluetoothdhax` / `kextport` / `rtbridge` /
+`restoredpatcher` graft N102 (A8) drivers into an iOS **13** kernelcache, which
+never shipped for iPod6 and so lacks them. Our host is iOS **10.2.1** — the
+iPod6's *native* OS — whose kernelcache already contains every N102 driver
+(multitouch, Wi-Fi, BT, PMU, camera, display). So the grafting hax do not apply.
+The driver work we *do* need is the opposite direction: Skeuse's userland↔driver
+ABI shims (IOSurface/IOMobileFramebuffer/HID) so iOS 6 userland can drive the
+iOS 10 kexts — tracked in the feature rows above.

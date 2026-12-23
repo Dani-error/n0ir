@@ -96,6 +96,28 @@ def _func_bounds(kc: KernelCache, pc: int, span: int = 0x3000) -> tuple[int, int
     return start, end
 
 
+def _find_word(kc: KernelCache, word: int) -> list[int]:
+    """Every 4-aligned VA in an executable segment whose word equals `word`."""
+    out: list[int] = []
+    needle = struct.pack("<I", word)
+    for seg in arm64.exec_segments(kc):
+        blob = bytes(kc.data[seg.fileoff:seg.fileoff + seg.filesize])
+        off = 0
+        while True:
+            i = blob.find(needle, off)
+            if i < 0:
+                break
+            off = i + 4
+            if i % 4 == 0:
+                out.append(seg.vmaddr + i)
+    return out
+
+
+def _find_pair(kc: KernelCache, w0: int, w1: int) -> list[int]:
+    """VAs where `w0` is immediately followed by `w1` (one unique signature)."""
+    return [va for va in _find_word(kc, w0) if kc.u32(va + 4) == w1]
+
+
 # ---------------------------------------------------------------- patches
 def amfi_get_out_of_my_way(kc: KernelCache) -> PatchResult:
     """Force AMFI's 'amfi_get_out_of_my_way' gate so the relaxed path is always taken.
@@ -318,10 +340,123 @@ def bsdthread_register_legacy(kc: KernelCache) -> PatchResult:
     return PatchResult(name, "not_found", desc, stage=3)
 
 
+def shared_region_base_arm(kc: KernelCache) -> PatchResult:
+    """Stage 3: map the shared cache where iOS 6 armv7 dyld expects it.
+
+    _vm_shared_region_slide / the shared-region constructor builds the 32-bit
+    SHARED_REGION_BASE and SIZE as a consecutive movz pair:
+
+        mov w27, #0x1a000000   ; 0x52A3401B  SHARED_REGION_BASE_ARM (iOS 10)
+        mov w26, #0x26000000   ; 0x52A4C01A  SHARED_REGION_SIZE_ARM
+
+    iOS 6's armv7 dyld maps dyld_shared_cache_armv7 at 0x30000000 (size
+    0x10000000) — the classic armv7 layout — so the cache must live there or the
+    cache's own slid pointers fault. Rewriting the pair to #0x30000000 /
+    #0x10000000 is Skeuse's A9 se.py #3; our 14D27 kernel has the identical
+    original constants (same xnu-3789.42.2 build), so the port is exact. The
+    consecutive movz pair is a unique signature in this kernel.
+    """
+    name = "shared_region_base_arm"
+    desc = "set SHARED_REGION_BASE/SIZE_ARM to 0x30000000/0x10000000 (iOS 6 armv7)"
+    MOV_W27_1A, MOV_W26_26 = 0x52A3401B, 0x52A4C01A
+    MOV_W27_30, MOV_W26_10 = 0x52A6001B, 0x52A2001A
+    hits = _find_pair(kc, MOV_W27_1A, MOV_W26_26)
+    if not hits:
+        return PatchResult(name, "not_found", desc, stage=3)
+    if len(hits) > 1:
+        return PatchResult(name, "located", desc, anchor_va=hits[0], stage=3,
+                           note=f"{len(hits)} candidate pairs; ambiguous, needs review")
+    va = hits[0]
+    return PatchResult(name, "applied", desc, anchor_va=va, stage=3,
+                       edits=[Edit(va, MOV_W27_1A, MOV_W27_30,
+                                   "mov w27,#0x1a000000 -> #0x30000000 (SHARED_REGION_BASE_ARM)"),
+                              Edit(va + 4, MOV_W26_26, MOV_W26_10,
+                                   "mov w26,#0x26000000 -> #0x10000000 (SHARED_REGION_SIZE_ARM)")],
+                       note="originals byte-identical to Skeuse A9 se.py #3; iOS 6 "
+                            "shared-cache map verified on hardware once iOS 6 can exec")
+
+
+def posix_spawn_compat(kc: KernelCache) -> PatchResult:
+    """Stage 3: accept iOS 6's 32-bit posix_spawn descriptor in posix_spawn().
+
+    iOS 6's 32-bit _posix_spawn_args_desc and _posix_spawnattr_t are smaller than
+    XNU 3789's 64-bit forms and omit the jetsam / MAC-policy / coalition / persona
+    tails. The handler copies those tails in from the (short) user descriptor and
+    would read past it; Skeuse's A9 se.py #6 zeroes the six tail fields, shrinks
+    the descriptor/attr sizes, and fixes the bzero base+size so the 32-bit
+    descriptor is accepted. Anchored on the six consecutive `str x8,[sp,#...]`
+    tail-zeroing stores (a unique signature); every original word is asserted,
+    and all are byte-identical to the SE kernel (same xnu-3789.42.2 build).
+    """
+    name = "posix_spawn_compat"
+    desc = "accept iOS 6's 32-bit posix_spawn descriptor (zero 64-bit attr tails)"
+    STRS = (0xF900A7E8, 0xF900ABE8, 0xF900AFE8, 0xF900B3E8, 0xF900B7E8, 0xF900BBE8)
+    anchor = None
+    for va in _find_word(kc, STRS[0]):
+        if all(kc.u32(va + 8 * i) == STRS[i] for i in range(len(STRS))):
+            anchor = va
+            break
+    if anchor is None:
+        return PatchResult(name, "not_found", desc, stage=3)
+    # (delta from anchor, old, new, note); anchor == se.py 0xfffffff00738a508.
+    rel = [(-0x40, 0x321C07E2, 0x321D07E2, "args_desc field count (32-bit desc size)"),
+           (0x00, 0xF900A7E8, 0xF900A7FF, "str x8->xzr (zero mac_policy sz)"),
+           (0x08, 0xF900ABE8, 0xF900ABFF, "str x8->xzr (zero mac_policy ptr)"),
+           (0x10, 0xF900AFE8, 0xF900AFFF, "str x8->xzr (zero coalition sz)"),
+           (0x18, 0xF900B3E8, 0xF900B3FF, "str x8->xzr (zero coalition ptr)"),
+           (0x20, 0xF900B7E8, 0xF900B7FF, "str x8->xzr (zero persona sz)"),
+           (0x28, 0xF900BBE8, 0xF900BBFF, "str x8->xzr (zero persona ptr)"),
+           (0x44, 0x321B07E2, 0x52800782, "spawnattr size -> 0x3c (32-bit _posix_spawnattr_t)"),
+           (0xD0, 0x91018260, 0x9100F260, "bzero base offset -> 0x3c"),
+           (0xD4, 0x321B03E1, 0x52800881, "bzero size -> 0x44")]
+    edits: list[Edit] = []
+    for d, old, new, note in rel:
+        va = anchor + d
+        cur = kc.u32(va)
+        if cur != old:
+            return PatchResult(name, "located", desc, anchor_va=anchor, stage=3,
+                               note=f"{va:#x} was {cur:#010x}, expected {old:#010x}; needs review")
+        edits.append(Edit(va, old, new, note))
+    return PatchResult(name, "applied", desc, anchor_va=anchor, stage=3, edits=edits,
+                       note="10 edits (Skeuse A9 se.py #6); originals byte-identical on 14D27")
+
+
+def csops_bypass(kc: KernelCache) -> PatchResult:
+    """Stage 3: let csops() succeed for unsigned iOS 6 binaries.
+
+    csops() fails an unsigned process two ways: a MAC-hook check (branch taken
+    when w22 != 0) and a CS_VALID check (branch taken when w8 == 0). Skeuse's A9
+    se.py NOPs both so iOS 6's unsigned binaries pass csops (dyld calls it early).
+    The MAC-check `cbnz w22,#...` (0x35003876) is unique in this kernel, so it
+    anchors the function; the CS_VALID `cbz w8,#0x108` sits at the same +0x394
+    offset as on the SE kernel and its original word is asserted.
+    """
+    name = "csops_bypass"
+    desc = "bypass csops() MAC + CS_VALID checks (unsigned iOS 6 binaries)"
+    CBNZ_W22, CBZ_W8 = 0x35003876, 0x34000848
+    hits = _find_word(kc, CBNZ_W22)
+    if not hits:
+        return PatchResult(name, "not_found", desc, stage=3)
+    if len(hits) > 1:
+        return PatchResult(name, "located", desc, anchor_va=hits[0], stage=3,
+                           note=f"{len(hits)} cbnz w22 candidates; ambiguous")
+    mac = hits[0]
+    csvalid = mac + 0x394   # se.py: 0x...aa18 - 0x...a684
+    if kc.u32(csvalid) != CBZ_W8:
+        return PatchResult(name, "located", desc, anchor_va=mac, stage=3,
+                           note=f"csvalid site {csvalid:#x} was {kc.u32(csvalid):#010x}, "
+                                f"expected {CBZ_W8:#010x}; needs review")
+    return PatchResult(name, "applied", desc, anchor_va=mac, stage=3,
+                       edits=[Edit(mac, CBNZ_W22, NOP, "cbnz w22 -> NOP (skip MAC csops failure)"),
+                              Edit(csvalid, CBZ_W8, NOP, "cbz w8 -> NOP (skip CS_VALID failure)")],
+                       note="Skeuse A9 se.py csops bypass; anchored on the unique MAC-check cbnz w22")
+
+
 # Order matters only for display. Stage 3 entries are gated out of the default
 # apply() by KernelPatcher.apply(max_stage=...); scan() always reports them.
 ALL_PATCHES = (amfi_get_out_of_my_way, cs_enforcement_disable, root_mount_rw,
-               commpage_base_32bit, bsdthread_register_legacy)
+               commpage_base_32bit, bsdthread_register_legacy,
+               shared_region_base_arm, posix_spawn_compat, csops_bypass)
 
 
 def scan(kc: KernelCache) -> list[PatchResult]:
