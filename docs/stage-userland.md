@@ -297,3 +297,31 @@ prints only the kernel caller, not launchd's user PC/FAR). Two ways forward:
       Eliminates the biggest remaining variable but is a large, semi-destructive
       re-stage (and HFS+ alongside the APFS iOS 12 container needs care).
 Recommend (A) first: it is cheap and tells us whether (B) is even the answer.
+
+## Diagnostic attempt: located panic/sleh, blocked pinning the hook (REA wedged)
+
+Goal: capture launchd's userland fault address (no serial cable). Progress via
+capstone (REA/Hopper session wedged = cleanup_incomplete, needs an app/MCP
+restart to recover the decompiler):
+  * panic()           = 0xfffffff0070b6dd0  (confirmed: 0x90798 does
+                        `adr x0,<fmt>; bl 0x70b6dd0`).
+  * sleh_synchronous  = 0xfffffff007090000  (the vector table at 0x708f000 tail-
+                        calls it). EC = ESR_EL1>>26 computed at 0x901d4; FAR_EL1
+                        read at 0x901cc. Two EL0 user-abort bookkeeping blocks at
+                        0x90204.. and 0x90318.. (AST 0x717e470, mach_absolute_time
+                        0x19a518, 0x198f70/0x199050); 0x90798 is a should-not-
+                        happen panic.
+Not yet pinned: handle_user_abort's `bl exception_triage` (the fault-only
+injection point). Without the decompiler this needs more capstone passes.
+
+### Better next diagnostic (no REA, no destructive repartition): run iOS 6 as a child
+Boot the STAGE-3 kernel with the SSH ramdisk as root (not disk0s1s3), then from
+the shell exec a simple iOS 6 armv7 binary from the mounted disk0s1s3 as a NON-
+pid-1 child. Outcome splits the problem cleanly:
+  * child runs      -> armv7 userland works; the fault is launchd-SPECIFIC
+                       (its plist/service bring-up, a syscall, IOKit), not dyld
+                       or the shared cache.
+  * child SIGSEGVs  -> the fault is fundamental to armv7 userland (dyld/cache),
+                       affecting everything; then add a tiny ptrace/thread_state
+                       catcher to read the fault VA without any kernel patch or
+                       pid-1 panic.
