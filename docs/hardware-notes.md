@@ -349,3 +349,26 @@ the iOS 10 root mount expects). Isolation build: `work/boot_s2root` (stage-2 +
 rd=disk0s1s3, no ramdisk). If it panics identically → root-mount is the cause
 (fix the APFS volume: System role, etc.); if it gets past → a stage-3 patch is
 the cause (bisect / gate on 32-bit).
+
+### Isolation result: stage-2 mounts root + execs launchd (root mount WORKS)
+
+Booted `work/boot_s2root` (stage-2 kernel, rd=disk0s1s3). It went MUCH further:
+
+    apfs_vfsop_mountroot:663: apfs: mountroot called!
+    apfs_vfsop_mount:714: vol-uuid: 954AF7DC-077F-4C93-890F-06D0EFFC2E66
+        block count 7012409 (unencrypted; flags 0x1)
+    panic(cpu 0 caller ...): initproc exited CS_KILLED
+        -- exit reason namespace 3 subcode 0x2   (Panicked task pid 1: launchd)
+
+So **the staged disk0s1s3 mounts as root and the kernel execs iOS 6's launchd** --
+the whole dual-boot staging pipeline is validated end-to-end. launchd is then
+CS_KILLED, which is *expected* on stage-2 (the CS-bypass patches are stage-3).
+This proves the earlier stage-3 crash was a **stage-3 patch**, not the root mount.
+
+Bisection: `n0ir prepare --kernel-patches <csv>` restricts the patch set. Built
+`work/boot_csonly` = the CS/exec-bypass subset only (amfi_get_out_of_my_way,
+cs_enforcement_disable, cs_kill_bypass, machfile_cs_hdr, load_machfile_resid,
+csops_bypass, exec_fat_imgact, amfi_inherit_ipc_ports) -- NO broad ABI patches
+(commpage/pthread/mmap/mprotect/shared_region/...). If it boots past the early
+kext panic and launchd survives CS_KILLED -> the early-panic culprit is in the
+ABI group, and the CS patches work. Then re-add ABI patches to bisect.

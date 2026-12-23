@@ -14,6 +14,7 @@ from n0ir import cli
 def _args(**over):
     base = dict(ipsw="x.ipsw", im4m=None, shsh=None, allow_chip_mismatch=False,
                 out="o", boot_args="-v", patch_kernel=False, ios6=False,
+                root="disk0s1s3", kernel_patches=None,
                 boot=False, dry_run=True)
     base.update(over)
     return argparse.Namespace(**base)

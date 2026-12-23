@@ -143,11 +143,16 @@ def cmd_prepare(args) -> int:
     if args.ios6 and boot_args == images.STOCK_BOOT_ARGS:
         boot_args = images.ios6_boot_args(args.root)
         console.info(f"iOS 6 boot: root at {args.root}, boot-args = {boot_args!r}")
+    patch_names = None
+    if args.kernel_patches:
+        patch_names = {n.strip() for n in args.kernel_patches.split(",") if n.strip()}
+        console.info(f"kernel patch subset: {', '.join(sorted(patch_names))}")
     built = prep.build(
         _ticket(args),
         boot_args=boot_args,
         patch_kernel=patch_kernel,
         kernel_max_stage=kernel_max_stage,
+        patch_names=patch_names,
         allow_chip_mismatch=args.allow_chip_mismatch,
     )
     if args.dry_run:
@@ -339,6 +344,9 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("--root", default=images.IOS6_ROOT_DEV,
                     help=f"with --ios6: the APFS volume to boot as root "
                          f"(default: {images.IOS6_ROOT_DEV})")
+    pr.add_argument("--kernel-patches",
+                    help="restrict kernel patching to this comma-separated subset of "
+                         "patch names (for bisecting a bad patch); still gated by stage")
     pr.add_argument("--boot", action="store_true", help="send the chain to the device after building")
     pr.add_argument("--dry-run", action="store_true", help="print the commands without running them")
     pr.set_defaults(func=cmd_prepare)
