@@ -465,5 +465,54 @@ class TestGettimeofday(unittest.TestCase):
         self.assertNotIn("gettimeofday_compat", kp.last_applied)
 
 
+class TestMmapFourk(unittest.TestCase):
+    """The two-cave mmap_fourk patch: hooks into the cave + relocated caves."""
+
+    EXEC = 0x8000
+
+    def _build(self):
+        w = fx.words
+        body = (w(0xF9004BFC, 0xF94006E8, 0xB94012E9)      # len_hook   @ +0x00
+                + w(0x97F65A24, 0xAA0003F9, 0x71000F3F)    # fourk_hook @ +0x0C (bl word)
+                + w(0x8A1C014B, 0xB400006B, 0x528002DB)    # phase_check@ +0x18
+                + w(0x8A1C016C, 0xEB0C039F, 0x54000AC1)    # fixed_addr @ +0x24
+                + w(0x97FE0E5A, 0xA9BD57F6, 0xA9014FF4)    # kfn2 (entry @ +0x34)
+                + b"\x00" * 0x700)                          # cave scratch (tail padding)
+        return fx.build_macho([("__TEXT_EXEC", self.EXEC, body)])
+
+    def test_mmap_fourk_structure(self):
+        from n0ir.kernel.patches import _cave_base, _b, _bl, _bl_target
+        img = self._build()
+        r = {x.name: x for x in KernelPatcher(img).scan()}["mmap_fourk"]
+        self.assertEqual((r.status, r.stage), ("applied", 3))
+        kc = KernelCache(img)
+        cb = _cave_base(kc, "mmap_fourk")
+        misb = cb + 0x300
+        lh, fh, ph, fxd = self.EXEC, self.EXEC + 0x0C, self.EXEC + 0x18, self.EXEC + 0x24
+        kfn1 = _bl_target(0x97F65A24, fh)
+        kfn2 = self.EXEC + 0x34
+        by_va = {e.va: e for e in r.edits}
+        # 221-word cave + 4 hooks
+        self.assertEqual(len(r.edits), 221 + 4)
+        # hooks (old word asserted, new branches into the cave)
+        self.assertEqual((by_va[lh].old, by_va[lh].new), (0xF9004BFC, _b(lh, cb)))
+        self.assertEqual((by_va[fh].old, by_va[fh].new), (0x97F65A24, _bl(fh, cb + 0x20)))
+        self.assertEqual((by_va[ph].old, by_va[ph].new), (0x8A1C014B, _b(ph, misb + 0x58)))
+        self.assertEqual((by_va[fxd].old, by_va[fxd].new), (0x8A1C016C, 0x9274CF8C))
+        # ext sub-patches baked into the fourk cave (internal branches)
+        self.assertEqual(by_va[cb + 0x40].new, 0x140000B0)
+        self.assertEqual(by_va[cb + 0xDC].new, 0x1400008E)
+        # a sample of the rewritten external branches
+        self.assertEqual(by_va[cb + 0x00C].new, _b(cb + 0x00C, lh + 4))     # fourk[3]
+        self.assertEqual(by_va[cb + 0x110].new, _bl(cb + 0x110, kfn1))      # fourk[68]
+        self.assertEqual(by_va[cb + 0x204].new, _bl(cb + 0x204, kfn2))      # fourk[129]
+        self.assertEqual(by_va[misb + 0x06C].new, _b(misb + 0x06C, ph + 0x10))  # mis[27]
+
+    def test_gated_out_of_stage2(self):
+        kp = KernelPatcher(self._build())
+        kp.apply()
+        self.assertNotIn("mmap_fourk", kp.last_applied)
+
+
 if __name__ == "__main__":
     unittest.main()

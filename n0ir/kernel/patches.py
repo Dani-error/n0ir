@@ -140,6 +140,19 @@ def _b(src_va: int, dst_va: int) -> int:
     return 0x14000000 | (((dst_va - src_va) >> 2) & 0x03FFFFFF)
 
 
+def _bl(src_va: int, dst_va: int) -> int:
+    """Encode a `BL` from `src_va` to `dst_va` (±128 MB)."""
+    return 0x94000000 | (((dst_va - src_va) >> 2) & 0x03FFFFFF)
+
+
+def _bl_target(word: int, va: int) -> int:
+    """Decode the target of a `B`/`BL` word located at `va`."""
+    imm = word & 0x03FFFFFF
+    if imm & 0x02000000:
+        imm -= 0x04000000
+    return va + imm * 4
+
+
 _CAVE_RESERVE = 0x600   # scratch reserved at the __TEXT_EXEC tail (<< the padding)
 
 
@@ -893,6 +906,120 @@ def gettimeofday_compat(kc: KernelCache) -> PatchResult:
                        note="Skeuse p28 #1 (also retrora1n); device-agnostic (early-out, +0x218) pair")
 
 
+# Skeuse se.py mmap_fourk_cave: 136 words, verbatim. Internal branches are
+# relative and survive relocation; the 5 external branches at indices 3/68/95/
+# 118/129 and the two p28 "ext" sub-patches at indices 16/55 are rewritten in
+# mmap_fourk() below.
+_MMAP_FOURK_CAVE = [
+    0xF9004BFC, 0xF94006E8, 0xF90043E8, 0x17FA66CF, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x36700AE3, 0xF9403BE9, 0xF94043EA, 0x913FFD4A,
+    0x9274CD4A, 0xB4000A4A, 0x8B0A012B, 0xAA0B012C, 0xF240359F, 0x540009C0,
+    0xF2402D3F, 0x54000981, 0xD10303FF, 0xA90853F3, 0xA9095BF5, 0xA90A63F7,
+    0xA90B7BFD, 0x9102C3FD, 0xA90107E0, 0xA9020FE2, 0xA90317E4, 0xA9041FE6,
+    0xF940002C, 0xF90033EC, 0x8B090193, 0x8B0A0274, 0xA90553F3, 0x8B0900AD,
+    0xF90037ED, 0xD287FFF7, 0xF240367F, 0x54000140, 0x8B170275, 0x9272C6B5,
+    0xEB1402BF, 0x9A9492B5, 0xAA1303E0, 0xCB1302A1, 0xF94037E2, 0x94000031,
+    0x350004C0, 0xA94553F3, 0x8B170275, 0x9272C6B5, 0x9272C696, 0xEB1502DF,
+    0x54000209, 0xF9003BF5, 0xB940C3EC, 0xB940C7ED, 0x290037EC, 0xF9400BE0,
+    0x9101C3E1, 0xCB1502C2, 0xF94017E3, 0xF9401BE4, 0xF94037E5, 0x8B1500A5,
+    0xCB1300A5, 0xA9441FE6, 0x97F0C5CD, 0x35000220, 0xA94553F3, 0xF240369F,
+    0x540001A0, 0x9272C696, 0x8B170275, 0x9272C6B5, 0xEB1502DF, 0x54000103,
+    0xAA1603E0, 0xCB160281, 0xF94037E2, 0x8B160042, 0xCB130042, 0x9400000D,
+    0x35000040, 0x52800000, 0xF9400FE1, 0xF94033EC, 0xF900002C, 0xA94853F3,
+    0xA9495BF5, 0xA94A63F7, 0xA94B7BFD, 0x910303FF, 0xD65F03C0, 0x17F0C5B2,
+    0xD10103FF, 0xA90153F3, 0xA90263F5, 0xA9037BFD, 0xAA0003F3, 0xAA0103F4,
+    0xAA0203F5, 0x52800018, 0xD102C3A9, 0xF9003933, 0xB940C12C, 0xB940C52D,
+    0x290037EC, 0xF9400920, 0x9101C121, 0xAA1403E2, 0xF9401523, 0x9271F863,
+    0xB27E0063, 0xF9401924, 0xAA1503E5, 0xA9441D26, 0x97F0C59B, 0x34000180,
+    0x71000C1F, 0x54000141, 0x35000138, 0x52800038, 0xD102C3A9, 0xF9400920,
+    0x9272C661, 0x91401022, 0x52800003, 0x97F0AE9E, 0x17FFFFE6, 0xA94153F3,
+    0xA94263F5, 0xA9437BFD, 0x910103FF, 0xD65F03C0,
+]
+# Skeuse se.py mmap_misphase_cave: 29 words, verbatim. External branches at
+# indices 27/28 are rewritten below; the rest (incl. cross-cave) are relative.
+_MMAP_MIS_CAVE = [
+    0xF940002D, 0xAA0D018C, 0xF240359F, 0x54FFF380, 0x17FFFF4E, 0xF94037ED,
+    0xCB0D026D, 0xF24035BF, 0x54000061, 0xF9003BF5, 0x17FFFF6E, 0xAA1503E0,
+    0xD2880001, 0xF94037E2, 0x8B150042, 0xCB130042, 0x97FFFF90, 0x35FFF0A0,
+    0x914012B5, 0xEB1602BF, 0x54FFFEE3, 0x17FFFF71, 0x8A1C014B, 0xB400008B,
+    0x37600099, 0xF2402F9F, 0x54000041, 0x17FA662D, 0x17FA662A,
+]
+
+
+def mmap_fourk(kc: KernelCache) -> PatchResult:
+    """Stage 3: map 4 KB-granular MAP_FIXED file ranges via the fourk pager.
+
+    iOS 6's dyld makes MAP_FIXED mmap() calls at 4 KB granularity (addresses and
+    file offsets that are 4 KB- but not 16 KB-aligned, and segments misphased mod
+    16 KB). On the 16 KB kernel these fail. Skeuse se.py #17/#20 insert the same
+    fourk-pager path the kernel's own map_segment() uses for main executables,
+    via two code caves hooked into mmap(): mmap_fourk_cave (the 4 KB mapping) and
+    mmap_misphase_cave (misphased segments), plus in-place fixups.
+
+    The two caves are copied verbatim and relocated into our cave scratch with
+    the SE's relative layout preserved (fourk at +0x000, misphase at +0x300), so
+    every internal branch -- including the cross-cave ones and Skeuse's two "ext"
+    sub-patches (indices 16/55) -- stays correct untouched. Only the 7 branches
+    that leave the caves are rewritten against our kernel:
+      * 3 returns into mmap (len_hook+4, phase_check+0x8/+0x10), the mmap function
+        being byte-identical at a +0xd180 delta;
+      * 4 calls to two kernel helpers -- kfn1 is exactly the function our own
+        mmap_fourk_hook already `bl`s (decoded live), kfn2 anchored by signature.
+    Four mmap sites are hooked in place (len/fourk/phase_check -> caves, and
+    fixed_addr's `and x12,x28,#~0xfff`). Each anchor is a unique signature and
+    each hooked original word is asserted.
+    """
+    name = "mmap_fourk"
+    desc = "route 4K-granular MAP_FIXED file mappings through the fourk pager (iOS 6)"
+
+    def anchor(words: list[int], idx: int):
+        h = _find_sig(kc, words)
+        return (h[0] + 4 * idx) if len(h) == 1 else None
+
+    len_hook = anchor([0xF9004BFC, 0xF94006E8, 0xB94012E9], 0)
+    fourk_hook = anchor([0x97F65A24, 0xAA0003F9, 0x71000F3F], 0)
+    phase_chk = anchor([0x8A1C014B, 0xB400006B, 0x528002DB], 0)
+    fixed_addr = anchor([0x8A1C016C, 0xEB0C039F, 0x54000AC1], 0)
+    kfn2 = anchor([0x97FE0E5A, 0xA9BD57F6, 0xA9014FF4], 1)
+    if None in (len_hook, fourk_hook, phase_chk, fixed_addr, kfn2):
+        miss = [n for n, v in (("len_hook", len_hook), ("fourk_hook", fourk_hook),
+                               ("phase_check", phase_chk), ("fixed_addr", fixed_addr),
+                               ("kfn2", kfn2)) if v is None]
+        return PatchResult(name, "not_found", desc, stage=3, note="unresolved: " + ",".join(miss))
+
+    kfn1 = _bl_target(kc.u32(fourk_hook), fourk_hook)   # the fn our fourk_hook already calls
+    cb = _cave_base(kc, "mmap_fourk")
+    misb = cb + 0x300
+
+    fourk = list(_MMAP_FOURK_CAVE)
+    mis = list(_MMAP_MIS_CAVE)
+    fourk[16] = 0x140000B0           # p28 gate_ext: B to misphase cave (internal, +0x2c0)
+    fourk[55] = 0x1400008E           # p28 mid_ext:  B into misphase cave (internal, +0x238)
+    fourk[3] = _b(cb + 0x00C, len_hook + 4)          # return to mmap after the len stub
+    fourk[68] = _bl(cb + 0x110, kfn1)
+    fourk[95] = _b(cb + 0x17C, kfn1)                 # tail call
+    fourk[118] = _bl(cb + 0x1D8, kfn1)
+    fourk[129] = _bl(cb + 0x204, kfn2)
+    mis[27] = _b(misb + 0x06C, phase_chk + 0x10)     # return into mmap (phase_check+0x10)
+    mis[28] = _b(misb + 0x070, phase_chk + 0x08)     # return into mmap (phase_check+0x8)
+
+    blob = fourk + [0x00000000] * 56 + mis           # fourk @ +0x000, misphase @ +0x300
+    edits = _cave_fill(cb, blob, "mmap_fourk cave")
+    edits += [
+        Edit(len_hook, 0xF9004BFC, _b(len_hook, cb),
+             "mmap_len_hook -> fourk cave"),
+        Edit(fourk_hook, 0x97F65A24, _bl(fourk_hook, cb + 0x20),
+             "mmap_fourk_hook -> fourk cave +0x20"),
+        Edit(phase_chk, 0x8A1C014B, _b(phase_chk, misb + 0x58),
+             "mmap_phase_check -> misphase cave +0x58"),
+        Edit(fixed_addr, 0x8A1C016C, 0x9274CF8C,
+             "mmap_fixed_addr: and x12,x28,#~0xfff (4K-align the fixed address)"),
+    ]
+    return PatchResult(name, "applied", desc, anchor_va=len_hook, stage=3, edits=edits,
+                       note="Skeuse se.py #17/#20 (+p28 ext); two-cave 4K-on-16K mmap, "
+                            "SE layout relocated to our cave scratch")
+
+
 # Order matters only for display. Stage 3 entries are gated out of the default
 # apply() by KernelPatcher.apply(max_stage=...); scan() always reports them.
 ALL_PATCHES = (amfi_get_out_of_my_way, cs_enforcement_disable, root_mount_rw,
@@ -901,7 +1028,7 @@ ALL_PATCHES = (amfi_get_out_of_my_way, cs_enforcement_disable, root_mount_rw,
                commpage_mirror, mprotect_compat, ustk_align,
                shared_region_map_bypass, cs_kill_bypass, load_machfile_resid,
                machfile_cs_hdr, pthread_t_offset, exec_fat_imgact,
-               gettimeofday_compat)
+               gettimeofday_compat, mmap_fourk)
 
 
 def scan(kc: KernelCache) -> list[PatchResult]:

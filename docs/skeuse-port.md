@@ -20,8 +20,21 @@ run a few hand-assembled instructions. n0ir now carves caves from the **zero
 padding at the tail of `__TEXT_EXEC`** (~0x3a00 bytes on 14D27, RX-mapped),
 via `patches.py`: `_cave_region(kc)` locates the padding, `_CAVE_SLOTS` gives
 each cave patch a fixed non-colliding offset, `_cave_fill(base, words, note)`
-emits edits that assert each slot is zero before writing, and `_b(src, dst)`
-encodes the hook/return branches. Proven end-to-end by `commpage_mirror`.
+emits edits that assert each slot is zero before writing, and `_b`/`_bl`/
+`_bl_target` encode and decode the hook/return branches. Proven end-to-end by
+`commpage_mirror`, `mprotect_compat`, `ustk_align` and the two-cave `mmap_fourk`.
+
+For `mmap_fourk` (the largest), the two SE caves are copied **verbatim** and
+relocated with the SE's relative layout preserved (fourk at +0x000, misphase at
++0x300), so every internal branch — including cross-cave ones and the two p28
+"ext" sub-patches — stays correct untouched. Only the 7 branches that leave the
+caves are rewritten against our kernel. This was validated by downloading the
+iPhone8,4 (SE, n69u) 14D27 kernelcache, replaying Skeuse's exact patch on it, and
+proving our relocated caves are **control-flow equivalent** (128 non-branch words
+identical, all 37 branches mapped to the correct our-equivalent target, 0
+mismatches). The two kernel-helper call targets were resolved without guessing:
+one is exactly the function our own `mmap_fourk_hook` already `bl`s, the other by
+a unique signature + masked instruction-compare against the SE binary.
 
 ## Core iOS-6 ABI (`patch_kernelcache_se.py`) — the boot-critical set
 
@@ -39,7 +52,7 @@ encodes the hook/return branches. Proven end-to-end by `commpage_mirror`.
 | `commpage_mirror` | 32-bit commpage mirror at 0xFFFF1000 (map1/map2/hook + cave) | **done** (supersedes the 8.4-era `commpage_base_32bit`, which stays `located` on 14D27) |
 | `mprotect_compat` | sub-16 KB permission-restricting mprotect no-op | **done** |
 | `ustk_align` | 16 KB user_stack alignment in exec_mach_imgact | **done** |
-| `mmap_fourk` | 4 KB mmap on a 16 KB kernel (hook + several caves) | cave (todo, largest) |
+| `mmap_fourk` | 4 KB mmap on a 16 KB kernel (2 caves, ~167 words) | **done** |
 
 ## Device / feature patches (`p28`/`p29`/`p30`/`p31_touch`) — selectable
 
