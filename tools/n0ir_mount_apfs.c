@@ -1,22 +1,24 @@
 /*
- * n0ir_mount_apfs.c -- armv7 APFS mount helper for the iOS 6 userland.
+ * n0ir_mount_apfs.c -- armv7(s) APFS mount helper for the iOS 6 userland.
  *
- * iOS 6 predates APFS, so its root fs ships no apfs.fs mount helper. But the
- * host kernel is iOS 10's arm64 xnu, whose APFS VFS mounts fine (it already
- * mounts our root volume at boot). This tiny helper lets iOS 6's armv7
- * MobileStorageMounter bring up the APFS data volume / remount root by calling
- * the kernel's mount(2) syscall directly with the exact args struct that iOS
- * 10's /System/Library/Filesystems/apfs.fs/mount_apfs builds.
+ * iOS 6 predates APFS, so its root fs ships no apfs.fs mount helper and its
+ * armv7 MobileStorageMounter can't bring up our APFS data volume / remount
+ * root (boot drops to recovery: "exec .../apfs.fs/.../mount_apfs: No such
+ * file or directory"). But the host kernel is iOS 10's arm64 xnu, whose APFS
+ * VFS mounts fine (it already mounts our root volume at boot).
  *
- * The args struct is APFS's fixed arm64 layout (0x128 bytes) -- APFS is
- * arm64-only, so the kernel copyin's that layout regardless of the caller's
- * bitness. An armv7 process reproduces it by zero-extending its 32-bit
- * pointers into the 64-bit slots (little-endian: low word = addr, high = 0).
+ * This helper calls mount(2) with the exact args struct iOS 10's own
+ * /System/Library/Filesystems/apfs.fs/mount_apfs builds (RE'd from that
+ * binary): APFS's fixed arm64 layout, 0x128 bytes. APFS is arm64-only, so the
+ * kernel copyin's that layout regardless of the caller's bitness; an armv7
+ * process reproduces it by zero-extending its 32-bit pointers into the 64-bit
+ * slots (little-endian: low word = addr, high = 0).
  *
- * Built fully static (no libSystem, no dyld): raw svc #0x80 syscalls and a
- * hand-written entry point, so it runs on the arm64 kernel as a 32-bit process
- * without any shared cache or dylib. Logs its argv + result to fd 2 (the boot
- * console during verbose boot) so the invocation is visible on-device.
+ * Built as a normal DYNAMIC iOS 6 binary (dyld + libSystem from the armv7
+ * shared cache) and ad-hoc signed -- the same recipe Skeuse uses for its
+ * injected armv7s tools. An earlier fully-static build was SIGKILL'd at exec
+ * (iOS requires a dynamic linker + a code-signature blob). Links against a
+ * compat libSystem.tbd (modern SDKs drop armv7 libSystem).
  *
  * usage (as mount(8) execs a helper):  mount_apfs [-o opts] [-u] <device> <dir>
  */
@@ -24,57 +26,30 @@
 typedef unsigned int        u32;
 typedef unsigned long long  u64;
 
-/* ---- Darwin syscall numbers (BSD, unix class; arm uses r12 + svc #0x80) ---- */
-#define SYS_exit    1
-#define SYS_write   4
-#define SYS_mount   167
+/* libSystem (resolved from the iOS 6 armv7 shared cache at runtime) */
+extern int  mount(const char *type, const char *dir, int flags, void *data);
+extern long write(int fd, const void *buf, unsigned long n);
+extern unsigned long strlen(const char *s);
+extern void *memset(void *d, int c, unsigned long n);
+extern int *__error(void);          /* &errno */
 
-static int sys_mount(const char *type, const char *dir, int flags, void *data)
+static void sput(const char *s){ if (s) write(2, s, strlen(s)); }
+
+/* decimal, no division (armv7 has no hw divide -> avoid __udivsi3) */
+static void sputi(int v)
 {
-    register int r0 asm("r0")  = (int)type;
-    register int r1 asm("r1")  = (int)dir;
-    register int r2 asm("r2")  = flags;
-    register int r3 asm("r3")  = (int)data;
-    register int r12 asm("r12") = SYS_mount;
-    register int ret asm("r0");
-    asm volatile("svc #0x80\n\t"
-                 "mov %0, r0\n\t"
-                 : "=r"(ret)
-                 : "r"(r0), "r"(r1), "r"(r2), "r"(r3), "r"(r12)
-                 : "memory", "cc");
-    return ret;   /* on error: carry set, r0 = errno */
+    char b[16]; int i = 15; b[15] = 0;
+    unsigned u = (v < 0) ? (unsigned)(-v) : (unsigned)v;
+    if (v < 0) sput("-");
+    if (!u) { sput("0"); return; }
+    while (u && i > 0) {
+        unsigned q = 0, r = u;
+        while (r >= 10) { r -= 10; q++; }
+        b[--i] = '0' + (char)r;
+        u = q;
+    }
+    sput(&b[i]);
 }
-
-static void sys_write(int fd, const char *buf, int n)
-{
-    register int r0 asm("r0")  = fd;
-    register int r1 asm("r1")  = (int)buf;
-    register int r2 asm("r2")  = n;
-    register int r12 asm("r12") = SYS_write;
-    asm volatile("svc #0x80" : "+r"(r0) : "r"(r1), "r"(r2), "r"(r12) : "memory", "cc");
-}
-
-__attribute__((noreturn))
-static void sys_exit(int code)
-{
-    register int r0 asm("r0")  = code;
-    register int r12 asm("r12") = SYS_exit;
-    asm volatile("svc #0x80" :: "r"(r0), "r"(r12) : "memory");
-    for (;;) {}
-}
-
-/* ---- freestanding libc shims (clang lowers loops/struct-init to these) ---- */
-void *memset(void *d, int c, unsigned long n)
-{
-    char *p = (char *)d;
-    for (unsigned long i = 0; i < n; i++) p[i] = (char)c;
-    return d;
-}
-unsigned long strlen(const char *s){ unsigned long n = 0; while (s && s[n]) n++; return n; }
-
-/* ---- freestanding string helpers ---- */
-static int slen(const char *s){ return (int)strlen(s); }
-static void sput(const char *s){ sys_write(2, s, slen(s)); }
 
 static int has(const char *hay, const char *needle)
 {
@@ -86,24 +61,7 @@ static int has(const char *hay, const char *needle)
     return 0;
 }
 
-/* write a small unsigned int in decimal to fd 2 */
-static void sputi(int v)
-{
-    char b[16]; int i = 15; b[15] = 0;
-    unsigned u = (v < 0) ? (unsigned)(-v) : (unsigned)v;
-    if (v < 0) sput("-");
-    if (!u) { sput("0"); return; }
-    /* divide by 10 via subtraction -- armv7 has no hw divide, avoid __udivsi3 */
-    while (u && i > 0) {
-        unsigned q = 0, r = u;
-        while (r >= 10) { r -= 10; q++; }
-        b[--i] = '0' + (char)r;
-        u = q;
-    }
-    sput(&b[i]);
-}
-
-/* ---- mount flags (sys/mount.h) ---- */
+/* mount flags (sys/mount.h) */
 #define MNT_RDONLY  0x00000001
 #define MNT_NOSUID  0x00000008
 #define MNT_NODEV   0x00000010
@@ -123,12 +81,12 @@ struct apfs_mount_args {
     u32  _pad2;              /* 0x124                                         */
 };                           /* sizeof == 0x128                               */
 
+/* dyld (LC_MAIN) calls this as main(argc, argv, ...) and exits with the ret */
 int amain(int argc, char **argv)
 {
     const char *dev = 0, *dir = 0;
-    int flags = 0, update = 0;
+    int flags = 0;
 
-    /* log the real invocation to the boot console */
     sput("n0ir_mount_apfs:");
     for (int i = 0; i < argc; i++) { sput(" "); sput(argv[i]); }
     sput("\n");
@@ -136,53 +94,39 @@ int amain(int argc, char **argv)
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         if (a[0] == '-') {
-            if (a[1] == 'u') { update = 1; flags |= MNT_UPDATE; }
-            else if (a[1] == 'r') { flags |= MNT_RDONLY; }          /* -r */
+            if (a[1] == 'u') flags |= MNT_UPDATE;
+            else if (a[1] == 'r') flags |= MNT_RDONLY;
             else if (a[1] == 'o') {
                 const char *o = a[2] ? a + 2 : (i + 1 < argc ? argv[++i] : "");
                 if (has(o, "rdonly") || has(o, "ro")) flags |= MNT_RDONLY;
                 if (has(o, "nosuid"))                 flags |= MNT_NOSUID;
                 if (has(o, "nodev"))                  flags |= MNT_NODEV;
-                if (has(o, "update"))                 flags |= MNT_UPDATE, update = 1;
+                if (has(o, "update"))                 flags |= MNT_UPDATE;
             }
             /* ignore -g/-u UID/GID etc. */
         } else if (!dev) dev = a;
         else if (!dir) dir = a;
     }
 
-    /* mount(8) may pass only the directory for an update; tolerate it */
     if (!dir && dev) { dir = dev; dev = 0; }
-    if (!dir) { sput("n0ir_mount_apfs: no mountpoint\n"); sys_exit(1); }
+    if (!dir) { sput("n0ir_mount_apfs: no mountpoint\n"); return 1; }
 
     struct apfs_mount_args args;
-    char *p = (char *)&args;
-    for (int i = 0; i < (int)sizeof(args); i++) p[i] = 0;
-    args.specdev  = dev ? (u64)(u32)dev : 0;
-    args.flags    = (u64)(u32)flags;
-    args.mode     = 1;                 /* block-device mount */
-    args.snap_a   = 0xffffffffu;
-    args.snap_b   = 0xffffffffu;
+    memset(&args, 0, sizeof(args));
+    args.specdev = dev ? (u64)(u32)(unsigned long)dev : 0;
+    args.flags   = (u64)(u32)flags;
+    args.mode    = 1;                 /* block-device mount */
+    args.snap_a  = 0xffffffffu;
+    args.snap_b  = 0xffffffffu;
 
-    int r = sys_mount("apfs", dir, flags, &args);
+    int r = mount("apfs", dir, flags, &args);
     if (r != 0) {
+        int e = *__error();
         sput("n0ir_mount_apfs: mount(");
         sput(dev ? dev : "(null)"); sput(" -> "); sput(dir);
-        sput(") FAILED errno="); sputi(r); sput("\n");
-        sys_exit(r ? r : 1);
+        sput(") FAILED errno="); sputi(e); sput("\n");
+        return e ? e : 1;
     }
     sput("n0ir_mount_apfs: mounted "); sput(dir); sput(" OK\n");
-    sys_exit(0);
-}
-
-/* ---- static entry: kernel hands us [sp]=argc, [sp+4]=argv[], no crt ---- */
-__attribute__((naked, noreturn))
-void _start(void)
-{
-    asm volatile(
-        "ldr r0, [sp]\n\t"        /* argc            */
-        "add r1, sp, #4\n\t"      /* argv            */
-        "bl  _amain\n\t"          /* amain(argc, argv) */
-        "mov r12, #1\n\t"         /* SYS_exit        */
-        "svc #0x80\n\t"
-    );
+    return 0;
 }
