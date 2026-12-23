@@ -27,3 +27,27 @@ codesign -f -s - n0ir_sh                # ad-hoc, needed for iOS exec
 ```
 
 Then drop at `./bin/sh` in the ramdisk SSH-payload tar.
+
+## `n0ir_untar.c` — minimal tar-stream extractor for staging
+
+Stage-4 staging copies the ~865 MB iOS 6 root tree onto the new APFS volume over
+the ssh exec channel. The payload's `/usr/bin/tar` is dynamic and needs
+`libiconv.2.dylib`; the cache-extracted dylib can't be ad-hoc signed cleanly
+(`codesign` strict-validation fails on it, the host `ldid` is broken), so dyld
+rejects it. Same libiconv trap as the shell — so, same fix: a freshly-compiled
+static binary (libSystem only) that signs cleanly. `n0ir_untar` reads a tar
+archive from stdin and extracts it under a destination dir, handling the ustar
+prefix field and GNU long-name/long-link entries (deep iOS framework paths),
+regular files, directories and symlinks.
+
+```
+xcrun -sdk iphoneos clang -arch arm64 -mios-version-min=8.0 \
+  -Os -Wl,-no_adhoc_codesign -o n0ir_untar n0ir_untar.c
+codesign -f -s - n0ir_untar             # ad-hoc, needed for iOS exec
+```
+
+Drop at `./bin/untar` in the payload tar, then stream onto the device:
+
+```
+gtar -cf - -C <src> . | ssh root@device "untar /mnt/iOS6"
+```

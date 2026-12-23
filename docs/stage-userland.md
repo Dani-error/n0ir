@@ -136,11 +136,25 @@ added to the SSH payload:
     #    deps = libSystem.B.dylib only (resolved by the ramdisk's own dyld cache).
 
 (`ipsw dyld macho --extract` fails on this cache — it assumes chained fixups,
-which iOS 10 predates; `split` uses Xcode's dsc_extractor and works.) The dylib
-is dropped at `usr/lib/libiconv.2.dylib` in the payload tree (the existing
-`libiconv.dylib -> libiconv.2.dylib` symlink now resolves), repacked, and fed to
-`n0ir ramdisk --staging --payload <tar>`. amfi is off on the ramdisk so the
-unsigned dylib loads. Built chain: `work/rd10_staging/`.
+which iOS 10 predates; `split` uses Xcode's dsc_extractor and works.)
+
+**But the dylib can't be signed, so `tar` stays dead.** On-device the staging
+ramdisk booted with the restore boot-args confirmed (`kern.bootargs` shows
+`-restore nand-enable-reformat=1`), and `tar` then *found* the dylib but dyld
+rejected it: `required code signature missing for '/usr/lib/libiconv.2.dylib'`.
+Even with amfi off, dyld requires loaded libraries to carry a signature.
+`codesign -f -s -` fails on the cache-extracted Mach-O ("main executable failed
+strict validation") and the host's `ldid`/`ldid2` are broken (missing
+`libplist-2.0.4.dylib`). This is the same libiconv trap that `n0ir_sh` works
+around for the shell.
+
+**Fix: `tools/n0ir_untar.c`** — a freshly-compiled static arm64 extractor
+(libSystem only, so `codesign -f -s -` signs it cleanly) that reads a tar stream
+from stdin and writes the tree, handling the ustar prefix field, GNU
+long-name/long-link entries, files, dirs and symlinks (verified byte-identical
+against `gtar` on a deep-path tree). Shipped at `bin/untar` in the payload; the
+copy is then `gtar -cf - -C <src> . | ssh root@device "untar /mnt/iOS6"`. Built
+chain: `work/rd10_staging/` (`n0ir ramdisk --staging`).
 
 Open questions to resolve **on-device** (Phase C/D, can't be settled offline):
 the exact APFS `role` flags for a bootable iOS-6 *system* volume vs its data
