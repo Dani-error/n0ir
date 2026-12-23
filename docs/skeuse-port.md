@@ -65,11 +65,37 @@ early-out/copyout pair 0x218 apart, Skeuse p28 #1 / also retrora1n). This clears
 the entire no-cave remainder; the only unported boot-critical patch left is the
 cave `mmap_fourk`.
 
-Feature (enable-gated in Skeuse, we port as opt-in stage-3): HID / multitouch,
-AES, GasGauge, memstat, IOSurface get_info, Wi-Fi multi-SSID scan, AppleSPU /
-RTBuddy firmware, `hw_jpeg`, `iosurf_accel` (p28); camera IOSurfaceAccelerator
-(p29); Cydia AMFI/sandbox exec (p30); multitouch DisablePowerForUILock (p31).
-Most use caves. `arm64ul`, `fence`, `halt`, `vsync`, `absinthed_bb8`, `p34` are
+### Feature patches — portability triage (A8 vs Skeuse's A9)
+
+Skeuse's feature patches target the iPhone SE (A9). We diffed every site against
+the real SE n69u 14D27 kernelcache to see which code even exists on the iPod6
+(A8) kernel. Two classes:
+
+**Portable** (same code present in our kernel at a constant kext delta; ported as
+opt-in stage-3, signature-anchored + original-word-asserted):
+
+| patch | what | status |
+|---|---|---|
+| `hid_user_access` | p28 #3: skip the HID user-access entitlement (iOS 6 backboardd opens buttons) + always allocate the 16 KB event queue (sensors). IOHIDFamily byte-identical at Δ0x8c000 | **done** |
+| `amfi_inherit_ipc_ports` | p30 #1: don't strip a cross-exec'd process's Mach ports — Cydia apps run under `/bin/bash` etc. | **done** |
+
+**Portable, not yet ported** (code present; mostly multi-word / caves — worth
+doing, best validated once iOS 6 userland boots and each is testable): HID event
+wire-format serializer (p28 #4b/#4c — a recursive cave + readBytes block; the
+#4a `getLength` words are only safe *with* it), `memstat` (XNU memorystatus
+jetsam compat, Δ0xd180), `sysent[365]` enosys, Sandbox `platform_sandbox`
+op-table allow bytes (p30 #2 — but the blob differs n69↔n69u, so re-derive on
+*our* kernel), IOSurfaceClient `get_info`.
+
+**A8-specific / not mechanically portable** (different silicon than A9 — require
+RE against the iPod6's own kexts, and some simply don't exist on A8): display
+(`AppleH7DisplayPipe`/IOMFB gamma — A8 uses a different display controller),
+camera (`AppleM2ScalerCSCDriver`/IOSurfaceAccelerator — A9 scaler), multitouch
+`DisablePowerForUILock` (`AppleMultitouchN1SPI` is the SE's touch controller),
+Wi-Fi multi-SSID, `IOAESAccelerator`, `AppleHDQGasGauge`, `AppleSPU`/`RTBuddy`
+firmware, `hw_jpeg`. These are the true long tail and belong *after* staging the
+iOS 6 userland, so each feature can be tested on the device (which is how Skeuse
+developed them). `arm64ul`, `fence`, `halt`, `vsync`, `absinthed_bb8`, `p34` are
 later stability/boot-quieting passes.
 
 ## ipodtouch6-ios13 driver hax — n/a

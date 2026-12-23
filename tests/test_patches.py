@@ -514,5 +514,40 @@ class TestMmapFourk(unittest.TestCase):
         self.assertNotIn("mmap_fourk", kp.last_applied)
 
 
+class TestFeaturePatches(unittest.TestCase):
+    """Portable feature patches: HID user-access (buttons/sensors) + AMFI."""
+
+    EXEC = 0x8000
+
+    def _build(self):
+        w = fx.words
+        body = (w(0xF0FFE2C1, 0x911FD421, 0xAA1403E0)      # HID entitlement @ +0x00
+                + b"\x00" * (0xBC - 0x0C)                    # so +0xBC is a valid in-segment target
+                + w(0x1A808294, 0xB40000B5, 0xF94002A8)    # HID QueueSize   @ +0xBC
+                + w(0x320003F5, 0x17FFFF92, 0xD0004BA8))   # AMFI inherit    @ +0xC8
+        return fx.build_macho([("__TEXT_EXEC", self.EXEC, body)])
+
+    def test_hid_user_access(self):
+        from n0ir.kernel.patches import _b
+        r = {x.name: x for x in KernelPatcher(self._build()).scan()}["hid_user_access"]
+        self.assertEqual((r.status, r.stage), ("applied", 3))
+        e = {x.va - self.EXEC: (x.old, x.new) for x in r.edits}
+        ent = self.EXEC
+        self.assertEqual(e[0x00], (0xF0FFE2C1, _b(ent, ent + 0xBC)))   # skip entitlement
+        self.assertEqual(e[0xBC], (0x1A808294, 0xD503201F))            # QueueSize -> NOP
+
+    def test_amfi_inherit_ipc_ports(self):
+        r = {x.name: x for x in KernelPatcher(self._build()).scan()}["amfi_inherit_ipc_ports"]
+        self.assertEqual((r.status, r.stage), ("applied", 3))
+        e = {x.va - self.EXEC: (x.old, x.new) for x in r.edits}
+        self.assertEqual(e[0xC8], (0x320003F5, 0x52800015))
+
+    def test_gated_out_of_stage2(self):
+        kp = KernelPatcher(self._build())
+        kp.apply()
+        self.assertNotIn("hid_user_access", kp.last_applied)
+        self.assertNotIn("amfi_inherit_ipc_ports", kp.last_applied)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1020,6 +1020,58 @@ def mmap_fourk(kc: KernelCache) -> PatchResult:
                             "SE layout relocated to our cave scratch")
 
 
+def hid_user_access(kc: KernelCache) -> PatchResult:
+    """Stage 3: let iOS 6 backboardd open HID (buttons + sensors).
+
+    Skeuse p28 #3. IOHIDEventServiceUserClient::initWithTask checks the
+    com.apple.hid.system.user-access-service entitlement, which iOS 6 backboardd
+    lacks, so buttons never open; and ::start skips the event queue for a
+    QueueSize==0 sensor, which deadlocks iOS 6 IOHIDLib. Fixes:
+      * entitlement: replace the `adrp` that loads the entitlement string with an
+        unconditional branch over the whole fetch+check (+0xBC, structural);
+      * QueueSize: NOP the `min(QueueSize, 0x4000)` clamp so every client gets a
+        16 KB queue.
+    IOHIDFamily is byte-identical to the SE kernel (verified at a constant kext
+    delta); both originals are asserted.
+    """
+    name = "hid_user_access"
+    desc = "iOS 6 HID: skip user-access entitlement + always allocate the event queue"
+    ent = _find_sig(kc, [0xF0FFE2C1, 0x911FD421, 0xAA1403E0])
+    qs = _find_sig(kc, [0x1A808294, 0xB40000B5, 0xF94002A8])
+    if not ent or not qs:
+        return PatchResult(name, "not_found", desc, stage=3)
+    if len(ent) > 1 or len(qs) > 1:
+        return PatchResult(name, "located", desc, stage=3, note="ambiguous signature")
+    e, q = ent[0], qs[0]
+    return PatchResult(name, "applied", desc, anchor_va=e, stage=3,
+                       edits=[Edit(e, 0xF0FFE2C1, _b(e, e + 0xBC),
+                                   "adrp -> B (skip HID user-access entitlement)"),
+                              Edit(q, 0x1A808294, NOP,
+                                   "drop min(QueueSize,0x4000) clamp -> always 16K queue")],
+                       note="Skeuse p28 #3; IOHIDFamily byte-identical to SE kernel")
+
+
+def amfi_inherit_ipc_ports(kc: KernelCache) -> PatchResult:
+    """Stage 3: don't strip a cross-exec'd process's Mach ports (Cydia apps).
+
+    Skeuse p30 #1. AMFI's _proc_check_inherit_ipc_ports returns EPERM when a
+    non-platform interpreter (e.g. /bin/bash) execs an entitled app binary, so
+    XNU runs ipc_task_reset and strips the Mach ports. iOS 6 had no such hook.
+    `orr w21,wzr,#1` (EPERM) -> `mov w21,#0` (allow). Original asserted.
+    """
+    name = "amfi_inherit_ipc_ports"
+    desc = "AMFI: allow Mach-port inheritance across exec (iOS 6 / Cydia apps)"
+    s = _find_sig(kc, [0x320003F5, 0x17FFFF92, 0xD0004BA8])
+    if not s:
+        return PatchResult(name, "not_found", desc, stage=3)
+    if len(s) > 1:
+        return PatchResult(name, "located", desc, stage=3, note="ambiguous signature")
+    return PatchResult(name, "applied", desc, anchor_va=s[0], stage=3,
+                       edits=[Edit(s[0], 0x320003F5, 0x52800015,
+                                   "orr w21,wzr,#1 (EPERM) -> mov w21,#0 (allow)")],
+                       note="Skeuse p30 #1")
+
+
 # Order matters only for display. Stage 3 entries are gated out of the default
 # apply() by KernelPatcher.apply(max_stage=...); scan() always reports them.
 ALL_PATCHES = (amfi_get_out_of_my_way, cs_enforcement_disable, root_mount_rw,
@@ -1028,7 +1080,8 @@ ALL_PATCHES = (amfi_get_out_of_my_way, cs_enforcement_disable, root_mount_rw,
                commpage_mirror, mprotect_compat, ustk_align,
                shared_region_map_bypass, cs_kill_bypass, load_machfile_resid,
                machfile_cs_hdr, pthread_t_offset, exec_fat_imgact,
-               gettimeofday_compat, mmap_fourk)
+               gettimeofday_compat, mmap_fourk,
+               hid_user_access, amfi_inherit_ipc_ports)
 
 
 def scan(kc: KernelCache) -> list[PatchResult]:
