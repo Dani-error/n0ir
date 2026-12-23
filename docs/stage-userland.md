@@ -156,6 +156,25 @@ against `gtar` on a deep-path tree). Shipped at `bin/untar` in the payload; the
 copy is then `gtar -cf - -C <src> . | ssh root@device "untar /mnt/iOS6"`. Built
 chain: `work/rd10_staging/` (`n0ir ramdisk --staging`).
 
+**STAGED ON-DEVICE (done).** With the staging ramdisk booted: `newfs_apfs -A`
+created `disk0s1s3` (iOS 6 system) + `disk0s1s4` (data) in the existing container
+(iOS 12 on s1/s2 untouched). Mounted s3 rw and streamed the tree with
+`gtar -cf - | ssh "untar /mnt2"`: **35005 files, 15407 dirs, 39 symlinks, 0
+skipped**, then overlaid the adapted dyld (196 KB, 4K-page patch) + aligned cache
+(233 MB, 16K) and wrote `/etc/fstab`:
+
+    /dev/disk0s1s3 / apfs ro 0 1
+    /dev/disk0s1s4 /private/var apfs rw,nosuid,nodev 0 2
+
+Verified on-device: `launchd`, the full genuine iOS 6 app set (Camera, Maps,
+Safari, …), adapted dyld and cache all in place. Volume unmounted cleanly. The
+iOS 6 *system* volume is now on NAND; `disk0s1s4` is empty (first-boot populates
+`/private/var`). iOS 12 still boots normally when the device is not tethered.
+
+Remaining before iOS 6 actually boots (Phase D): wire **boot #2** — boot the
+stage-3-patched 10.2.1 kernelcache (no ramdisk) with root redirected to
+`disk0s1s3`, plus seed `/private/var` for first boot.
+
 Open questions to resolve **on-device** (Phase C/D, can't be settled offline):
 the exact APFS `role` flags for a bootable iOS-6 *system* volume vs its data
 volume; how the iOS 10 kernel is told which volume is root (boot-arg `rd=`/root
