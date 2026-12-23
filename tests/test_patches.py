@@ -404,5 +404,41 @@ class TestNoCaveRemainder(unittest.TestCase):
             self.assertNotIn(n, kp.last_applied)
 
 
+class TestKextAndFatFinders(unittest.TestCase):
+    """pthread_t_offset (a kext pair 0x164 apart) and exec_fat_imgact (a 2-word
+    sequence)."""
+
+    EXEC = 0x8000
+
+    def _build(self):
+        w = fx.words
+        body = (w(0x11400C08)                 # pthread alloc @ +0x000
+                + b"\x00" * (0x164 - 4)        # gap so place lands at +0x164
+                + w(0x91400F1A)                # pthread place @ +0x164
+                + w(0xB9409102, 0x32081FE3))   # exec_fat pair  @ +0x168
+        return fx.build_macho([("__TEXT_EXEC", self.EXEC, body)])
+
+    def _edits(self, name):
+        r = {x.name: x for x in KernelPatcher(self._build()).scan()}[name]
+        self.assertEqual((r.status, r.stage), ("applied", 3), name)
+        return {e.va - self.EXEC: (e.old, e.new) for e in r.edits}
+
+    def test_pthread_t_offset(self):
+        e = self._edits("pthread_t_offset")
+        self.assertEqual(e[0x000], (0x11400C08, 0x11000008))   # alloc +0x3000 -> 0
+        self.assertEqual(e[0x164], (0x91400F1A, 0x9100031A))   # place +0x3000 -> 0
+
+    def test_exec_fat_imgact(self):
+        e = self._edits("exec_fat_imgact")
+        self.assertEqual(e[0x168], (0xB9409102, 0x52800182))   # cpu_type -> CPU_TYPE_ARM
+        self.assertEqual(e[0x16C], (0x32081FE3, 0x52800003))   # subtype mask -> exact
+
+    def test_gated_out_of_stage2(self):
+        kp = KernelPatcher(self._build())
+        kp.apply()
+        self.assertNotIn("pthread_t_offset", kp.last_applied)
+        self.assertNotIn("exec_fat_imgact", kp.last_applied)
+
+
 if __name__ == "__main__":
     unittest.main()

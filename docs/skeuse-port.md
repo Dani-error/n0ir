@@ -35,7 +35,7 @@ encodes the hook/return branches. Proven end-to-end by `commpage_mirror`.
 | `cs_kill_bypass` (`cs_kill_sig`+`cs_kill_allow`) | vm_fault_enter CS_KILLED/SIGKILL bypass | **done** |
 | `load_machfile_resid` | <16 KB Mach-O header resid bypass | **done** |
 | `machfile_cs_hdr` (`hdr_cs_valid`+`hdr_cs_tainted`) | NOP the CS_VALID/CS_TAINTED header gates | **done** |
-| `pthread_t_offset` | bsdthread_create PTHREAD_T_OFFSET (pthread kext, device-specific) | todo |
+| `pthread_t_offset` | bsdthread_create PTHREAD_T_OFFSET 0x3000→0 (pthread kext; located device-agnostically by the alloc/place pair 0x164 apart) | **done** |
 | `commpage_mirror` | 32-bit commpage mirror at 0xFFFF1000 (map1/map2/hook + cave) | **done** (supersedes the 8.4-era `commpage_base_32bit`, which stays `located` on 14D27) |
 | `mprotect_compat` | sub-16 KB permission-restricting mprotect no-op | **done** |
 | `ustk_align` | 16 KB user_stack alignment in exec_mach_imgact | **done** |
@@ -43,10 +43,12 @@ encodes the hook/return branches. Proven end-to-end by `commpage_mirror`.
 
 ## Device / feature patches (`p28`/`p29`/`p30`/`p31_touch`) — selectable
 
-Boot-critical-ish: `gettimeofday` (zero the iOS-10 3rd-arg mach_absolute_time
-out-ptr that iOS 6's 2-arg form never provides — todo, needs the handler
-located; it has no `bl mach_absolute_time`, so find it with REA), `exec_fat_imgact`
-(CPU_TYPE_ARM affinity / exact-match — todo).
+Boot-critical-ish: `exec_fat_imgact` (**done** — force CPU_TYPE_ARM affinity +
+exact subtype mask so fat Mach-Os run their armv7 slice; unique 2-word sequence,
+Skeuse p28 / also retrora1n). `gettimeofday` (zero the iOS-10 3rd-arg
+mach_absolute_time out-ptr that iOS 6's 2-arg form never provides — **todo**, the
+last no-cave item; needs the handler located with REA, it has no
+`bl mach_absolute_time`).
 
 Feature (enable-gated in Skeuse, we port as opt-in stage-3): HID / multitouch,
 AES, GasGauge, memstat, IOSurface get_info, Wi-Fi multi-SSID scan, AppleSPU /

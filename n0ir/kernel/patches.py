@@ -801,6 +801,66 @@ def machfile_cs_hdr(kc: KernelCache) -> PatchResult:
                        note="Skeuse se.py #18")
 
 
+def pthread_t_offset(kc: KernelCache) -> PatchResult:
+    """Stage 3: PTHREAD_T_OFFSET 0x3000 -> 0 in pthread.kext _bsdthread_create.
+
+    iOS 10 places the pthread_t at (kernel-allocated stack top + 0x3000); iOS 6
+    libc assumes pthread_t == stack top and faults tearing a thread down. Skeuse
+    A9 se.py #19 zeros both +0x3000 displacements:
+
+        add w8,  w0,  #0x3, lsl #12   ; 0x11400C08  -> add w8,  w0,  #0
+        add x26, x24, #0x3, lsl #12   ; 0x91400F1A  -> add x26, x24, #0
+
+    The two sites sit 0x164 apart; rather than Skeuse's per-device address table
+    (n69u/n69), the pair is located device-agnostically as the `add ...#0x3000`
+    whose +0x164 word is the second `add ...#0x3000`. Both originals asserted.
+    """
+    name = "pthread_t_offset"
+    desc = "PTHREAD_T_OFFSET 0x3000 -> 0 in pthread.kext _bsdthread_create (iOS 6 libc)"
+    cand = [va for va in _find_sig(kc, [0x11400C08]) if kc.u32(va + 0x164) == 0x91400F1A]
+    if not cand:
+        return PatchResult(name, "not_found", desc, stage=3)
+    if len(cand) > 1:
+        return PatchResult(name, "located", desc, stage=3, note="ambiguous signature")
+    alloc, place = cand[0], cand[0] + 0x164
+    return PatchResult(name, "applied", desc, anchor_va=alloc, stage=3,
+                       edits=[Edit(alloc, 0x11400C08, 0x11000008,
+                                   "add w8,w0,#0x3000 -> add w8,w0,#0 (PTHREAD_T_OFFSET alloc)"),
+                              Edit(place, 0x91400F1A, 0x9100031A,
+                                   "add x26,x24,#0x3000 -> add x26,x24,#0 (place)")],
+                       note="Skeuse se.py #19; device-agnostic (alloc, alloc+0x164) pair")
+
+
+def exec_fat_imgact(kc: KernelCache) -> PatchResult:
+    """Stage 3: force the CPU_TYPE_ARM slice in exec_fat_imgact (run armv7 binaries).
+
+    exec_fat_imgact grades a fat Mach-O against the hardware cpu_type (on T7000,
+    CPU_TYPE_ARM64 = 0x0100000c), so iOS 6's 32-bit fat binaries are graded arm64
+    and SIGKILLed. Skeuse p28 forces affinity=CPU_TYPE_ARM (0xc) and req_mask=0 so
+    every fat binary runs its armv7 slice (single-arch arm64 binaries bypass this
+    path):
+
+        ldr w2, [x8, #0x90]   ; 0xB9409102  cpu_type   -> mov w2, #0xc
+        mov w3, #-0x1000000   ; 0x32081FE3  subtype msk -> mov w3, #0
+
+    The two-word sequence is unique; both originals asserted.
+    """
+    name = "exec_fat_imgact"
+    desc = "force CPU_TYPE_ARM slice in exec_fat_imgact (run iOS 6 armv7 binaries)"
+    s = _find_sig(kc, [0xB9409102, 0x32081FE3])
+    if not s:
+        return PatchResult(name, "not_found", desc, stage=3)
+    if len(s) > 1:
+        return PatchResult(name, "located", desc, stage=3, note="ambiguous signature")
+    va = s[0]
+    return PatchResult(name, "applied", desc, anchor_va=va, stage=3,
+                       edits=[Edit(va, 0xB9409102, 0x52800182,
+                                   "ldr w2,[x8,#0x90] -> mov w2,#0xc (CPU_TYPE_ARM)"),
+                              Edit(va + 4, 0x32081FE3, 0x52800003,
+                                   "mov w3,#-0x1000000 -> mov w3,#0 (exact subtype match)")],
+                       note="Skeuse p28 (also retrora1n); CPU_TYPE_ARM=12, exact mask")
+
+
 # Order matters only for display. Stage 3 entries are gated out of the default
 # apply() by KernelPatcher.apply(max_stage=...); scan() always reports them.
 ALL_PATCHES = (amfi_get_out_of_my_way, cs_enforcement_disable, root_mount_rw,
@@ -808,7 +868,7 @@ ALL_PATCHES = (amfi_get_out_of_my_way, cs_enforcement_disable, root_mount_rw,
                shared_region_base_arm, posix_spawn_compat, csops_bypass,
                commpage_mirror, mprotect_compat, ustk_align,
                shared_region_map_bypass, cs_kill_bypass, load_machfile_resid,
-               machfile_cs_hdr)
+               machfile_cs_hdr, pthread_t_offset, exec_fat_imgact)
 
 
 def scan(kc: KernelCache) -> list[PatchResult]:
