@@ -33,12 +33,14 @@
 #include <mach/mach_host.h>
 #include <mach/arm/thread_status.h>
 
-// <mach/mach_vm.h> is blocked in the iOS SDK; mach_vm_region is in libSystem.
+// <mach/mach_vm.h> is blocked in the iOS SDK; these are in libSystem.
 typedef uint64_t mach_vm_address_t;
 typedef uint64_t mach_vm_size_t;
 extern kern_return_t mach_vm_region(vm_map_t, mach_vm_address_t *, mach_vm_size_t *,
                                     vm_region_flavor_t, vm_region_info_t,
                                     mach_msg_type_number_t *, mach_port_t *);
+extern kern_return_t mach_vm_read_overwrite(vm_map_t, mach_vm_address_t, mach_vm_size_t,
+                                            mach_vm_address_t, mach_vm_size_t *);
 
 #pragma pack(4)
 typedef struct {
@@ -73,11 +75,25 @@ static void report(exc_msg_t *msg) {
     } else {
         printf("THREAD: (thread_get_state failed)\n");
     }
-    // Dump the child's VM regions near the commpage (0xFFFF_xxxx).
+    // Is the dyld shared cache mapped in the child? Read its base (0x30000000).
     mach_port_t task = msg->task.name;
-    mach_vm_address_t a = 0xF0000000ULL;
-    printf("VMMAP near commpage:\n");
-    while (a < 0xFFFFFFFFULL) {
+    for (mach_vm_address_t probe = 0x30000000ULL, i = 0; i < 1; i++, probe = 0x30000000ULL) {
+        char buf[16]; mach_vm_size_t got = 0;
+        kern_return_t k = mach_vm_read_overwrite(task, probe, 16,
+                                                 (mach_vm_address_t)(uintptr_t)buf, &got);
+        if (k == KERN_SUCCESS) {
+            printf("CACHE@0x30000000: ");
+            for (int j = 0; j < 16; j++) printf("%c", (buf[j]>=32&&buf[j]<127)?buf[j]:'.');
+            printf("  (mapped)\n");
+        } else {
+            printf("CACHE@0x30000000: NOT MAPPED (mach_vm_read kr=0x%x)\n", k);
+        }
+    }
+
+    mach_vm_address_t a = 0x1000ULL;
+    int nreg = 0;
+    printf("VMMAP (full):\n");
+    while (a < 0xFFFFFFFFULL && nreg++ < 80) {
         mach_vm_size_t sz = 0;
         vm_region_basic_info_data_64_t info;
         mach_msg_type_number_t c = VM_REGION_BASIC_INFO_COUNT_64;
