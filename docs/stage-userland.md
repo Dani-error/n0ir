@@ -171,9 +171,18 @@ Safari, …), adapted dyld and cache all in place. Volume unmounted cleanly. The
 iOS 6 *system* volume is now on NAND; `disk0s1s4` is empty (first-boot populates
 `/private/var`). iOS 12 still boots normally when the device is not tethered.
 
-Remaining before iOS 6 actually boots (Phase D): wire **boot #2** — boot the
-stage-3-patched 10.2.1 kernelcache (no ramdisk) with root redirected to
-`disk0s1s3`, plus seed `/private/var` for first boot.
+**BOOT #2 BUILT (Phase D).** `n0ir prepare --ios6` now builds the iOS 6 boot
+chain: stage-3 kernelcache (all 19 patches), **no ramdisk**, and boot-args
+`-v debug=0x2014e wdt=-1 amfi_get_out_of_my_way=1 cs_enforcement_disable=1
+rd=disk0s1s3` (`--root` overrides the volume; `ios6_boot_args()` in images.py).
+`rd=<dev>` points the kernel at the staged APFS volume instead of a ramdisk; the
+amfi/cs relaxations let the old iOS 6 binaries run under the iOS 10 kernel. Built
+chain: `work/boot_ios6/` — boot with `n0ir boot --from work/boot_ios6`.
+
+Still to settle on the first boot-test: `disk0s1s4` (/private/var) is empty, so
+first-boot may stop in launchd until `/private/var` is seeded — the verbose boot
+will show whether the kernel mounts the APFS root and execs iOS 6's launchd (the
+big unknowns) before that.
 
 Open questions to resolve **on-device** (Phase C/D, can't be settled offline):
 the exact APFS `role` flags for a bootable iOS-6 *system* volume vs its data
