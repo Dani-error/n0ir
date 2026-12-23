@@ -319,3 +319,33 @@ Next per the plan (stage 2.2/2.3):
   `diskutil`/`/proc/partitions` (neither exists on an 8.4 restore ramdisk).
 - For writes, drive `asr restore --source <decrypted-dmg> --target <node>`
   from the host side, via SSH on this ramdisk.
+
+## Boot #2 attempt (iOS 6 userland) — early kernel panic during root mount
+
+First boot of `work/boot_ios6` (stage-3 kernel, `rd=disk0s1s3`, no ramdisk):
+verbose init ran through IOKit and the NAND/storage stack (ASPStorage
+GetNANDGeometry: 7012500 LBAs × 4096 B/LBA, preferred buffer 131072) and then
+panicked:
+
+    panic(cpu 1 caller 0xfffffff00f596a0c): Kernel data abort.
+    pc 0xfffffff00f043c20  far 0x0  esr 0x96000005  (DFSC=0x5, L1 translation fault)
+    Darwin 16.3.0 xnu-3789.42.2 RELEASE_ARM64_T7000 iPod7,1
+
+Forensics (slide 0x8400000, validated: the caller's return address lands exactly
+after a `bl`):
+- fault unslid pc = 0xfffffff006c43c20, in **__PLK_TEXT_EXEC (an unpatched
+  kext)** — a two-level jump-table dispatch; the faulting load is
+  `ldrsw x8,[x24,w8,sxtw #2]` with **x24 (table base) = NULL** → far=0.
+- caller unslid = 0xfffffff007196a0c, in the **main kernel** (__TEXT_EXEC).
+- The fault and every backtrace frame are at NONE of the 19 stage-3 patch edit
+  sites — the crash is in unpatched kext code, reached from the main kernel.
+
+Key disambiguation: the rd10 staging ramdisk boots fine through this exact NAND
+init to a root shell, so the storage driver + our kernel are healthy at stage-2.
+The panic is therefore caused by what differs in boot #2 — **either the stage-3
+patches or the real-disk root mount of disk0s1s3** (a null struct ptr in the
+mount/APFS path is consistent with our newfs_apfs volume lacking the role/setup
+the iOS 10 root mount expects). Isolation build: `work/boot_s2root` (stage-2 +
+rd=disk0s1s3, no ramdisk). If it panics identically → root-mount is the cause
+(fix the APFS volume: System role, etc.); if it gets past → a stage-3 patch is
+the cause (bisect / gate on 32-bit).
