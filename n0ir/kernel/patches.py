@@ -529,10 +529,9 @@ def csops_bypass(kc: KernelCache) -> PatchResult:
 
 
 def commpage_mirror(kc: KernelCache) -> PatchResult:
-    """Stage 3: relocate the 32-bit ARM commpage user base to 0xFFFF0000 (map-only).
+    """Stage 3: map the 32-bit ARM commpage at user base 0xFFFF1000 (iOS 6 armv7).
 
-    The commpage init maps the 32-bit commpage twice (user base in w1) then
-    derives the kernel write pointer:
+    The commpage init maps the 32-bit commpage twice (user base in w1):
 
         mov w1, #-0xc000        ; 0x1297FFE1  user base 0xFFFF4000  (map call 1)
         ...
@@ -540,37 +539,33 @@ def commpage_mirror(kc: KernelCache) -> PatchResult:
         ...
         add x8, x8, x9          ; 0x8B090108  commPagePtr (kernel write pointer)
 
-    iOS 8.4/10 map the 32-bit commpage at user base 0xFFFF4000; iOS 6 armv7 reads
-    it at 0xFFFF1000. We rewrite both `mov w1` to #-0xf000 (0x129FFFE1 =
-    MOVN w1,#0xFFFF = user base 0xFFFF0000; 16K-aligned, as the mapper asserts
-    `and x9,x9,addr; cbnz x9,<panic>` with the page mask 0x3FFF and rejects a
-    4K base like 0xFFFF1000).
+    The mapper (pmap_enter, 0x71887d8 on 14D27) installs a SINGLE 4 KB page at
+    the user VA in w1 (its page-table walk indexes L3 at bit 12 = a 4 KB granule;
+    confirmed on-device: mapping at 0xFFFF0000 left user 0xFFFF1020 UNMAPPED, so
+    the commpage is one 4 KB page, not 16 KB). iOS 8.4/10 map it at 0xFFFF4000;
+    iOS 6 armv7 reads the *data* commpage at 0xFFFF1000. So the data page must be
+    mapped AT 0xFFFF1000 exactly — mapping at 0xFFFF0000 (+content offset) can't
+    work, because the one 4 KB data page would sit at the wrong 4 KB slot.
 
-    MAP-ONLY on A8/n102 — the +0x1000 content hook is UNSAFE here. Skeuse's A9
-    se.py #1 also hooks `add x8,x8,x9` through a cave that adds +0x1000 to
-    commPagePtr, so the commpage *content* lands at 0xFFFF1000 (where iOS 6
-    reads). That hook is byte-identical on A8, BUT on A8 it corrupts kernel
-    memory: a bisection boot (CS bypass + commpage-hook only) panicked the arm64
-    ramdisk's launchd with SIGTRAP (ns 2 subcode 0x5). The +0x1000 write overflows
-    the A8 32-bit commpage backing into the adjacent 64-bit commpage that arm64
-    userland uses (A9's backing layout leaves room, so the identical hook is safe
-    there). In an armv7-only disk0s1s3 boot the corruption is invisible (no arm64
-    userland), but it is real, so we do not ship it.
+    FIX (confirmed root cause via tools/n0ir_run): rewrite both `mov w1` to
+    #-0xefff (0x129DFFE1 = MOVN w1,#0xEFFF = user base 0xFFFF1000). 0xFFFF1000 is
+    4 KB-aligned, which the mapper's alignment gate (`and x9,x9,va; cbnz x9,panic`
+    with the 4 KB page mask 0xFFF) accepts. No content-offset hook: the data page
+    lands exactly where iOS 6 reads it.
 
-    Consequence: map-only leaves the 32-bit commpage *content* at 0xFFFF0000,
-    while iOS 6 reads 0xFFFF1000. This is NOT the launchd blocker — the armv7
-    launchd SIGSEGV is identical with no commpage patch (boot_csonly), map-only
-    (boot_maponly) and the hook (boot_ios6_v2). TODO: land the content at
-    0xFFFF1000 on A8 without overflowing the backing (e.g. grow the 32-bit
-    commpage allocation, or a separate 16K-aligned alias mapping) once the real
-    launchd blocker is understood.
+    Why NOT 0xFFFF0000 + the Skeuse +0x1000 hook on A8: (a) 0xFFFF0000 maps the
+    4 KB data page at 0xFFFF0000-0xFFFF0FFF, so iOS 6's 0xFFFF1000 reads fault
+    (observed: EXC_BAD_ACCESS faultaddr=0xFFFF1020 for a trivial armv7 binary);
+    (b) the +0x1000 hook shifts the kernel commPagePtr, overflowing the 4 KB
+    backing into the adjacent 64-bit commpage (bisection: CS+hook-only panicked
+    the arm64 ramdisk launchd with SIGTRAP). Both are wrong on A8's 4 KB commpage.
 
-    The two map words are asserted; the hook word (0x8B090108) is required at
-    +0x28 only to disambiguate the map/map/add signature, not edited.
+    The hook word (0x8B090108) is required at +0x28 only to disambiguate the
+    map/map/add signature; it is not edited.
     """
     name = "commpage_mirror"
-    desc = "relocate 32-bit commpage user base to 0xFFFF0000 (iOS 6 armv7, map-only)"
-    MAP_OLD, MAP_NEW = 0x1297FFE1, 0x129FFFE1     # user base 0xFFFF4000 -> 0xFFFF0000
+    desc = "map 32-bit commpage at user base 0xFFFF1000 (iOS 6 armv7)"
+    MAP_OLD, MAP_NEW = 0x1297FFE1, 0x129DFFE1     # user base 0xFFFF4000 -> 0xFFFF1000
     HOOK_OLD = 0x8B090108                         # add x8, x8, x9 (signature only)
     anchors = [va for va in _find_word(kc, MAP_OLD)
                if kc.u32(va + 0x14) == MAP_OLD and kc.u32(va + 0x28) == HOOK_OLD]
@@ -582,9 +577,9 @@ def commpage_mirror(kc: KernelCache) -> PatchResult:
     map1 = anchors[0]
     map2 = map1 + 0x14
     return PatchResult(name, "applied", desc, anchor_va=map1, stage=3,
-                       edits=[Edit(map1, MAP_OLD, MAP_NEW, "map call 1: user base 0xFFFF4000 -> 0xFFFF0000"),
-                              Edit(map2, MAP_OLD, MAP_NEW, "map call 2: user base 0xFFFF4000 -> 0xFFFF0000")],
-                       note="user base 0xFFFF4000 -> 0xFFFF0000 only (A8 +0x1000 hook corrupts the 64-bit commpage)")
+                       edits=[Edit(map1, MAP_OLD, MAP_NEW, "map call 1: user base 0xFFFF4000 -> 0xFFFF1000"),
+                              Edit(map2, MAP_OLD, MAP_NEW, "map call 2: user base 0xFFFF4000 -> 0xFFFF1000")],
+                       note="user base 0xFFFF4000 -> 0xFFFF1000 (4K-aligned; data page where iOS 6 reads)")
 
 
 def mprotect_compat(kc: KernelCache) -> PatchResult:

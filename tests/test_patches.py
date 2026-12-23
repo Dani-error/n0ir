@@ -315,10 +315,10 @@ class TestCaveInfra(unittest.TestCase):
         off -= 0x04000000 if off & 0x02000000 else 0
         self.assertEqual(0x1010 + (off << 2), 0x1000)
 
-    def test_commpage_mirror_map_only(self):
-        # A8/n102: relocate the USER commpage base (both map calls) to 0xFFFF0000
-        # but leave the derived commPagePtr (add x8,x8,x9) untouched -- the
-        # +0x1000 content hook corrupts the A8 64-bit commpage (ramdisk SIGTRAP).
+    def test_commpage_mirror_map_at_ffff1000(self):
+        # A8/n102: map the 32-bit commpage 4K data page AT user base 0xFFFF1000
+        # (where iOS 6 armv7 reads it), both map calls, no content hook. 0xFFFF1000
+        # is 4K-aligned (the commpage is one 4K page; pmap_enter uses a 4K granule).
         from n0ir.kernel.patches import commpage_mirror
         img = self._build()
         r = commpage_mirror(KernelCache(img))
@@ -328,8 +328,8 @@ class TestCaveInfra(unittest.TestCase):
 
         out = KernelPatcher(img).apply(max_stage=3)
         okc = KernelCache(out)
-        self.assertEqual(okc.u32(self.EXEC), 0x129FFFE1)         # map1 base -> 0xFFFF0000
-        self.assertEqual(okc.u32(self.EXEC + 0x14), 0x129FFFE1)  # map2
+        self.assertEqual(okc.u32(self.EXEC), 0x129DFFE1)         # map1 base -> 0xFFFF1000
+        self.assertEqual(okc.u32(self.EXEC + 0x14), 0x129DFFE1)  # map2
         self.assertEqual(okc.u32(self.EXEC + 0x28), self.HOOK)   # derived-ptr add untouched
         self.assertEqual(KernelPatcher(out).apply(max_stage=3), out)  # idempotent
 
