@@ -80,9 +80,8 @@ opt-in stage-3, signature-anchored + original-word-asserted):
 | `amfi_inherit_ipc_ports` | p30 #1: don't strip a cross-exec'd process's Mach ports — Cydia apps run under `/bin/bash` etc. | **done** |
 
 **Portable, not yet ported** (code present; mostly multi-word / caves — worth
-doing, best validated once iOS 6 userland boots and each is testable): HID event
-wire-format serializer (p28 #4b/#4c — a recursive cave + readBytes block; the
-#4a `getLength` words are only safe *with* it), `memstat` (XNU memorystatus
+doing, best validated once iOS 6 userland boots and each is testable; the HID event
+serializer, p28 #4, is now `hid_event_format`): `memstat` (XNU memorystatus
 jetsam compat, Δ0xd180), `sysent[365]` enosys, Sandbox `platform_sandbox`
 op-table allow bytes (p30 #2 — but the blob differs n69↔n69u, so re-derive on
 *our* kernel), IOSurfaceClient `get_info`.
@@ -129,12 +128,18 @@ byte, and the relocated cave branches land on the same targets. All 72 words
 Skeuse changes in those areas are covered. On the iPod the IOMFB kext delta is
 +0x424000 and IOSurface's is +0x1f9000.
 
-Note: the booted `work/boot_ios6_hfs` kernel also carries a sandbox
-"seatbelt" edit (`0xfffffff006bbb6c0`, `bl` → `mov x0,#0`). No finder in
-`patches.py` produces it any more, so a rebuild from stock would drop it. The
-kernel was therefore rebuilt as the booted kernel plus these patches.
+The sandbox "seatbelt" edit (`0xfffffff006bbb6c0`, `bl` -> `mov x0,#0`), once made by
+hand, now has a finder (`sandbox_seatbelt`). A kernel built from stock by
+`n0ir prepare --ios6` is byte-identical to the one that boots to the home screen.
 
 ## p27 SEP-less AppleKeyStore stand-in — ported & built (Dec 23)
+
+> **Correction (Dec 24): the hook described below was in the wrong driver.**
+> `0xfffffff006a7cbfc` belongs to **AppleOscar**, not AppleSEPKeyStore, so the
+> keystore was never stubbed. The real `AppleKeyStoreUserClient::externalMethod`
+> is `0xfffffff006a69b00` (vtable `0xfffffff006f89210`, slot `0x538`). The patch
+> now hooks that and refuses a match outside the kext that owns the class string.
+> The cave itself is unchanged.
 
 `applekeystore_sepless` (patches.py, stage 3). Pinned our
 `AppleKeyStoreUserClient::externalMethod` at `0xfffffff006a7cbfc` by its unique

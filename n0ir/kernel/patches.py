@@ -184,6 +184,7 @@ _CAVE_SLOTS = {
     "iomfb_sel3":      0x520,   # 10 words -> 0x548
     "iomfb_sel9":      0x550,   #  5 words -> 0x564
     "aks_sepless":     0x570,   # 35 words -> 0x5fc (<= 0x600 reserve)
+    "hid_event_format": -0x200, # 59 words -> -0x114; the reserve is full, so this sits below it
 }
 
 
@@ -1051,6 +1052,60 @@ def hid_user_access(kc: KernelCache) -> PatchResult:
                        note="Skeuse p28 #3; IOHIDFamily byte-identical to SE kernel")
 
 
+# Skeuse p28 #4b: recursive serializer writing the iOS 6 layout (32-byte event
+# base instead of 16). Position-independent: its only call is to itself.
+_HID_SER6_CAVE = [
+    0xa9bc7bfd, 0x910003fd, 0xa90153f3, 0xa9025bf5, 0xa90363f7, 0xaa0003f3,
+    0xaa0103f4, 0xaa0203f5, 0xf9400a76, 0xb94002d7, 0x910042f8, 0xeb15031f,
+    0x54000528, 0xb9000298, 0xb94006c8, 0xb9000688, 0xf9401a68, 0xf9000688,
+    0xf94006c8, 0xf9000a88, 0xf9401e68, 0xf9000e88, 0xd2800209, 0xeb17013f,
+    0x540000c2, 0x38696aca, 0x9100412b, 0x382b6a8a, 0x91000529, 0x17fffffa,
+    0xf9400e60, 0xb4000280, 0xf9400008, 0xf9404508, 0xd63f0100, 0x2a0003f6,
+    0x52800017, 0x6b1602ff, 0x540001a2, 0xf9400e60, 0xf9400008, 0xf9408908,
+    0x2a1703e1, 0xd63f0100, 0xb40000a0, 0x8b180281, 0xcb1802a2, 0x97ffffd1,
+    0x8b000318, 0x110006f7, 0x17fffff3, 0xaa1803e0, 0x14000002, 0xd2800000,
+    0xa94363f7, 0xa9425bf5, 0xa94153f3, 0xa8c47bfd, 0xd65f03c0,
+]
+# IOHIDEvent::getLength from `add x20,x8,#0x1c` to `sub x20,x8,#0x1c`, and the
+# whole of IOHIDEvent::readBytes (its tail branch is rewritten, so not matched).
+_HID_GETLEN_SIG = [0x91007114, 0xb4000280]
+_HID_READBYTES_SIG = [0xf9401808, 0xf9000028, 0xf9402408, 0xb9001028, 0xd360fd08, 0xb9001828,
+                      0xf9401c08, 0xf9000428, 0xb900143f, 0xd1007042, 0x91007021]
+
+
+def hid_event_format(kc: KernelCache) -> PatchResult:
+    """Stage 3 (Skeuse p28 #4): deliver HID events in the iOS 6 wire format.
+
+    iOS 10 queues a 28-byte header and 16-byte event bases; iOS 6 IOKit expects
+    16 and 32. Without this, button presses reach backboardd but cannot be parsed.
+    getLength and readBytes must change together.
+    """
+    name = "hid_event_format"
+    desc = "IOHIDEvent getLength/readBytes: iOS 6 event layout (buttons)"
+    gl = _find_sig(kc, _HID_GETLEN_SIG)
+    rb = _find_sig(kc, _HID_READBYTES_SIG)
+    if len(gl) != 1 or len(rb) != 1:
+        return PatchResult(name, "located" if gl and rb else "not_found", desc, stage=3,
+                           note=f"getLength={len(gl)} readBytes={len(rb)}")
+    g, r = gl[0], rb[0]
+    owner = _kext_text_exec_of_string(kc, b"IOHIDEventServiceUserClient\0")
+    if owner is None or not (owner[0] <= g < owner[1] and owner[0] <= r < owner[1]):
+        return PatchResult(name, "located", desc, anchor_va=r, stage=3,
+                           note="signature match is outside IOHIDFamily")
+    cave = _cave_base(kc, name)
+    hook = [0xf9401808, 0xf9000028, 0xf9402408,      # timestamp; options | eventCount << 32
+            0xf9000428, 0xd1004042, 0x91004021,      # str x8,[x1,#8]; 16-byte header
+            _b(r + 0x18, cave)] + [NOP] * 5
+    old = _HID_READBYTES_SIG + [_b(r + 0x2c, g - 0x24 + 0xa0)]
+    edits = _cave_fill(cave, _HID_SER6_CAVE, "hid_event_format cave")
+    edits += [Edit(g, 0x91007114, 0x91008114, "getLength total +0x20"),
+              Edit(g + 0x44, 0xd1007114, 0xd1004114, "getLength child -0x10")]
+    edits += [Edit(r + 4 * i, o, n, f"readBytes[{i}]")
+              for i, (o, n) in enumerate(zip(old, hook)) if o != n]
+    return PatchResult(name, "applied", desc, anchor_va=r, stage=3, edits=edits,
+                       note=f"Skeuse p28 #4; serializer @ {cave:#x}")
+
+
 def amfi_inherit_ipc_ports(kc: KernelCache) -> PatchResult:
     """Stage 3: don't strip a cross-exec'd process's Mach ports (Cydia apps).
 
@@ -1374,32 +1429,52 @@ _AKS_P27_CAVE = [
     0xa9002509, 0x52800209, 0xb9006049, 0x52800000, 0xd65f03c0,
 ]
 
-# AppleKeyStoreUserClient::externalMethod prologue (10 words, unique in our
-# kernel). The first six are the register saves, then the frame set-up and the
-# argument moves that make this function unmistakably externalMethod(this=x0,
-# selector=w1, args=x2, dispatch=x3, target=x4, ...): mov x24,x4 / x20,x3 /
-# x22,x2. The first three words match Skeuse's r21c STOCK for the same method on
-# the SE. We hook the very first word (w1/x2 are still live there).
+# AppleKeyStoreUserClient::externalMethod (vtable 0xfffffff006f89210, slot 0x538):
+# it forwards (selector, args) through the driver's command gate. An earlier
+# version of this patch hooked a look-alike prologue that belongs to AppleOscar,
+# so every keystore call still blocked on the missing SEP; hence the owner check.
 _AKS_EXTMETHOD_SIG = [
-    0xa9ba6ffc,   # stp x28, x27, [sp, #-0x60]!   <- hook site
-    0xa90167fa,   # stp x26, x25, [sp, #0x10]
-    0xa9025ff8,   # stp x24, x23, [sp, #0x20]
-    0xa90357f6,   # stp x22, x21, [sp, #0x30]
-    0xa9044ff4,   # stp x20, x19, [sp, #0x40]
-    0xa9057bfd,   # stp x29, x30, [sp, #0x50]
-    0x910143fd,   # add x29, sp, #0x50
-    0xd103c3ff,   # sub sp, sp, #0xf0
-    0xaa0403f8,   # mov x24, x4   (target)
-    0xaa0303f4,   # mov x20, x3   (dispatch)
+    0xa9be4ff4,   # stp x20, x19, [sp, #-0x20]!   <- hook site
+    0xa9017bfd,   # stp x29, x30, [sp, #0x10]
+    0x910043fd,   # add x29, sp, #0x10
+    0xd10083ff,   # sub sp, sp, #0x20
+    0xaa0203e8,   # mov x8, x2    (args)
+    0xaa0103f3,   # mov x19, x1   (selector)
+    0xf9408c00,   # ldr x0, [x0, #0x118]          (command gate)
+    0xf9400009,   # ldr x9, [x0]
+    0xf9407129,   # ldr x9, [x9, #0xe0]           (runAction)
+    0x2a1303e2,   # mov w2, w19
+    0xd2800004,   # mov x4, #0
+    0xd2800005,   # mov x5, #0
 ]
+
+
+def _kext_text_exec_of_string(kc: KernelCache, text: bytes) -> tuple[int, int] | None:
+    """(start, end) VAs of __TEXT_EXEC of the one kext whose __TEXT holds `text`."""
+    data = bytes(kc.data)
+    at = data.find(text)
+    if at < 0 or data.find(text, at + 1) >= 0:
+        return None
+    va = kc.off_to_va(at)
+    hdr = data.rfind(b"\xcf\xfa\xed\xfe", 0, at)
+    if hdr < 0:
+        return None
+    segs, p = {}, hdr + 32
+    for _ in range(struct.unpack_from("<I", data, hdr + 16)[0]):
+        cmd, size = struct.unpack_from("<II", data, p)
+        if cmd == 0x19:                                  # LC_SEGMENT_64
+            start, length = struct.unpack_from("<QQ", data, p + 24)
+            segs[data[p + 8:p + 24].rstrip(b"\0")] = (start, start + length)
+        p += size
+    lo, hi = segs.get(b"__TEXT", (0, 0))
+    return segs.get(b"__TEXT_EXEC") if lo <= va < hi else None
 
 
 def applekeystore_sepless(kc: KernelCache) -> PatchResult:
     """Stage 3 (Skeuse p27): SEP-less AppleKeyStore externalMethod stand-in.
 
-    Our A8 AppleKeyStoreUserClient::externalMethod tail-calls the base
-    IOUserClient::externalMethod (no inline kIOReturnBadArgument epilogue like the
-    SE), so the hook goes at the function entry rather than at a return site. The
+    Our A8 externalMethod has no inline kIOReturnBadArgument epilogue like the
+    SE's, so the hook goes at the function entry rather than at a return site. The
     cave handles the six selectors iOS 6 needs and returns BadArgument for the
     rest -- the real dispatch (and thus every SEP round-trip) is never reached,
     which is exactly the SEP-less behaviour. The entry's register state (w1 =
@@ -1412,6 +1487,10 @@ def applekeystore_sepless(kc: KernelCache) -> PatchResult:
         return PatchResult(name, "not_found" if not hits else "located", desc, stage=3,
                            note=f"{len(hits)} externalMethod prologue matches")
     entry = hits[0]
+    owner = _kext_text_exec_of_string(kc, b"AppleKeyStoreUserClient\0")
+    if owner is None or not owner[0] <= entry < owner[1]:
+        return PatchResult(name, "located", desc, anchor_va=entry, stage=3,
+                           note="signature match is outside the AppleKeyStoreUserClient kext")
     cave = _cave_base(kc, "aks_sepless")
     edits = _cave_fill(cave, _AKS_P27_CAVE, "aks_sepless cave")
     edits.append(Edit(entry, _AKS_EXTMETHOD_SIG[0], _b(entry, cave),
@@ -1420,10 +1499,6 @@ def applekeystore_sepless(kc: KernelCache) -> PatchResult:
                        note=f"entry {entry:#x} -> cave {cave:#x}")
 
 
-# AppleH7DisplayPipe iomfb_pa scanout: ccmp / b.eq / movz w8,#0x9114 / mov w9,#1 /
-# strb w9,[x19,x8].  The b.eq (2nd word) skips the store that sets the
-# "use iomfb_pa physical scanout" flag; NOP it so the flag is always set.
-_IOMFB_PA_SIG = [0x7A401904, 0x54000080, 0x52922288, 0x320003E9, 0x38286A69]
 # IOSurfaceClient lock_surface size check: cmp w8,#0x3c8 / b.ne / ldr w24,[x22].
 # `cmp #0x3c8` is unique in the kernel. b.ne (reject != 0x3c8) -> b.lo (accept
 # anything >= 0x3c8), so iOS 6's larger IOSurfaceLockResult passes.
@@ -1431,33 +1506,52 @@ _LOCK_SURFACE_SIG = [0x710F211F, 0x54000801, 0xB94002D8]
 
 
 def iomfb_scanout(kc: KernelCache) -> PatchResult:
-    """Stage 3 (Skeuse p26): force iomfb_pa scanout + relax lock_surface size.
+    """Stage 3 (Skeuse p26 A2): relax the lock_surface result-size check.
 
-    Without this every daemon (backboardd, SpringBoard, ...) comes up but the
-    display controller keeps scanning out the kernel console framebuffer instead
-    of the surface backboardd composites into, so the screen stays on the verbose
-    boot console. p26 has two edits in __PLK_TEXT_EXEC:
-      * A1 AppleH7DisplayPipe: NOP the b.eq so the iomfb_pa physical-scanout flag
-        is always set (fixes the band/wrap; here the whole handoff);
-      * A2 IOSurfaceClient lock_surface: b.ne -> b.lo on the 0x3c8 size check so
-        iOS 6's larger IOSurfaceLockResult is accepted.
-    Both sites are found by signature; both originals are asserted.
+    IOSurfaceClient lock_surface: b.ne -> b.lo on the 0x3c8 check, so iOS 6's
+    larger IOSurfaceLockResult is accepted and software CoreAnimation can draw.
+
+    p26 A1 (force the "iomfb_pa" flag, this+0x9114) is deliberately NOT applied on
+    the A8. It makes AppleH7DisplayPipe bypass the DART and scan out linearly from
+    the physical address of the surface's first segment, so any surface that is not
+    physically contiguous shows unrelated memory as full-width noise.
     """
     name = "iomfb_scanout"
-    desc = "iomfb_pa physical scanout + lock_surface size check (p26 A1/A2)"
-    pa = _find_sig(kc, _IOMFB_PA_SIG)
+    desc = "IOSurface lock_surface size check (p26 A2; A1 left native)"
     ls = _find_sig(kc, _LOCK_SURFACE_SIG)
-    if not pa or not ls:
-        return PatchResult(name, "not_found", desc, stage=3,
-                           note=f"iomfb_pa={len(pa)} lock_surface={len(ls)}")
-    if len(pa) > 1 or len(ls) > 1:
+    if not ls:
+        return PatchResult(name, "not_found", desc, stage=3, note="lock_surface=0")
+    if len(ls) > 1:
         return PatchResult(name, "located", desc, stage=3, note="ambiguous signature")
-    return PatchResult(name, "applied", desc, anchor_va=pa[0], stage=3,
-                       edits=[Edit(pa[0] + 4, 0x54000080, NOP,
-                                   "AppleH7DisplayPipe b.eq -> NOP (force iomfb_pa scanout)"),
-                              Edit(ls[0] + 4, 0x54000801, 0x54000803,
+    return PatchResult(name, "applied", desc, anchor_va=ls[0], stage=3,
+                       edits=[Edit(ls[0] + 4, 0x54000801, 0x54000803,
                                    "IOSurface lock_surface size check b.ne -> b.lo")],
-                       note="Skeuse p26 A1/A2")
+                       note="Skeuse p26 A2")
+
+
+# Sandbox: a lookup called with (x20, &sp[0xb8], &sp[0xc4]) whose negative result aborts.
+_SANDBOX_SEATBELT_SIG = [0xB900C7FF, 0xF9005FFF, 0x9102E3E1, 0x910313E2, 0xAA1403E0]
+
+
+def sandbox_seatbelt(kc: KernelCache) -> PatchResult:
+    """Stage 3: make the sandbox's `bl; mov x19,x0; tbnz w19,#31,fail` lookup return 0.
+
+    Found by hand while bringing up the iOS 6 daemons and carried by every kernel that
+    has booted to SpringBoard, so it belongs in a from-stock build. Only the call is
+    replaced (with `mov x0,#0`); the words around it are checked.
+    """
+    name = "sandbox_seatbelt"
+    desc = "sandbox profile lookup returns success for iOS 6 processes"
+    hits = [va for va in _find_sig(kc, _SANDBOX_SEATBELT_SIG)
+            if kc.u32(va + 0x14) >> 26 == 0x25
+            and kc.u32(va + 0x18) == 0xAA0003F3 and kc.u32(va + 0x1C) & 0xFFF8001F == 0x37F80013]
+    if not hits:
+        return PatchResult(name, "not_found", desc, stage=3)
+    if len(hits) > 1:
+        return PatchResult(name, "located", desc, stage=3, note="ambiguous signature")
+    bl = hits[0] + 0x14
+    return PatchResult(name, "applied", desc, anchor_va=bl, stage=3,
+                       edits=[Edit(bl, kc.u32(bl), 0xD2800000, "bl -> mov x0,#0")])
 
 
 # Order matters only for display. Stage 3 entries are gated out of the default
@@ -1469,9 +1563,10 @@ ALL_PATCHES = (amfi_get_out_of_my_way, cs_enforcement_disable, root_mount_rw,
                shared_region_map_bypass, cs_kill_bypass, load_machfile_resid,
                machfile_cs_hdr, pthread_t_offset, exec_fat_imgact,
                gettimeofday_compat, mmap_fourk,
-               hid_user_access, amfi_inherit_ipc_ports,
+               hid_user_access, hid_event_format, amfi_inherit_ipc_ports,
                iokit_mig_props_xml, apple0_exec_path, iosurface_smethods,
-               iomfb_compat, applekeystore_sepless, iomfb_scanout)
+               iomfb_compat, applekeystore_sepless, iomfb_scanout,
+               sandbox_seatbelt)
 
 
 def scan(kc: KernelCache) -> list[PatchResult]:
