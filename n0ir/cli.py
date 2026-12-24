@@ -13,6 +13,7 @@ Subcommands:
   pwn       run checkm8 (DFU -> pwned DFU)
   pongo     checkm8 and boot a PongoOS image; optionally run a command
   boot      send a prepared IMG4 chain and bootx (tethered boot)
+  ios6      build, check or install the iOS 6 userland changes
 """
 from __future__ import annotations
 
@@ -141,7 +142,7 @@ def cmd_prepare(args) -> int:
     # + amfi/cs relaxations) unless the user supplied their own --boot-args.
     boot_args = args.boot_args
     if args.ios6 and boot_args == images.STOCK_BOOT_ARGS:
-        boot_args = images.ios6_boot_args(args.root)
+        boot_args = images.ios6_boot_args(args.root, verbose=not args.quiet)
         console.info(f"iOS 6 boot: root at {args.root}, boot-args = {boot_args!r}")
     patch_names = None
     if args.kernel_patches:
@@ -247,6 +248,20 @@ def cmd_rootfs(args) -> int:
     return 0
 
 
+def cmd_ios6(args) -> int:
+    from . import ios6
+    if args.action == "build":
+        if not args.rootfs:
+            raise N0irError("build needs --rootfs (a mounted stock iPhone5,1 6.1.4 root filesystem)")
+        ios6.build_tree(args.rootfs, args.tree, args.mtprops)
+        return 0
+    with ios6.Live(args.tree, args.key, args.helpers, args.port) as live:
+        if args.action == "debug":
+            live.set_debug(not args.off)
+            return 0
+        return 1 if live.sync(write=args.action == "apply") else 0
+
+
 def cmd_kernel(args) -> int:
     from .kernel import KernelPatcher
     if not os.path.isfile(args.kernelcache):
@@ -344,6 +359,8 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("--root", default=images.IOS6_ROOT_DEV,
                     help=f"with --ios6: the APFS volume to boot as root "
                          f"(default: {images.IOS6_ROOT_DEV})")
+    pr.add_argument("--quiet", action="store_true",
+                    help="with --ios6: leave out -v, so the UI shows instead of the console")
     pr.add_argument("--kernel-patches",
                     help="restrict kernel patching to this comma-separated subset of "
                          "patch names (for bisecting a bad patch); still gated by stage")
@@ -390,6 +407,22 @@ def build_parser() -> argparse.ArgumentParser:
     rf.add_argument("--port", type=int, default=2222, help="SSH forward port (default: 2222)")
     rf.add_argument("--dry-run", action="store_true", help="print the plan, touch nothing")
     rf.set_defaults(func=cmd_rootfs)
+
+    i6 = sub.add_parser("ios6", help="build, check or install the iOS 6 userland changes")
+    i6.add_argument("action", choices=("build", "check", "apply", "debug"),
+                    help="build: make the changed files from a stock root filesystem; "
+                         "check: compare a booted iPod with them (read-only); "
+                         "apply: install what differs; debug: turn the UI loggers on")
+    i6.add_argument("--rootfs", help="build: mounted stock iPhone5,1 6.1.4 (10B350) root filesystem")
+    i6.add_argument("--mtprops", help="build: N102.mtprops from an iPod7,1 iOS root (for touch)")
+    i6.add_argument("--tree", default="work/ios6_adapted",
+                    help="the changed files (default: work/ios6_adapted)")
+    i6.add_argument("--helpers", default="work/ios6_helpers",
+                    help="output of tools/build_ios6_helpers.sh (default: work/ios6_helpers)")
+    i6.add_argument("--key", default="work/ios6_overlay/id_ed25519", help="SSH login key")
+    i6.add_argument("--port", type=int, default=2223, help="local forward port (default: 2223)")
+    i6.add_argument("--off", action="store_true", help="debug: put the stock binaries back")
+    i6.set_defaults(func=cmd_ios6)
 
     bt = sub.add_parser("boot", help="send a prepared IMG4 chain and bootx")
     bt.add_argument("--from", dest="from_dir", help="a directory prepared by `n0ir prepare`")

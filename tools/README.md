@@ -51,3 +51,17 @@ Drop at `./bin/untar` in the payload tar, then stream onto the device:
 ```
 gtar -cf - -C <src> . | ssh root@device "untar /mnt/iOS6"
 ```
+
+## iOS 6 userland tools
+
+| File | Purpose |
+|---|---|
+| `build_ios6_helpers.sh` | builds the armv7 helpers below into `work/ios6_helpers` |
+| `n0ir_poke.c` | read (`-r`) or checked in-place write of file bytes |
+| `n0ir_stackshot.c` | thread stacks of a running process |
+| `n0ir_frametrace.c` | injected into backboardd: swap counts and saved frames |
+| `n0ir_crashlog.c` | injected into SpringBoard: registers and stack on a crash |
+| `build_ios6_overlay.py`, `push_ios6_overlay.sh` | USB and SSH overlay for a new flash |
+| `build_hfs_flash.py` | flash image from the stock tree and `n0ir ios6 build` output |
+
+See `docs/ios6-setup.md` for the order to run them in.

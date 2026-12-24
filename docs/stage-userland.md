@@ -625,3 +625,124 @@ SpringBoard into. Prime suspect: the p26 `iomfb_pa` fixed physical scanout addre
 surface on the A8 `AppleH7DisplayPipe`. Next step: trace how AppleH7DisplayPipe picks
 its scanout surface and make it use backboardd's composited IOSurface (or steer
 backboardd's render target to the p26 address).
+
+## p26 iomfb_pa RE (Dec 24) — what the scanout force actually does
+
+Offline RE of the A8 kernelcache (AppleH7DisplayPipe, __PLK_TEXT_EXEC) nails down
+exactly what p26 A1 forces, and why it is A9-tuned:
+
+- The site at VA `0xfffffff006e36844` calls a bool-property getter with the name
+  string **`iomfb_pa`** (`__PRELINK_TEXT` cstring `0xfffffff00646425c`). The
+  function is confirmed `AppleH7DisplayPipe` by the adjacent log string
+  `"DisplayPipe registers accessed with no power fIsMainDisplay %d"`.
+- Native logic: `ok = getBool("iomfb_pa", &v); if (ok && v) this->byte[0x9114]=1;`
+  (the `ccmp w8,#0,#4,ne` + `b.eq` at `0x6e36850/54`). So `this+0x9114` is the
+  **iomfb_pa enable flag**, normally driven by a boot-arg/property that is absent
+  on our setup → flag stays 0 → native scanout path.
+- p26 A1 NOPs that `b.eq` → the flag is forced to 1 unconditionally. It is a
+  real Apple boot-arg feature (physical-address scanout), not a synthetic hack.
+- The flag (`this+0x9114`) is read at 3 sites (`0x6e37678`, `0x6e3817c`,
+  `0x6e39e34`). The clearest is `0x6e39e34`: `if (flag) call vtable[0xc8](this,0);
+  else <skip>` — forcing the flag makes the pipe take an alternate
+  physical-scanout virtual path instead of the normal one that renders the boot
+  logo. On A9/SE that physical carveout coincided with the composited surface
+  (Skeuse WORKING.md: "full-screen 640x1136, no band"); on A8/N102AP the carveout
+  address / DART (disp0) mapping differs, so the panel scans wrong/empty memory
+  → black. The boot logo proves A8's NATIVE (flag=0) pipe path scans out fine.
+
+First experiment (needs DFU): boot with p26 A1 OFF so the native path runs.
+Ready-built image `work/boot_ios6_hfs/kernelcache.img4.pre_p26` has A1 native AND
+A2 strict (no lock_surface relax) — a quick but slightly confounded test. A precise
+"A2-only" build needs n0ir's img4 extra restored (`pip install 'n0ir[img4]'` +
+`lzss`) since this env lacks pyimg4/lzss (kernels were built in an earlier session;
+we have only been re-booting the baked kernelcache.img4 via `boot --from`).
+
+## Black screen root cause: IOSurfaceLock fails, so software CA draws nothing (Dec 24, measured)
+
+Supersedes the scanout-address theory above and the "software render is an abandoned path" note:
+Skeuse WORKING.md lists software QuartzCore (`CA_NO_ACCEL=1`, `CA_ENABLE_OGL=0`) as working.
+
+`tools/n0ir_frametrace.c` in backboardd showed swap begin/layer/end all returning 0 on two 640x1136
+BGRA surfaces holding 0/727040 non-black pixels, with `IOSurfaceLock` = `0xe00002c2`. iOS 6 passes a
+0x548-byte result; iOS 10 `lock_surface` wants exactly 0x3c8. Same surface, raw selector 2:
+0x3c8 -> 0, 0x548 -> 0xe00002c2. p26 A2 relaxes this in the kernel, but the 20:05 boot used
+`kernelcache.img4.pre_p26` (no A2), so "both kernels are black, A1/A2 do not matter" was confounded.
+
+Fix: cache `0x4fe4ea8` and `0x4fe4fae`, `4ff4a960` -> `4ff47270` (mov.w r0,#0x548 -> #0x3c8). Valid on
+kernels with and without A2. On disk on the device; needs a reboot (running processes keep the old
+shared-cache page). Applied in memory it gives a correct Apple logo in the submitted surface.
+
+Not verified: what the panel itself shows, and a boot with the patched cache.
+
+Next blockers, in order:
+- SpringBoard main thread waits ~23 s in AudioToolbox InitializeSystemSoundPorts on a hung mediaserverd.
+- It then waits in MobileWiFi on wifid.
+- With both unloaded (that boot only), SpringBoard finishes launching and starts Setup, Mail and Phone;
+  Mail "failed to launch in time" and frames still show the logo. App processes lacked the lock fix.
+
+Injected dylibs must be built `-marm` (see n0ir_frametrace.c). The Thumb-bit loss was seen in two
+crashing tracers and is the likely, untested, cause of the libn0irGPUCompat rebuild crashes.
+
+## Dec 24 (night) — boot stall: the keystore stand-in was hooked into AppleOscar
+
+First boot with the patched cache stalled before the first frame. Stacks of the live
+daemons show one chain: SpringBoard (BKSDisplayServicesStart) -> backboardd
+(lockdown_copy_value) -> lockdownd (SecItemCopyMatching) -> securityd (IOServiceOpen of
+AppleKeyStore) -> keybagd, stuck in AppleKeyStore selector 14. wifid waits on the same
+driver through MKBDeviceUnlockedSinceBoot.
+
+Cause: see the correction in `skeuse-port.md` (p27). The kernel in `work/boot_ios6_hfs` was
+fixed on top of the booted one (two words: AppleOscar restored, real externalMethod hooked);
+the previous image is `kernelcache.{img4,im4p}.pre_aksowner`. Booted: the whole chain clears.
+
+Not explained: why some earlier boots got past this point with the wrong hook.
+
+`task_for_pid` works for root on this kernel, so the "AMFI-blocked" note above is wrong.
+`tools/n0ir_stackshot.c` crashed because 32-bit `vm_read_overwrite` takes 32-bit arguments.
+
+## Dec 24 (night) — iOS 6 lock screen renders
+
+Two more fixes after the corrected keystore hook:
+
+1. **mediaserverd SIGBUS.** SpringBoard blocked in AudioServicesPlaySystemSound. Of the six HAL
+   plug-ins only `NullHALPlugin` crashed in dlopen (3/3): __TEXT, __DATA and __LINKEDIT share one
+   16 KB page. Skeuse's `patch_linkedit16k.py` (__LINKEDIT vmaddr 0x3000 -> 0x4000) fixes it (3/3
+   load). Installed on the device; stock copy is `NullHALPlugin.stock` beside it.
+2. **Phantom passcode prompt.** The old `MKBGetDeviceLockState` -> 0 cache stub means "passcode
+   set, unlocked". With the keystore hook in the right driver the stock function returns 3 (no
+   passcode), so the stub was reverted on the device and in the flash source. Needs a reboot;
+   **not verified yet**.
+
+Result: lock screen at 640x1136 (`work/first_lock_screen.png`), SpringBoard idle in its run loop,
+Phone and Mail running. Open: touch, unlocking, Wi-Fi ("device not found"), BTServer sessions
+terminate.
+
+### Buttons and touch (booted: both work, user-confirmed)
+
+The display auto-locked normally (`ApplePinotLCD::_lcdEnable: enable: 0`), but Home did not wake
+it and no wake was logged. The likely cause is the unported Skeuse p28 #4: iOS 10 queues HID events
+in a layout iOS 6 cannot parse. Now ported as `hid_event_format` (70 words) on top of the
+booted kernel; the previous image is `kernelcache.{img4,im4p}.pre_hidfmt`.
+
+For touch, only the iPhone 5 calibration (`N41.mtprops`) was present. Added `N102.mtprops` from the
+iPod's iOS 10 firmware, with Skeuse's `DisablePowerForUILock` key (`work/ios6_overlay/`).
+
+### Home screen reached; colour glitches while anything moves (fixed)
+
+The home screen renders (`work/first_home_screen.png`) and touch and buttons work. On the panel, moving
+areas show wrong colours and recover when still, while CPU-side captures are always clean. The user's video
+shows full-screen horizontal noise, nearly identical from frame to frame, with clean frames mixed in.
+Flushing the CPU cache before each swap (`ft_mode` 3 in `tools/n0ir_frametrace.c`) did not help.
+
+Likely cause, from the disassembly: p26 A1 forces `iomfb_pa` (`this+0x9114`). At `0xfffffff006e39e34` that
+uses the physical address of the surface's segment 0 plus an offset, and at `0x6e3817c` it sets bit 0x1000
+in register 0x1038 (taken to be DART bypass). A surface that is not physically contiguous is then scanned
+out as unrelated memory. The Apple logo was seen on the panel with `pre_p26`, which has A1 native.
+A1 is removed from `iomfb_scanout` and from `kernelcache.img4` (previous kernel: `.pre_a1off`).
+**Booted: the user confirms the glitches are gone.** So p26 A1 must stay off on this iPod.
+
+Speed with software rendering: CPU at ~1120 MHz (full speed), light animation up to ~60 fps, heavy
+scenes about 12-20 fps with backboardd at ~110% CPU of the two cores. `ft_mode` is now 0 (no flush).
+
+SpringBoard died twice after launch with no report. `tools/n0ir_crashlog.c` is now injected into it and
+appends to `/var/mobile/Library/Logs/sb.crash`.

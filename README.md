@@ -76,6 +76,11 @@ n0ir kernel work/kernelcache.raw          # locate AMFI/cs sites, show edits
 n0ir rootfs --dmg 048-2630-005.dmg --key <RootFSKey> --out work/rootfs
 n0ir rootfs --dmg ...dmg --probe          # read the device partition map (SSH)
 n0ir rootfs --dmg ...dmg --key <k> --stage --system-dev /dev/diskXsY --write
+
+# iOS 6 on an iOS 10.2.1 host kernel (full walkthrough: docs/ios6-setup.md):
+n0ir prepare --ios6 --quiet --root disk0s2 --ipsw ...10.2.1.ipsw --im4m IM4M8 --out work/boot_ios6_hfs
+n0ir ios6 build --rootfs <mounted 6.1.4> --mtprops N102.mtprops
+n0ir ios6 check                           # compare a booted iPod (read-only); then: apply
 ```
 
 `prepare` decrypts the firmware offline from published keys (no device needed to

@@ -70,15 +70,16 @@ STOCK_BOOT_ARGS = "-v debug=0x2014e wdt=-1"
 IOS6_ROOT_DEV = "disk0s1s3"
 
 
-def ios6_boot_args(root: str = IOS6_ROOT_DEV) -> str:
+def ios6_boot_args(root: str = IOS6_ROOT_DEV, *, verbose: bool = True) -> str:
     """Boot-args for booting the iOS 6 userland (stage 4, "boot #2").
 
     `rd=<root>` points the kernel at the staged iOS 6 APFS volume instead of a
     ramdisk; amfi/cs relaxations let the old, differently-signed iOS 6 binaries
     run under the iOS 10 kernel. Verbose + watchdog-off as for every bring-up
     boot. No -restore here: this is a normal boot, not the staging ramdisk.
+    `verbose=False` drops -v, so the console does not cover the iOS 6 UI.
     """
-    return (f"-v debug=0x2014e wdt=-1 amfi_get_out_of_my_way=1 "
+    return (f"{'-v ' if verbose else ''}debug=0x2014e wdt=-1 amfi_get_out_of_my_way=1 "
             f"cs_enforcement_disable=1 rd={root}")
 
 
