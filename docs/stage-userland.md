@@ -801,3 +801,16 @@ kernel at a constant -0xf000. Installed in `kernelcache.img4` (previous: `.pre_w
 
 Not ported on purpose: Skeuse saves Wi-Fi passwords by replacing the keychain's hardware encryption
 with a fixed key plus a bit flip (`aes_0x835`, `aks_wrap`), so anyone with disk access can read them.
+
+### Wi-Fi boot result: scanning works, joining needs the keychain
+
+The kernel with `apple80211_ios6` booted; the firmware loads by itself and Settings lists networks.
+Joining a protected network says "invalid password" at once. The keychain cannot store anything:
+`SecItemAdd` returns -25291 for every class tried, because securityd wraps each item key with
+AppleKeyStore selectors 10/11 and `applekeystore_sepless` answers those with BadArgument
+(0xe00002c2). wifid saves the password first and reads it back to join, so this is the likely cause;
+the wifid side has not been traced.
+
+IOAESAccelerator from user space: the kernel refuses 0x3e8, 0x7d0 and 0x835. 0x3e9 works, 0x7d1 is
+unsupported. **Never try 0x7d2: it hung the iPod and forced a restart.** Our 32-bit test did not get
+its data back when decrypting, even with a plain custom key, so the request layout still needs checking.
