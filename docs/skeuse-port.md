@@ -108,3 +108,56 @@ iPod6's *native* OS — whose kernelcache already contains every N102 driver
 The driver work we *do* need is the opposite direction: Skeuse's userland↔driver
 ABI shims (IOSurface/IOMobileFramebuffer/HID) so iOS 6 userland can drive the
 iOS 10 kexts — tracked in the feature rows above.
+
+## Core se.py #9–#12, #14, #15 — done (Dec 23, found missing on hardware)
+
+The first port's "boot-critical set" left out six entries of
+`patch_kernelcache_se.py`. On the iPod that left a dark, live userland: every
+daemon ran, SpringBoard and backboardd were up, nothing drew, and USB never
+configured. Now ported:
+
+| patch | Skeuse # | anchor |
+|---|---|---|
+| `iokit_mig_props_xml` | 10 | iokit MIG subsystem table (ids 2800..): entry 2811 → B entry 2878; XML site by its unique `orr/strb/strb/ldr` run |
+| `apple0_exec_path` | 14 | the single `"executable_path="` C string |
+| `iosurface_smethods` | 9 | IOSurfaceRootUserClient sMethods, found by its 16-row argument-check signature |
+| `iomfb_compat` | 11, 12, 15 | IOMobileFramebuffer sMethods (12-row signature); hooks at sel 5 fn+4 and sel 3 fn+0x10 (opening words asserted); vsync target at sel 5 fn+0x1010 (6 words asserted); 3 caves in new `_CAVE_SLOTS` 0x460/0x520/0x550 |
+
+Validated by running the finders on the SE n69u 14D27 kernel and comparing
+with Skeuse's own output. All 74 edits match: data and code words byte for
+byte, and the relocated cave branches land on the same targets. All 72 words
+Skeuse changes in those areas are covered. On the iPod the IOMFB kext delta is
++0x424000 and IOSurface's is +0x1f9000.
+
+Note: the booted `work/boot_ios6_hfs` kernel also carries a sandbox
+"seatbelt" edit (`0xfffffff006bbb6c0`, `bl` → `mov x0,#0`). No finder in
+`patches.py` produces it any more, so a rebuild from stock would drop it. The
+kernel was therefore rebuilt as the booted kernel plus these patches.
+
+## p27 SEP-less AppleKeyStore stand-in — ported & built (Dec 23)
+
+`applekeystore_sepless` (patches.py, stage 3). Pinned our
+`AppleKeyStoreUserClient::externalMethod` at `0xfffffff006a7cbfc` by its unique
+10-word prologue signature (`0xa9ba6ffc, 0xa90167fa, 0xa9025ff8, ...` + the
+`mov x24,x4 / x20,x3 / x22,x2` arg saves — the first three words match Skeuse's
+r21c STOCK for the same method on the SE). Found it offline:
+- class string `"AppleKeyStoreUserClient"` @ 0x630dfb4; its object vtable holds
+  this fn at vt+0x5b8 (vtable base 0x6f8b468).
+- it reads all four `IOExternalMethodArguments` fields (0x48/0x50/0x58/0x60) and
+  saves x0..x4 — the externalMethod(this,sel,args,dispatch,target) shape.
+
+Our A8 externalMethod tail-calls the base `IOUserClient::externalMethod` (no
+inline `kIOReturnBadArgument` epilogue like the SE's `0x6b03fac`), so the hook is
+at the function **entry** (where w1=selector, x2=args are live), not at a return
+site. The cave is Skeuse's 35-word P27 verbatim (Round 9, sel-22 included):
+fully self-contained, 0 external branches, position-independent, so the words are
+identical on n69 and n102. Default path returns BadArgument, so the real dispatch
+(every SEP round-trip) is never reached — the SEP-less behaviour.
+
+Cave slot `aks_sepless` @ `_CAVE_SLOTS` 0x570 (35 words -> 0x5fc, within the
+0x600 __TEXT_EXEC-tail reserve; B from 0x6a7cbfc reaches it, ~15 MB).
+
+Built into `work/boot_ios6_hfs/kernelcache.img4` on top of the live kernel
+(prev saved `kernelcache.{im4p,img4}.pre_aks`): verified = live kernel + exactly
+36 words (35 cave + 1 hook), nothing else. **UNBOOTED** — awaiting a device DFU
+to test whether lockdownd answers and SpringBoard comes up.

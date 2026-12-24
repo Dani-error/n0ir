@@ -325,3 +325,125 @@ pid-1 child. Outcome splits the problem cleanly:
                        affecting everything; then add a tiny ptrace/thread_state
                        catcher to read the fault VA without any kernel patch or
                        pid-1 panic.
+
+## HFS single-boot: userland up, console goes quiet after the /var mount (Dec 23)
+
+On hardware (`work/boot_ios6_hfs`, root `disk0s2`, Data `disk0s1`): launchd
+starts, fsck_hfs passes on both volumes, `/` mounts read-write (stage-3
+`root_mount_rw`) and `/private/var` mounts. The console then logs only
+`SandboxViolation: softwareupdated(28) ... deny file-read-data /dev/rdisk0s1`
+and stops. **That violation is harmless:** Skeuse's SE logs it too, and pid 28
+shows launchd is already spawning daemons. **The Mac never sees the device on
+USB.**
+
+The flashed tree (`build_hfs_flash.py` -> `flash_v7s/root.tar`) is the
+**stock** iPhone5,1 6.1.4 rootfs plus the patched dyld, the shared cache and
+fstab. None of Skeuse's userland fixes are in it. Two gaps explain what we see:
+
+1. **No USB: confirmed cause.** The n102 DeviceTree's `usb-device` node asks
+   for `configuration-string = "stdMuxPTPEthValIDA"`, the same string as the
+   SE's n69. Stock iOS 6's `USBDeviceConfiguration.plist` has no such key, so
+   configd never configures IOUSBDeviceController and D+ stays low. Fix (Skeuse
+   `prepare_se_rootfs.sh` 3e): add the key as a copy of `standardMuxOnly`.
+   The PTP variant needs ptpd, which can't register on the iOS 10 kernel.
+2. **No UI: likely cause, not yet confirmed here.** On the SE the same
+   "console stays up after /var, no UI" was the SEP. With no sepOS loaded, every
+   AppleKeyStore call hangs in the kernel: securityd, then lockdownd, then
+   backboardd, then SpringBoard. Skeuse loads the 10.2.1 SEP from userland
+   (`skeuse_seploader`, AppleSEPManager sel 7). For the iPod this needs an
+   n102 `sep-firmware` img4 that the SEP ROM accepts. That is open, and it is
+   a signing question because the A8 SEP ROM is not checkm8-bypassed.
+
+To see what is actually hung, the next step is a shell on the booted iOS 6:
+
+* `tools/build_ios6_overlay.py` builds `root_overlay.tar`. It holds the
+  USB-config fix, plus armv7 OpenSSH 6.7, bash and a few tools from a bootstrap
+  root (the SkeuSE image), and its closure is checked against the 6.1.4
+  cache. It also builds `var_overlay.tar` with `/var/root/.ssh/authorized_keys`.
+  Ed25519 host and client keys are generated into `work/ios6_overlay/` and
+  auth is key-only.
+* `tools/push_ios6_overlay.sh` pushes both from the staging ramdisk
+  (`work/rd10_staging_mhfs`: `mhfs` + `untar`). It is additive and erases
+  nothing.
+
+Then boot iOS 6 and use `iproxy 2223 22`, then
+`ssh -i work/ios6_overlay/id_ed25519 -p 2223 root@localhost`. If it hangs,
+use `ps`-less triage: `launchctl list`, then `kill -ABRT` on
+securityd/lockdownd/backboardd. Skeuse found the SEP stall this way.
+
+### Root cause found (crash reports pulled from disk0s1)
+
+The on-disk evidence replaces the guesses above. `/private/var/mobile/Library/Logs/CrashReporter`
+held about 100 reports. backboardd, mediaserverd, BTServer, ptpd, atc, itunescloudd
+and deleted all die in dyld before `main`:
+
+    Library not loaded: /System/Library/Frameworks/OpenGLES.framework/OpenGLES
+    Referenced from: .../QuartzCore (or CoreVideo)    Reason: image not found
+
+The flashed `dyld_shared_cache_armv7s` came through Skeuse's
+`patch_dyld_cache_16k.py`. Its Round-10 "GPU M4" sites (0x25d8719, 0x25d872c)
+rename the cache's OpenGLES image to `OpenGL6S`, so that dyld loads Skeuse's
+Metal-backed A9 OpenGLES from disk. We flashed the patched cache but not that
+A9-only on-disk stack, so no OpenGLES exists at all. backboardd never starts,
+so there's no UI. ptpd, configd and the USB plugins sit downstream of the same
+failure.
+
+Fix: revert the two bytes (`6` -> `E`) to restore the stock OpenGLES image.
+Also set backboardd `CA_NO_ACCEL=1`, because iOS 6 has no GL driver for the A8's
+GPU and this is Skeuse's software-compositing fallback. Both are applied on
+the device and to the flash source cache. The other non-dyld crashes are
+secondary. timed hits an NSAssertion in its startup code. mediaremoted is a
+null dereference, most likely from the dead mediaserverd.
+
+A boot watcher (`com.n0ir.diag`, see `work/ios6_diag/`) prints `launchctl list`
+failures to the console every 15 s and logs to `/var/log/n0ir_diag.log`.
+
+## Keystore stand-in: port blocked on reference + structural divergence (Dec 23)
+
+With the new kernel (IOMFB/IOSurface/MIG/apple0 patches) **iOS 6 enumerates on
+USB and SSH works.** The remaining boot blocker is the keychain/Secure Enclave:
+- SpringBoard (pid stable) waits on backboardd; backboardd waits inside
+  `liblockdown` on lockdownd; lockdownd accepts the socket but never answers
+  (`ideviceinfo` times out). No AppleKeyStore activity in dmesg. lockdownd/
+  securityd write no crash report (root), so the block is inferred, not proven.
+
+Chosen fix: Skeuse's **SEP-less AppleKeyStore stand-in** (p27). Its cave
+(`0xfffffff006e52b00`, 35 words, decoded) hooks `AppleKeyStoreUserClient::`
+`externalMethod` where it returns `kIOReturnBadArgument` (`0xe00002c2`) and, with
+`w1`=selector and `x2`=`IOExternalMethodArguments*` still live, answers:
+sel 0/1/22 -> 0, sel 7 -> scalarOut 4, sel 17 -> scalarOut 3 (no passcode /
+unlocked), sel 23 -> bag UUID `"SEaaaa.."`; default falls through to the
+original BadArgument return. Struct offsets (0x48 scalarOut, 0x50 scalarOutCnt,
+0x58 structOut, 0x60 structOutCnt) are IOKit-ABI-stable, so the cave body ports
+unchanged.
+
+**Why the byte-port stalls (two independent problems):**
+1. **The SE reference is corrupt at the hook site.** `se_kc/n69u.dec` (and a
+   fresh venv re-decompress of `n69u.img4`, `n69u_good.bin`) is 13.7% scattered
+   zeros through `__PLK_TEXT_EXEC`, including `0xfffffff006b03fac` (Skeuse's
+   ENTRY) and `0x6e52b00` (the cave). Looks like a bad `n69u.img4` copy — our own
+   iPod kernel re-decompresses byte-perfect, so the pipeline is fine; only the SE
+   file is bad. So Skeuse's exact function can't be read to compute a delta.
+2. **Our A8 kext diverges from the SE.** Our kernel ships `AppleSEPKeyStore`
+   and never builds `0xe00002c2` via `mov w0,#0x2c2; movk w0,#0xe000` (0
+   occurrences, any register) — it is only present as 6 inert data literals,
+   none LDR-referenced. So Skeuse's byte-anchor for the hook does not exist in
+   our kernel; the hook site must be found structurally in our externalMethod.
+
+**What's pinned in our kernel (lz/stock.bin, == venv decode):**
+- class string `"AppleKeyStoreUserClient"` @ `0xfffffff00630dfb4`
+- its object vtable start (slot0) @ `0xfffffff006f8b468`; metaclass vtable
+  `0x6f897f0`; keystore kext text ~`0x6a44000..0x6a82000`
+- vtable slots overriding into kext code: 0,1,7,13,20,43,80,81,85,86,110.
+  None of the obvious ones (43/85/86/110) is externalMethod (they are
+  getters / metaclass ctors / close). externalMethod not yet pinned.
+- a 17-row IOExternalMethodDispatch-shaped table @ `0xfffffff006f8eb18`
+  (fns in keystore text) with no ADRP+ADD referrer found — table passed to
+  the base externalMethod by another path.
+
+**Next step options (device now has SSH, which helps):** (a) obtain a clean
+n69 14D27 kernelcache and port precisely with asserts; (b) pin our
+externalMethod by cross-checking the externalMethod vtable slot against a kext
+whose externalMethod is known (e.g. IOMFB via its sMethods @ 0x6f76708), then
+hook our out-of-range path; (c) observe the live hang over SSH to confirm the
+exact selectors before patching.

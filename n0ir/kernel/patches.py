@@ -179,7 +179,11 @@ _CAVE_SLOTS = {
     "commpage_mirror": 0x000,
     "mprotect_compat": 0x040,
     "ustk_align":      0x0A0,
-    "mmap_fourk":      0x0E0,
+    "mmap_fourk":      0x0E0,   # fourk +0x000, misphase +0x300: ends at 0x454
+    "iomfb_swap_end":  0x460,   # 45 words -> 0x514
+    "iomfb_sel3":      0x520,   # 10 words -> 0x548
+    "iomfb_sel9":      0x550,   #  5 words -> 0x564
+    "aks_sepless":     0x570,   # 35 words -> 0x5fc (<= 0x600 reserve)
 }
 
 
@@ -269,52 +273,50 @@ def cs_enforcement_disable(kc: KernelCache) -> PatchResult:
 def root_mount_rw(kc: KernelCache) -> PatchResult:
     """Allow remounting the root filesystem read-write in mount_common().
 
-    mount_common() runs an authorisation gauntlet on an MNT_UPDATE mount before
-    it reaches the block that applies the new flags (and clears MNT_RDONLY). The
-    block is reached by a CBZ right after the MNT_UPDATE test:
+    iOS 6's launchctl runs `mount -vat nonfs`, which upgrades / to read-write.
+    The iOS 10 kernel's mount_common() guards the rootfs against that update: it
+    loads a protection byte from the covered mount and, if a bit is set, refuses
+    the update with EPERM. iOS 6 treats the EPERM as fatal — it runs
+    `nvram auto-boot=false` and reboot(0), so the device drops to recovery
+    (observed on hardware: `mount_hfs: operation not permitted`, then both HFS
+    volumes unmount and the boot aborts). The gate, ~0x898 past the function
+    that references the "mount_common(): mount of" panic string:
 
-        and  w24, w28, #0x10000      ; w24 = flags & MNT_UPDATE
-        cbz  w24, not_update
-        ldr  x8, [sp, #0x50]
-        cbz  x8, apply_update        ; <-- shortcut into the apply block
-        ... (global check, vnode auth, sandbox) ...
-      apply_update:
-        ...
-        and  w9, w9, #0xfffffffe     ; clear MNT_RDONLY
-        strb ...
+        ldr  x8, [x23, #0xd8]        ; x8 = covered mount
+        ldrb w8, [x8, #0x71]         ; protection byte
+        tbz  w8, #6, allow           ; bit6 clear -> rw update allowed
+        ...                          ; bit6 set  -> deny (EPERM)
 
-    Forcing that CBZ unconditional sends every MNT_UPDATE mount straight to the
-    apply block, so `mount -u -w /` succeeds. The apply block is identified by
-    its MNT_RDONLY-clearing AND, so the finder cannot latch onto the wrong CBZ.
+    Neutralise the load (`ldrb w8,[x8,#0x71]` -> `mov x8, xzr`) so the byte
+    always reads 0 and the rw update is allowed. This is the same single-
+    instruction fix the Skeuse SE port applies ("rootfs_rw_remount"). The
+    `ldr x8,[.,#0xd8]` / `ldrb w8,[x8,#0x71]` / `tbz w8,#6` triple is a unique
+    signature in this kernelcache (verified: one match, inside mount_common).
+
+    stage=3: needed only for the iOS 6 rootfs boot, so the known-good stage-2
+    SSH-ramdisk boot (apply(max_stage=2)) is left byte-for-byte unchanged.
     """
     name = "root_mount_rw"
-    desc = "allow remounting / read-write (mount_common MNT_UPDATE gate)"
-    AND_UPDATE = 0x12100000   # `and Wd, Wn, #0x10000`  (register bits masked)
-    AND_RDONLY = 0x121F7800   # `and Wd, Wn, #0xfffffffe`
+    desc = "allow remounting / read-write (mount_common rootfs rw gate)"
+    LDRB_X8_71 = 0x3941C508   # ldrb w8, [x8, #0x71]
+    MOV_X8_XZR = 0xAA1F03E8   # mov  x8, xzr
+    def _is_ldr_x8_d8(w): return (w & 0xFFFFFC1F) == 0xF9406C08   # ldr x8,[xN,#0xd8]
+    def _is_tbz_w8_6(w):  return (w >> 24) == 0x36 and ((w >> 19) & 0x1f) == 6 and (w & 0x1f) == 8
     sva = arm64.find_cstring_prefix(kc, b'"mount_common(): mount of')
     if sva is None:
-        return PatchResult(name, "not_found", desc)
+        return PatchResult(name, "not_found", desc, stage=3)
     refs = arm64.xrefs_to_va(kc, sva, limit=1)
-    if not refs:
-        return PatchResult(name, "not_found", desc, anchor_va=sva,
-                           note="panic string present but unreferenced")
-    start, end = _func_bounds(kc, refs[0])
-    va = start
-    while va < end:
-        if (kc.u32(va) & 0xFFFFFC00) == AND_UPDATE:
-            for d in (4, 8, 12):
-                word = kc.u32(va + d)
-                if _is_cbz_x(word):
-                    tgt = _cbz_target(va + d, word)
-                    if any((kc.u32(tgt + k) & 0xFFFFFC00) == AND_RDONLY
-                           for k in range(0, 0x40, 4)):
-                        return PatchResult(name, "applied", desc, anchor_va=va + d,
-                                           edits=[Edit(va + d, word, _cb_to_branch(word),
-                                                       "CBZ -> B into the apply-update block")])
-        va += 4
-    return PatchResult(name, "located", desc, anchor_va=start,
-                       note="mount_common found but the MNT_UPDATE->apply shortcut "
-                            "did not match; needs review")
+    anchor = refs[0] if refs else None
+    for va in _find_word(kc, LDRB_X8_71):
+        if _is_ldr_x8_d8(kc.u32(va - 4)) and _is_tbz_w8_6(kc.u32(va + 4)):
+            # keep it near mount_common's panic xref to rule out a stray match
+            if anchor is not None and abs(va - anchor) > 0x4000:
+                continue
+            return PatchResult(name, "applied", desc, anchor_va=va, stage=3,
+                               edits=[Edit(va, LDRB_X8_71, MOV_X8_XZR,
+                                           "ldrb w8,[x8,#0x71] -> mov x8, xzr (rootfs rw gate)")])
+    return PatchResult(name, "located", desc, anchor_va=anchor, stage=3,
+                       note="mount_common rootfs rw-gate signature not found; needs review")
 
 
 def commpage_base_32bit(kc: KernelCache) -> PatchResult:
@@ -1070,6 +1072,354 @@ def amfi_inherit_ipc_ports(kc: KernelCache) -> PatchResult:
                        note="Skeuse p30 #1")
 
 
+# ------------------------------------------------- Skeuse se.py #9-#12, #14, #15
+# Userland-facing ABI patches the first port skipped. Without them iOS 6 boots
+# to a live but dark userland: every daemon runs, nothing is drawn and USB never
+# configures (observed on the iPod, Dec 23). Each one is located structurally
+# (MIG subsystem table, IOKit sMethods tables found by their argument-check
+# signature, function-relative hooks) and every original word is asserted.
+
+def _u64(kc: KernelCache, va: int) -> int:
+    return kc.u32(va) | (kc.u32(va + 4) << 32)
+
+
+def _seg_of(kc: KernelCache, va: int) -> str | None:
+    for s in kc.segments:
+        if s.vmaddr <= va < s.vmaddr + s.vmsize:
+            return s.name
+    return None
+
+
+def _edit_u64(va: int, old: int, new: int, note: str) -> list[Edit]:
+    return [Edit(va, old & 0xFFFFFFFF, new & 0xFFFFFFFF, note + " lo"),
+            Edit(va + 4, old >> 32, new >> 32, note + " hi")]
+
+
+def _find_smethods(kc: KernelCache, sig: list[tuple[int, int, int, int]]) -> list[int]:
+    """IOExternalMethodDispatch tables (24-byte rows: fn, scalarIn, structIn,
+    scalarOut, structOut) in __PLK_DATA_CONST whose leading rows' argument checks
+    equal `sig` and whose function pointers all point into __PLK_TEXT_EXEC."""
+    seg = next((s for s in kc.segments if s.name == "__PLK_DATA_CONST"), None)
+    if seg is None:
+        return []
+    blob = bytes(kc.data[seg.fileoff:seg.fileoff + seg.filesize])
+    first = struct.pack("<IIII", *sig[0])
+    out = []
+    off = 0
+    while True:
+        i = blob.find(first, off)
+        if i < 0:
+            break
+        off = i + 4
+        base = i - 8
+        if base < 0 or base % 8:
+            continue
+        ok = True
+        for r, want in enumerate(sig):
+            o = base + 24 * r
+            if o + 24 > len(blob):
+                ok = False
+                break
+            fn, *chk = struct.unpack_from("<QIIII", blob, o)
+            if tuple(chk) != want or _seg_of(kc, fn) != "__PLK_TEXT_EXEC":
+                ok = False
+                break
+        if ok:
+            out.append(seg.vmaddr + base)
+    return out
+
+
+def _relocate_cave(words: list[tuple[int, int | None]], cave_va: int) -> list[int]:
+    """Cave words as (word, absolute B target or None). Internal branches are
+    kept (the cave keeps its layout); each outbound `B` is re-encoded to its
+    target in *our* kernel."""
+    out = []
+    for i, (w, tgt) in enumerate(words):
+        out.append(_b(cave_va + 4 * i, tgt) if tgt is not None else w)
+    return out
+
+
+def iokit_mig_props_xml(kc: KernelCache) -> PatchResult:
+    """Stage 3 (Skeuse se.py #10): make iOS 6 `IORegistryEntryCreateCFProperties` work.
+
+    iOS 6 IOKit asks for a registry entry's properties with MIG 2811
+    (io_registry_entry_get_properties), which iOS 10 stubs to
+    kIOReturnUnsupported. Every iOS 6 caller (configd's USB device plug-in,
+    backboardd, ...) then sees no properties. Route the 2811 handler to the
+    2878 handler (io_registry_entry_get_properties_bin) and skip its
+    `OSSerialize->binary = 1`, so 2878 answers with the XML iOS 6 can unserialize.
+
+    Both handlers come from the iokit MIG subsystem table (msg ids 2800..), 40-byte
+    routine entries starting 0x20 past the start/end id pair. The XML site is the
+    unique `orr w8,wzr,#1; strb w8,[x23,#0x30]; strb w8,[x23,#0x31]; ldr x1,[x23,#0x10]`
+    run; the B skips 0x28 to `ldr x8,[x22]`, the same as on the SE.
+    """
+    name = "iokit_mig_props_xml"
+    desc = "route MIG 2811 get_properties -> 2878 with XML output (iOS 6 IOKit)"
+    dc = next((s for s in kc.segments if s.name == "__DATA_CONST"), None)
+    if dc is None:
+        return PatchResult(name, "not_found", desc, stage=3)
+    blob = bytes(kc.data[dc.fileoff:dc.fileoff + dc.filesize])
+    subs = []
+    off = 0
+    while True:
+        i = blob.find(struct.pack("<I", 2800), off)
+        if i < 0:
+            break
+        off = i + 4
+        if i % 4 or i + 0x20 + 40 * 90 > len(blob):
+            continue
+        end, = struct.unpack_from("<I", blob, i + 4)
+        if not 2878 < end < 2950:
+            continue
+        ents = dc.vmaddr + i + 0x20
+        h11, h78 = _u64(kc, ents + 40 * 11), _u64(kc, ents + 40 * 78)
+        if _seg_of(kc, h11) == "__TEXT_EXEC" and _seg_of(kc, h78) == "__TEXT_EXEC":
+            subs.append((h11, h78))
+    if len(subs) != 1:
+        return PatchResult(name, "not_found" if not subs else "located", desc, stage=3,
+                           note=f"{len(subs)} iokit MIG subsystem candidates")
+    h2811, h2878 = subs[0]
+    STP_PROLOGUE = 0xA9BE4FF4            # stp x20,x19,[sp,#-0x20]!
+    if kc.u32(h2811) != STP_PROLOGUE:
+        return PatchResult(name, "located", desc, anchor_va=h2811, stage=3,
+                           note=f"2811 handler starts {kc.u32(h2811):#010x}; needs review")
+    xml = _find_sig(kc, [0x320003E8, 0x3900C2E8, 0x3900C6E8, 0xF9400AE1])
+    if len(xml) != 1 or kc.u32(xml[0] + 0x28) != 0xF94002C8:
+        return PatchResult(name, "located", desc, anchor_va=h2811, stage=3,
+                           note=f"XML site: {len(xml)} candidates; needs review")
+    return PatchResult(name, "applied", desc, anchor_va=h2811, stage=3, edits=[
+        Edit(h2811, STP_PROLOGUE, _b(h2811, h2878), "2811 handler -> B 2878 handler"),
+        Edit(xml[0], 0x320003E8, _b(xml[0], xml[0] + 0x28),
+             "skip OSSerialize binary=1 (2878 emits XML)"),
+    ], note=f"2811 {h2811:#x} -> 2878 {h2878:#x}")
+
+
+def apple0_exec_path(kc: KernelCache) -> PatchResult:
+    """Stage 3 (Skeuse se.py #14): pass iOS 6 the raw executable path in apple[0].
+
+    iOS 10 exec puts "executable_path=/path" in apple[0]; iOS 6 dyld/CFBundle
+    expect the bare path, so `[NSBundle mainBundle]` breaks in every daemon and
+    app. NUL the format string's first byte so the prefix is empty.
+    """
+    name = "apple0_exec_path"
+    desc = 'empty the "executable_path=" apple[0] prefix (iOS 6 mainBundle)'
+    needle = b"executable_path=\x00"
+    hits = []
+    off = 0
+    while True:
+        i = kc.data.find(needle, off)
+        if i < 0:
+            break
+        off = i + 1
+        if i == 0 or kc.data[i - 1] == 0:      # a whole C string, not a suffix
+            for s in kc.segments:
+                if s.fileoff <= i < s.fileoff + s.filesize:
+                    hits.append(s.vmaddr + i - s.fileoff)
+    if len(hits) != 1:
+        return PatchResult(name, "not_found" if not hits else "located", desc, stage=3,
+                           note=f"{len(hits)} 'executable_path=' strings")
+    va = hits[0]
+    word_va = va & ~3
+    old = kc.u32(word_va)
+    shift = 8 * (va - word_va)
+    new = old & ~(0xFF << shift)
+    return PatchResult(name, "applied", desc, anchor_va=va, stage=3,
+                       edits=[Edit(word_va, old, new, '"executable_path=" -> ""')])
+
+
+IOSURFACE_SMETHODS_SIG = [
+    (0, 0xFFFFFFFF, 0, 968), (1, 0, 0, 0), (0, 12, 0, 968), (0, 12, 0, 4),
+    (1, 0, 0, 968), (2, 0, 0, 0), (0, 32, 0, 968), (2, 0, 0, 968),
+    (1, 0, 1, 0), (0, 0xFFFFFFFF, 0, 4), (0, 0xFFFFFFFF, 0, 0xFFFFFFFF),
+    (0, 0xFFFFFFFF, 0, 4), (3, 0, 0, 0), (0, 0, 0, 20), (1, 0, 0, 0), (1, 0, 0, 0),
+]
+
+
+def iosurface_smethods(kc: KernelCache) -> PatchResult:
+    """Stage 3 (Skeuse se.py #9): accept iOS 6 IOSurface struct sizes.
+
+    IOSurfaceRootUserClient::sMethods checks struct outputs of 0x3c8 bytes on
+    selectors 0/2/4/6/7 (iOS 6's IOSurfaceLockResult is 1352 bytes) and 20 on
+    sel 13 (s_get_limits). Make those checks variable-size (0xffffffff).
+    """
+    name = "iosurface_smethods"
+    desc = "IOSurfaceRootUserClient sMethods: variable struct out (sel 0/2/4/6/7/13)"
+    t = _find_smethods(kc, IOSURFACE_SMETHODS_SIG)
+    if len(t) != 1:
+        return PatchResult(name, "not_found" if not t else "located", desc, stage=3,
+                           note=f"{len(t)} sMethods tables match")
+    edits = [Edit(t[0] + 24 * s + 20, 0x3C8, 0xFFFFFFFF, f"sel{s} structOut 0x3c8 -> any")
+             for s in (0, 2, 4, 6, 7)]
+    edits.append(Edit(t[0] + 24 * 13 + 20, 20, 0xFFFFFFFF, "sel13 get_limits structOut 20 -> any"))
+    return PatchResult(name, "applied", desc, anchor_va=t[0], stage=3, edits=edits)
+
+
+IOMFB_SMETHODS_SIG = [
+    (3, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), (2, 0, 1, 0), (0, 0, 1, 0),
+    (0, 0xFFFFFFFF, 0, 0), (3, 0, 0, 0), (0, 0, 1, 0), (0, 0, 2, 0),
+    (2, 0, 0, 0), (1, 0, 0, 0), (2, 0, 0, 0),
+]
+
+# Skeuse's caves, verbatim; (word, None) or (B, function-relative target key).
+_IOMFB_SWAP_CAVE = [
+    0x7108811F, 0x54000041, ("swap", 0x0C), 0x7103611F, 0x54000040, ("swap", 0x20),
+    0xA9BF7BFD, 0x910003FD, 0xD10883FF, 0x910003E9, 0x5280088A, 0xF800853F,
+    0x7100054A, 0x54FFFFC1, 0xF9401841, 0xA9402829, 0xA901ABE9, 0xA9412829,
+    0xA902ABE9, 0xA9422829, 0xA903ABE9, 0xA9432829, 0xA904ABE9, 0xA9472829,
+    0xA905ABE9, 0xA9482829, 0xA906ABE9, 0xA9492829, 0xA907ABE9, 0xA94A2829,
+    0xA908ABE9, 0xA94B2829, 0xA909ABE9, 0xA94C2829, 0xA90AABE9, 0xB940D029,
+    0xB900BBE9, 0x910003E1, 0xF9406C00, 0xF9400008, 0xF942C102, 0xD63F0040,
+    0x910883FF, 0xA8C17BFD, 0xD65F03C0,
+]
+_IOMFB_SEL3_CAVE = [
+    0xB9402A69, 0x7100093F, 0x540000A3, 0xF9401268, 0xB9400101, 0xB9400902,
+    ("sel3", 0x1C), 0x52800001, 0x52800002, ("sel3", 0x1C),
+]
+_IOMFB_SEL9_CAVE = [0xF9401048, 0xA9400901, 0x528000A3, 0x52800004, ("vsync72", 0)]
+
+# Words each hooked function must start with (Skeuse's SE layout, asserted here).
+_IOMFB_SWAP_FN = [0xB9403848, 0x7108811F, 0x540000C1, 0xF9401841, 0xF9406C00,
+                  0xF9400008, 0xF942C102]
+_IOMFB_SEL3_FN = [0xA9BE4FF4, 0xA9017BFD, 0x910043FD, 0xAA0203F3, 0xF9401268,
+                  0xB9400101, 0xB9400902, 0xF9406C00]
+
+
+def iomfb_compat(kc: KernelCache) -> PatchResult:
+    """Stage 3 (Skeuse se.py #11, #12, #15): iOS 6 IOMobileFramebuffer ABI.
+
+    * #11 s_swap_end (sel 5): iOS 6 sends a 216-byte IOMFBSwap and iOS 10 wants
+      544. A cave translates 0xd8-byte swaps into the iOS 10 layout and calls
+      swap_end (sizes 0x220 still take the stock path).
+    * #12 s_get_layer_default_surface (sel 3): iOS 6 passes no scalars and iOS 10
+      wants (surface, layer). The scalar-in check becomes variable and a cave
+      defaults the args to (0, 0) when fewer than 2 are given.
+    * #15 EnableVSyncNotifications (sel 9): iOS 10 stubs it out. Point sel 9 at a
+      cave that calls iOS 10's vsync-notification method with type 5.
+
+    The sMethods table is found by its argument-check signature. The hooks are at
+    fixed offsets in the sel 3 / sel 5 functions, and those functions' opening
+    words are asserted. The caves are Skeuse's words with only the outbound
+    branches re-targeted.
+    """
+    name = "iomfb_compat"
+    desc = "IOMobileFramebuffer iOS 6 ABI: swap_end 216B, sel3 default args, sel9 vsync"
+    t = _find_smethods(kc, IOMFB_SMETHODS_SIG)
+    if len(t) != 1:
+        return PatchResult(name, "not_found" if not t else "located", desc, stage=3,
+                           note=f"{len(t)} IOMFB sMethods tables match")
+    tab = t[0]
+    fn = {s: _u64(kc, tab + 24 * s) for s in (1, 3, 5, 9)}
+    for key, words in (("swap", _IOMFB_SWAP_FN), ("sel3", _IOMFB_SEL3_FN)):
+        f = fn[5 if key == "swap" else 3]
+        for k, w in enumerate(words):
+            if kc.u32(f + 4 * k) != w:
+                return PatchResult(name, "located", desc, anchor_va=f, stage=3,
+                                   note=f"{key} fn word {k} @ {f + 4 * k:#x} is "
+                                        f"{kc.u32(f + 4 * k):#010x}, expected {w:#010x}")
+    if fn[9] != fn[1]:
+        return PatchResult(name, "located", desc, anchor_va=tab, stage=3,
+                           note="sel 9 is not the shared unsupported stub; needs review")
+    # iOS 10 vsync method: the SE's lies 0x10b0 past sel 5's fn (0x...5b80 vs
+    # 0x...4b70 + 0x10); assert its opening words match the SE's.
+    vsync = fn[5] + 0x1010
+    VSYNC_HEAD = [0xA9BD57F6, 0xA9014FF4, 0xA9027BFD, 0x910083FD,
+                  0xD10083FF, 0xAA0403F4]      # ... sub sp,#0x20; mov x20,x4
+    got = [kc.u32(vsync + 4 * k) for k in range(len(VSYNC_HEAD))]
+    if got != VSYNC_HEAD:
+        return PatchResult(name, "located", desc, anchor_va=vsync, stage=3,
+                           note="vsync method head " + " ".join(f"{w:08x}" for w in got))
+    tgt = {"swap": fn[5], "sel3": fn[3], "vsync72": vsync}
+
+    def cave(slot, spec):
+        base = _cave_base(kc, slot)
+        words = [(w, None) if isinstance(w, int) else (0, tgt[w[0]] + w[1]) for w in spec]
+        return base, _cave_fill(base, _relocate_cave(words, base), slot)
+
+    swap_va, swap_e = cave("iomfb_swap_end", _IOMFB_SWAP_CAVE)
+    sel3_va, sel3_e = cave("iomfb_sel3", _IOMFB_SEL3_CAVE)
+    sel9_va, sel9_e = cave("iomfb_sel9", _IOMFB_SEL9_CAVE)
+    edits = swap_e + sel3_e + sel9_e
+    edits.append(Edit(fn[5] + 0x4, 0x7108811F, _b(fn[5] + 0x4, swap_va),
+                      "swap_end: cmp w8,#0x220 -> B cave"))
+    edits.append(Edit(tab + 24 * 3 + 8, 2, 0xFFFFFFFF, "sel3 scalarIn 2 -> any"))
+    edits.append(Edit(fn[3] + 0x10, 0xF9401268, _b(fn[3] + 0x10, sel3_va),
+                      "sel3: ldr x8,[x19,#0x20] -> B cave"))
+    edits += _edit_u64(tab + 24 * 9, fn[9], sel9_va, "sel9 fn -> vsync cave")
+    return PatchResult(name, "applied", desc, anchor_va=tab, stage=3, edits=edits)
+
+
+# ------------------------------------------------- Skeuse p27: SEP-less AppleKeyStore
+# Skeuse's p27 "AppleKeyStore externalMethod shim": a self-contained cave that
+# answers the keystore selectors iOS 6 needs without ever touching the Secure
+# Enclave, so lockdownd/securityd/keybagd stop blocking on a SEP that has no
+# firmware. Verbatim from tools/patch_kernelcache_p28.py (Round 9, 35 words).
+#
+# The cave reads w1 = selector and x2 = IOExternalMethodArguments*, and:
+#   sel 0 / 1 / 22 -> return 0 (success no-op)
+#   sel 7          -> scalarOutput[0] = 4
+#   sel 17         -> scalarOutput[0] = 3   (lock state: no passcode, unlocked)
+#   sel 23         -> structureOutput = bag UUID, size 0x10
+#   anything else  -> kIOReturnBadArgument (0xe00002c2)
+# The arg-struct offsets (0x48 scalarOutput, 0x50 scalarOutputCount, 0x58
+# structureOutput, 0x60 structureOutputCount) are IOKit-ABI-stable across iOS 10,
+# and every branch in the cave is cave-relative, so the 35 words are fully
+# position-independent -- identical on the SE (n69) and our iPod (n102).
+_AKS_P27_CAVE = [
+    0x34000421, 0x7100043f, 0x540003e0, 0x7100583f, 0x540003a0, 0x71001c3f,
+    0x54000100, 0x7100443f, 0x54000100, 0x71005c3f, 0x540001a0, 0x52805840,
+    0x72bc0000, 0xd65f03c0, 0xd2800089, 0x14000002, 0xd2800069, 0xb9405048,
+    0x340001e8, 0xf9402448, 0xb40001a8, 0xf9000109, 0x1400000b, 0xb9406048,
+    0x7100411f, 0x54fffe43, 0xf9402c48, 0xb4fffe08, 0xd28a68a9, 0xf2ac20c9,
+    0xa9002509, 0x52800209, 0xb9006049, 0x52800000, 0xd65f03c0,
+]
+
+# AppleKeyStoreUserClient::externalMethod prologue (10 words, unique in our
+# kernel). The first six are the register saves, then the frame set-up and the
+# argument moves that make this function unmistakably externalMethod(this=x0,
+# selector=w1, args=x2, dispatch=x3, target=x4, ...): mov x24,x4 / x20,x3 /
+# x22,x2. The first three words match Skeuse's r21c STOCK for the same method on
+# the SE. We hook the very first word (w1/x2 are still live there).
+_AKS_EXTMETHOD_SIG = [
+    0xa9ba6ffc,   # stp x28, x27, [sp, #-0x60]!   <- hook site
+    0xa90167fa,   # stp x26, x25, [sp, #0x10]
+    0xa9025ff8,   # stp x24, x23, [sp, #0x20]
+    0xa90357f6,   # stp x22, x21, [sp, #0x30]
+    0xa9044ff4,   # stp x20, x19, [sp, #0x40]
+    0xa9057bfd,   # stp x29, x30, [sp, #0x50]
+    0x910143fd,   # add x29, sp, #0x50
+    0xd103c3ff,   # sub sp, sp, #0xf0
+    0xaa0403f8,   # mov x24, x4   (target)
+    0xaa0303f4,   # mov x20, x3   (dispatch)
+]
+
+
+def applekeystore_sepless(kc: KernelCache) -> PatchResult:
+    """Stage 3 (Skeuse p27): SEP-less AppleKeyStore externalMethod stand-in.
+
+    Our A8 AppleKeyStoreUserClient::externalMethod tail-calls the base
+    IOUserClient::externalMethod (no inline kIOReturnBadArgument epilogue like the
+    SE), so the hook goes at the function entry rather than at a return site. The
+    cave handles the six selectors iOS 6 needs and returns BadArgument for the
+    rest -- the real dispatch (and thus every SEP round-trip) is never reached,
+    which is exactly the SEP-less behaviour. The entry's register state (w1 =
+    selector, x2 = args) is what the cave expects.
+    """
+    name = "applekeystore_sepless"
+    desc = "SEP-less AppleKeyStore externalMethod stand-in (sel 0/1/7/17/22/23)"
+    hits = _find_sig(kc, _AKS_EXTMETHOD_SIG)
+    if len(hits) != 1:
+        return PatchResult(name, "not_found" if not hits else "located", desc, stage=3,
+                           note=f"{len(hits)} externalMethod prologue matches")
+    entry = hits[0]
+    cave = _cave_base(kc, "aks_sepless")
+    edits = _cave_fill(cave, _AKS_P27_CAVE, "aks_sepless cave")
+    edits.append(Edit(entry, _AKS_EXTMETHOD_SIG[0], _b(entry, cave),
+                      "externalMethod entry -> AKS SEP-less shim"))
+    return PatchResult(name, "applied", desc, anchor_va=entry, stage=3, edits=edits,
+                       note=f"entry {entry:#x} -> cave {cave:#x}")
+
+
 # Order matters only for display. Stage 3 entries are gated out of the default
 # apply() by KernelPatcher.apply(max_stage=...); scan() always reports them.
 ALL_PATCHES = (amfi_get_out_of_my_way, cs_enforcement_disable, root_mount_rw,
@@ -1079,7 +1429,9 @@ ALL_PATCHES = (amfi_get_out_of_my_way, cs_enforcement_disable, root_mount_rw,
                shared_region_map_bypass, cs_kill_bypass, load_machfile_resid,
                machfile_cs_hdr, pthread_t_offset, exec_fat_imgact,
                gettimeofday_compat, mmap_fourk,
-               hid_user_access, amfi_inherit_ipc_ports)
+               hid_user_access, amfi_inherit_ipc_ports,
+               iokit_mig_props_xml, apple0_exec_path, iosurface_smethods,
+               iomfb_compat, applekeystore_sepless)
 
 
 def scan(kc: KernelCache) -> list[PatchResult]:
