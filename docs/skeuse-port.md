@@ -94,7 +94,8 @@ camera (`AppleM2ScalerCSCDriver`/IOSurfaceAccelerator — A9 scaler), multitouch
 Wi-Fi multi-SSID, `IOAESAccelerator`, `AppleHDQGasGauge`, `AppleSPU`/`RTBuddy`
 firmware, `hw_jpeg`. These are the true long tail and belong *after* staging the
 iOS 6 userland, so each feature can be tested on the device (which is how Skeuse
-developed them). `arm64ul`, `fence`, `halt`, `vsync`, `absinthed_bb8`, `p34` are
+developed them). `arm64ul` is replaced by our smaller `chroot_shared_region` (see
+tools/a8gpu/README.md). `fence`, `halt`, `vsync`, `absinthed_bb8`, `p34` are
 later stability/boot-quieting passes.
 
 ## ipodtouch6-ios13 driver hax — n/a

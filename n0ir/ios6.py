@@ -270,7 +270,7 @@ class Live:
         return sorted(r for r in out if r != CACHE and not r.endswith(".tmp"))
 
     def push_helpers(self) -> None:
-        for name in ("n0ir_poke", "n0ir_stackshot"):
+        for name in ("n0ir_poke", "n0ir_stackshot", "n0ir_prof", "n0ir_gltest", "n0ir_ioreg", "n0ir_chroot"):
             path = os.path.join(self.helpers or "", name)
             if not os.path.isfile(path):
                 raise N0irError(f"no {path}; run tools/build_ios6_helpers.sh")

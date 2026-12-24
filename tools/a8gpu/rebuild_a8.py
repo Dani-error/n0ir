@@ -45,6 +45,9 @@ assert len(OLD_IOACCEL) == len(NEW_IOACCEL) == 71
 
 PATH_REWRITES = [
     (OLD_IOACCEL, NEW_IOACCEL),
+    # iOS 6 has its own GPUSupport in the shared cache, and it asks the iOS 10 kernel for iOS 6 sizes
+    (b"/System/Library/PrivateFrameworks/GPUSupport.framework/libGPUSupportMercury.dylib",
+     b"/System/Library/PrivateFrameworks/GPUSupport.framework/libGPUSupportMercur1.dylib"),
     (b"/System/Library/Frameworks/OpenGLES.framework/OpenGLES",
      b"/System/Library/Frameworks/OpenGLE1.framework/OpenGLE1"),
     (b"/System/Library/Frameworks/OpenGLES.framework/GLEngine.bundle/GLEngine",
@@ -71,6 +74,8 @@ GLES10_TARGETS = [
 ]
 
 TARGETS = [
+    ("/System/Library/PrivateFrameworks/GPUSupport.framework/libGPUSupportMercury.dylib",
+     _OUT+"/System/Library/PrivateFrameworks/GPUSupport.framework/libGPUSupportMercur1.dylib"),
     ("/System/Library/Extensions/AGXGLDriver.bundle/AGXGLDriver",
      _OUT+"/System/Library/Extensions/AGXGLDriver.bundle/AGXGLDriver"),
     ("/System/Library/PrivateFrameworks/AGXCompilerConnection.framework/AGXCompilerConnection",

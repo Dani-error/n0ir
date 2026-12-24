@@ -1554,6 +1554,42 @@ def sandbox_seatbelt(kc: KernelCache) -> PatchResult:
                        edits=[Edit(bl, kc.u32(bl), 0xD2800000, "bl -> mov x0,#0")])
 
 
+def chroot_shared_region(kc: KernelCache) -> PatchResult:
+    """Stage 3: let a chrooted process map a shared cache from any volume.
+
+    The A8 GL driver needs Apple's shader compiler, which only exists as arm64. It runs
+    in a chroot on the data partition with iOS 10's own dyld and arm64 shared cache, but
+    shared_region_map_and_slide_np refuses that twice:
+
+        ldr  x8, [x8, #0x18]    ; p->p_fd->fd_rdir
+        cbnz x8, fail           ; chrooted -> EINVAL                    -> NOP
+        ...
+        cmp  x9, x8             ; vp->v_mount vs rootvnode->v_mount
+        b.eq ok                 ; otherwise EPERM                       -> B ok
+
+    Shared regions are already kept per root directory and per CPU type, so the iOS 6
+    region is never shared with the chroot. Skeuse's `arm64ul` group patches the second
+    check only (it does not use a chroot).
+    """
+    name = "chroot_shared_region"
+    desc = "allow a chrooted process to map a shared cache from any volume (arm64 helpers)"
+    hits = [va for va in _find_sig(kc, [0xF9408668, 0xF9400D08])
+            if kc.u32(va + 8) & 0xFF00001F == 0xB5000008
+            and kc.u32(va + 0x20) == 0xEB08013F and kc.u32(va + 0x24) & 0xFF00001F == 0x54000000]
+    if not hits:
+        return PatchResult(name, "not_found", desc, stage=3)
+    if len(hits) > 1:
+        return PatchResult(name, "located", desc, stage=3, note="ambiguous signature")
+    root, vol = hits[0] + 8, hits[0] + 0x24
+    beq = kc.u32(vol)
+    off = (beq >> 5) & 0x7FFFF
+    if off & 0x40000:
+        return PatchResult(name, "located", desc, anchor_va=vol, stage=3, note="unexpected backward branch")
+    return PatchResult(name, "applied", desc, anchor_va=root, stage=3,
+                       edits=[Edit(root, kc.u32(root), 0xD503201F, "cbnz fd_rdir -> NOP"),
+                              Edit(vol, beq, 0x14000000 | off, "b.eq -> B (any volume)")])
+
+
 # Order matters only for display. Stage 3 entries are gated out of the default
 # apply() by KernelPatcher.apply(max_stage=...); scan() always reports them.
 ALL_PATCHES = (amfi_get_out_of_my_way, cs_enforcement_disable, root_mount_rw,
@@ -1566,7 +1602,7 @@ ALL_PATCHES = (amfi_get_out_of_my_way, cs_enforcement_disable, root_mount_rw,
                hid_user_access, hid_event_format, amfi_inherit_ipc_ports,
                iokit_mig_props_xml, apple0_exec_path, iosurface_smethods,
                iomfb_compat, applekeystore_sepless, iomfb_scanout,
-               sandbox_seatbelt)
+               sandbox_seatbelt, chroot_shared_region)
 
 
 def scan(kc: KernelCache) -> list[PatchResult]:

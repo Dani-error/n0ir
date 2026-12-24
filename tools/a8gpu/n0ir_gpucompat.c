@@ -308,3 +308,54 @@ long gpumReadTextureData(void *ctx, void *tex, void *dst, void *a, void *b, void
     N0IR_MARK_ONCE("gpumReadTextureData(readback)");
     return 0;
 }
+
+/* ---- Shader compiler bridge ----
+ * AGXCompilerConnection sends { architecture, state, bitcode } to com.apple.AGXCompilerService (arm64),
+ * which iOS 6 cannot start. Only its send call is rebound here: the same request goes to
+ * tools/a8gpu/agx_compilerd.c over a Unix socket and the answer comes back as the { error, reply }
+ * dictionary the driver expects. On any failure the driver gets the usual "connection invalid" error. */
+#define AGXC_SOCK "/private/var/n0ir64/run/agx.sock"
+#define AGXC_MAGIC 0x43584741u
+#define AGXC_MAX (32u << 20)
+extern int socket(int, int, int), connect(int, const void *, unsigned), close(int), setsockopt(int, int, int, const void *, unsigned);
+extern int *__error(void);
+extern long read(int, void *, unsigned long), write(int, const void *, unsigned long);
+extern const void *xpc_dictionary_get_data(void *, const char *, size_t *);
+extern uint64_t xpc_dictionary_get_uint64(void *, const char *);
+extern void *xpc_dictionary_create(const char *const *, void *const *, size_t), *xpc_retain(void *);
+extern void xpc_dictionary_set_bool(void *, const char *, bool), xpc_dictionary_set_data(void *, const char *, const void *, size_t);
+extern const char _xpc_error_connection_invalid[];
+
+static int agxc_all(int fd, void *buf, size_t n, int out) {
+    for (char *p = buf; n;) {
+        long r = out ? write(fd, p, n) : read(fd, p, n);
+        if (r < 0 && *__error() == 4 /* EINTR */) continue;
+        if (r <= 0) return -1;
+        p += r; n -= (size_t)r;
+    }
+    return 0;
+}
+
+void *xpc_connection_send_message_with_reply_sync(void *conn, void *msg) {
+    (void)conn;
+    struct { uint8_t len, family; char path[104]; } a = { sizeof a, 1 /* AF_UNIX */, AGXC_SOCK };
+    size_t sn = 0, cn = 0;
+    const void *state = xpc_dictionary_get_data(msg, "state", &sn), *code = xpc_dictionary_get_data(msg, "bitcode", &cn);
+    void *reply = (void *)0, *data = (void *)0;
+    int fd = socket(1, 1 /* SOCK_STREAM */, 0), one = 1;
+    if (fd >= 0 && sn <= AGXC_MAX && cn <= AGXC_MAX) {
+        uint32_t q[4] = { AGXC_MAGIC, (uint32_t)xpc_dictionary_get_uint64(msg, "architecture"), state ? sn : 0, code ? cn : 0 }, r[3];
+        setsockopt(fd, 0xffff, 0x1022 /* SO_NOSIGPIPE */, &one, sizeof one);
+        if (!connect(fd, &a, sizeof a) && !agxc_all(fd, q, sizeof q, 1) && !agxc_all(fd, (void *)state, q[2], 1)
+            && !agxc_all(fd, (void *)code, q[3], 1) && !agxc_all(fd, r, sizeof r, 0) && r[0] == AGXC_MAGIC
+            && r[2] <= AGXC_MAX && (data = malloc(r[2] + 1)) && !agxc_all(fd, data, r[2], 0)
+            && (reply = xpc_dictionary_create((void *)0, (void *)0, 0))) {
+            xpc_dictionary_set_bool(reply, "error", r[1] != 0);
+            xpc_dictionary_set_data(reply, "reply", data, r[2]);
+        }
+    }
+    if (data) free(data);
+    if (fd >= 0) close(fd);
+    N0IR_MARK_ONCE(reply ? "compiler-bridge ok" : "compiler-bridge FAILED");
+    return reply ? reply : xpc_retain((void *)_xpc_error_connection_invalid);
+}

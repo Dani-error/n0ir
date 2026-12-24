@@ -11,13 +11,13 @@ host kernel is based on, and which natively drives this A8) back under iOS 6, th
 same approach Skeuse uses for the A9 iPhone SE. These tools are adapted from
 Skeuse (GPL-2.0; `KiwiOnGit`), retargeted from A9 to A8.
 
-> **Status (honest).** The full rebound GL stack **loads** into iOS 6's render
-> server: after flipping the cache + fixing the redirector version, `backboardd`
-> and `SpringBoard` are stable with no missing symbols and no load crash. GPU
-> **compositing is not yet confirmed** — the screen is still black and no AGX
-> activity is visible in `dmesg`, so the GL render path may not be engaging, or
-> the composited surface still is not scanned out. Verified on an iPod7,1 over
-> SSH; "boots to SpringBoard" is from `launchctl` PIDs + logs, not a lit UI.
+> **Status (honest).** `n0ir_gltest` creates a working GL ES 2.0 context on the
+> iPod under iOS 6 (`Apple A8 GPU`, driver 95.58) and allocates textures. The
+> driver then refuses every framebuffer, because validating one builds small GPU
+> programs and the shader compiler service is missing (see below). **Nothing has
+> been drawn by the GPU yet**, and the UI still uses software rendering. The
+> compiler daemon is written but needs the `chroot_shared_region` kernel patch,
+> which had not been booted when this was written.
 
 ## Why A8 differs from A9 (the useful part)
 
@@ -28,11 +28,22 @@ A9, which went GL-on-Metal via `AppleMetalGLRenderer` + a precompiled
 `default.metallib`. So `AGXMetalA8` / `Metal` are **not** needed for compositing
 and are excluded from the pushed tree.
 
-One hard dependency remains (the "M2" question): runtime GL-shader compilation
-goes `AGXCompilerConnection` (armv7s) → XPC → `AGXCompilerService.xpc` (**arm64**)
-→ `AGXCompilerCore` (arm64). If iOS 6's CoreAnimation compiles shaders at
-runtime, the arm64 compiler bridge is required; if its shader set is fixed /
-cacheable, it may not be. Unresolved until the GL path is confirmed engaging.
+### The shader compiler ("M2": yes, it is required)
+
+`AGXCompilerConnection` (armv7s) sends `{architecture, state, bitcode}` over XPC to
+`AGXCompilerService.xpc`, which only exists as **arm64**. Even
+`glCheckFramebufferStatus` needs it: without it the answer is always `0x8cdd`.
+iOS 6 cannot start that service, so:
+
+- `n0ir_gpucompat.c` replaces the one XPC send call with a Unix socket request;
+- `agx_compilerd.c` (arm64) answers it with Apple's own `AGXCompilerCore`;
+- the daemon runs under `tools/n0ir_chroot.c` in `/private/var/n0ir64`, which holds
+  iOS 10.2.1's arm64 `dyld`, `dyld_shared_cache_arm64` (811 MB) and
+  `AGXCompilerCore.framework`. arm64 code runs fine next to iOS 6 on this kernel,
+  but the kernel refuses to map a shared cache for a chrooted process or from
+  another volume. The `chroot_shared_region` patch lifts both checks. Of Skeuse's
+  four `arm64ul` sites, the commpage and dylinker ones are not needed here; the AMFI
+  one looks covered by `amfi_get_out_of_my_way`.
 
 ## Coexistence renaming
 
@@ -51,36 +62,12 @@ Inputs (never committed — Apple binaries; see repo `.gitignore` / `AI_POLICY.m
 - `N0IR_GPU_OUT` — staging rootfs the rebuilt dylibs land in (`…/se_hardware`)
 
 ```sh
-export N0IR_DSC10=work/dsc10/dyld_shared_cache_armv7s
-export N0IR_GPU_OUT=work/a8gpu/se_hardware
-
-# 1. extract raw armv7s GL-stack Mach-Os from the iOS 10 cache
-python3 -I tools/a8gpu/extract_a8gpu.py
-
-# 2. reconstruct LC_DYLD_INFO (rebase/bind/export), 4KB-align, rename-to-coexist,
-#    and rebind iOS 10 symbols onto the compat shim. Emits UNSIGNED dylibs.
-python3 -I tools/a8gpu/rebuild_a8.py            # the GL sub-dylibs + AGX/IOAccel
-python3 -I tools/a8gpu/rebuild_a8.py --gles10   # (target subset switch; see file)
-
-# 3. add the compat LC_LOAD_DYLIB + rebind the named symbols (run LAST — it is what
-#    inserts the compat ordinal the rebuild's rebind refers to), then codesign ONCE.
-#    (link_se_gpu_compat.patch_binary is invoked from the rebuild driver.)
-
-# 4. build the compat shim libn0irGPUCompat.dylib (22 iOS-10 symbols + 4 A8 extras
-#    + an aligned _CFRuntimeCreateInstance override IOAccelerator needs):
-xcrun clang -arch armv7s -dynamiclib -mios-version-min=6.0 \
-    -install_name /usr/lib/libn0irGPUCompat.dylib \
-    -o "$N0IR_GPU_OUT/usr/lib/libn0irGPUCompat.dylib" tools/a8gpu/n0ir_gpucompat.c
-codesign -f -s - "$N0IR_GPU_OUT/usr/lib/libn0irGPUCompat.dylib"
-
-# 5. build the OpenGLES redirector (re-exports OpenGLE1; compat_version 1.0.0)
-bash tools/a8gpu/build_redirector.sh
-
-# 6. pack an UNCOMPRESSED tar (device /bin/tar has no gzip) and push:
-( cd "$N0IR_GPU_OUT" && tar cf work/a8gpu/a8gpu_tree.tar . )
-N0IR_GPU_TAR=work/a8gpu/a8gpu_tree.tar bash tools/a8gpu/ios6_gpu_push.sh
-# then set backboardd env + tethered-reboot (see below).
+python3 tools/a8gpu/build_stack.py <dyld_shared_cache_armv7s> <new out dir>  # extract, bind, rebuild, pack, sign
+tools/a8gpu/build_shim.sh <out dir>      # libn0irGPUCompat.dylib + agx_compilerd
+bash tools/a8gpu/build_redirector.sh     # OpenGLES redirector (re-exports OpenGLE1)
 ```
+
+Test without touching the UI: `n0ir_gltest 6` (add `t` to log every IOKit call).
 
 ## Device wiring (`ios6_gpu_push.sh`)
 
@@ -103,6 +90,13 @@ revertible (flip `6→E`, restore the plists).
 
 ## Gotchas already paid for
 
+- **Address space.** Straight from the cache each library reserves up to 425 MB, so
+  `dlopen` fails with "out of address space" and no context is created.
+  `compact_gpu_dylib.py` packs them (about 2 GB down to 4.4 MB).
+- **Use iOS 10's GPUSupport.** With iOS 6's own `libGPUSupportMercury` the driver
+  passes the wrong struct sizes (`AGXDevice outputCount mismatch 0x160 0x258`). Ours
+  is renamed `libGPUSupportMercur1`.
+- **Commpage.** iOS 10 code reads it at `0xffff4000`; our kernel maps `0xffff1000`.
 - **Redirector version.** QuartzCore requires OpenGLES compat ≥ 1.0.0; an `ld`
   redirector defaults to 0.0.0 and makes backboardd crash-loop in dyld
   (`Incompatible library version … OpenGLES provides 0.0.0`). Stamp
@@ -121,6 +115,10 @@ revertible (flip `6→E`, restore the plists).
 | `extract_a8gpu.py`      | Skeuse (GPL-2.0), A8-adapted | raw armv7s Mach-O extraction from the iOS 10 cache |
 | `rebuild_a8.py`         | Skeuse (GPL-2.0), A8-adapted | rebuild LC_DYLD_INFO, align, rename, rebind |
 | `link_se_gpu_compat.py` | Skeuse (GPL-2.0), A8-adapted | bind-stream rewrite + compat LC_LOAD_DYLIB |
+| `compact_gpu_dylib.py`  | Skeuse, A8-adapted | pack segments to save address space |
+| `build_stack.py`        | n0ir | runs the whole library build |
+| `build_shim.sh`         | n0ir | builds the shim and the compiler daemon |
+| `agx_compilerd.c`       | n0ir | arm64 shader compiler daemon |
 | `n0ir_gpucompat.c`      | Skeuse (GPL-2.0), A8-adapted | `libn0irGPUCompat.dylib` shim source |
 | `build_redirector.sh`   | n0ir | OpenGLES→OpenGLE1 redirector (compat 1.0.0) |
 | `find_opengles_lcid.py` | n0ir | compute the cache LC_ID flip offsets |

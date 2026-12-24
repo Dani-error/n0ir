@@ -131,6 +131,7 @@ class TestLive(Tmp):
         self.file("tree/" + ios6.CACHE, b"")
         self.file("h/n0ir_poke", b"p")
         self.file("h/n0ir_stackshot", b"s")
+        self.file("h/n0ir_prof", b"r")
         dev = Device({"/" + ios6.CACHE: cache, "/etc/a": b"old"})
         long_old, long_new = b"L" * 70, b"M" * 70
         recipe = {ios6.CACHE: (100, [edit(2, b"AA", b"xx"), edit(10, long_old, long_new)])}
@@ -186,6 +187,18 @@ class TestMisc(unittest.TestCase):
     def test_sandbox_patch_needs_the_call(self):
         r = patches.sandbox_seatbelt(self._kernel(
             patches._SANDBOX_SEATBELT_SIG + [0xD503201F, 0xAA0003F3, 0x37F801F3]))
+        self.assertEqual(r.status, "not_found")
+
+    CHROOT = [0xF9408668, 0xF9400D08, 0xB50015E8, 0xA9095BF4, 0xB0000D28,
+              0xF9405D08, 0xF9406EA9, 0xF9406D08, 0xEB08013F, 0x54000140]
+
+    def test_chroot_shared_region_edits_both_checks(self):
+        r = patches.chroot_shared_region(self._kernel([0xD503201F] + self.CHROOT))
+        self.assertEqual([(e.va, e.new) for e in r.edits],
+                         [(0xFFFFFFF00600000C, 0xD503201F), (0xFFFFFFF006000028, 0x1400000A)])
+
+    def test_chroot_shared_region_needs_the_volume_check(self):
+        r = patches.chroot_shared_region(self._kernel(self.CHROOT[:-1] + [0xD503201F]))
         self.assertEqual(r.status, "not_found")
 
 

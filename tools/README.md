@@ -59,6 +59,10 @@ gtar -cf - -C <src> . | ssh root@device "untar /mnt/iOS6"
 | `build_ios6_helpers.sh` | builds the armv7 helpers below into `work/ios6_helpers` |
 | `n0ir_poke.c` | read (`-r`) or checked in-place write of file bytes |
 | `n0ir_stackshot.c` | thread stacks of a running process |
+| `n0ir_prof.c` | sampling profiler: stacks of running threads only |
+| `n0ir_gltest.c` | off-screen test of the A8 GPU stack, in its own process |
+| `n0ir_ioreg.c` | print IORegistry entries of a class |
+| `n0ir_chroot.c` | run a program with another root (arm64 helpers) |
 | `n0ir_frametrace.c` | injected into backboardd: swap counts and saved frames |
 | `n0ir_crashlog.c` | injected into SpringBoard: registers and stack on a crash |
 | `build_ios6_overlay.py`, `push_ios6_overlay.sh` | USB and SSH overlay for a new flash |

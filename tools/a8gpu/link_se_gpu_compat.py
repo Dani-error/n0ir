@@ -54,8 +54,7 @@ COMPAT_SYMS = {
     b"_os_log_type_enabled",
     b"__os_trace_with_buffer",
     b"_fscache_maps_async",
-    b"_gpumReadTextureData",
-    b"_gpusGenerateCrashLog",
+    b"_xpc_connection_send_message_with_reply_sync",
 }
 
 def read_uleb(buf, pos):
