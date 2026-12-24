@@ -527,3 +527,55 @@ via a shell wrapper + `DYLD_INSERT_LIBRARIES` (library validation is off), and d
 version, AMFI-blocked, kept for reference). Push binaries with `cat` over SSH
 (scp/sftp are unavailable on the overlay sshd). Symbolicate offline:
 `addr − image_load = file offset`, resolved against the shared cache / main binary.
+
+## Dec 24 (evening) — root cause of the black screen: installd wedged in the Sandbox kext
+
+After the N102AP fix SpringBoard drives the display but parks at a black screen. Full
+causal chain, traced with the injected-dylib stack dumper (tools/n0ir_selfstacks.c):
+
+- **SpringBoard** main thread is deterministically blocked in a synchronous
+  LaunchServices (MobileCoreServices) `mach_msg` during its first CA transaction —
+  not idle, a real nested block. (The recurring `*** failed to connect to lockdown`
+  is a non-fatal red herring: lockdownd's own stack is a healthy idle CFRunLoop.)
+- It waits on **lsd** (LaunchServices daemon), whose log is stuck at
+  `LaunchServices: Seeding database`. lsd's main thread cvwaits on a worker thread
+  that is blocked in a `mach_msg` to installd.
+- **installd** (pid 33) is **wedged in an uninterruptible kernel wait** — it survives
+  `kill -9` (pid never changes) and `launchctl stop`. Its log stops right after
+  `__install_sandbox_container_map_block_invoke_0: Set container path for signing id
+  com.apple.weather`.
+
+**Exact wedge:** `installd` calls the imported
+`sandbox_set_container_path_for_signing_id()` (libsystem_sandbox) right after that log
+line (the next thing it would log is `Failed to set container path…`, which never
+appears). That function does `__mac_syscall("Sandbox", …)` into the iOS 10.2.1
+Sandbox.kext, which hangs uninterruptibly on the iOS 6 request — the same
+iOS-6-blob-rejected-by-the-iOS-10-kext class Skeuse stubbed for `sandbox_init*` /
+`_sandbox_check`, but a sibling function they did not need to stub. The two apps are
+the `container-required` system apps Weather and WebViewService (cf. Skeuse p30).
+
+**Fix (applied live; no DFU to apply, DFU to test):** stub
+`sandbox_set_container_path_for_signing_id` in `dyld_shared_cache_armv7s` to
+`movs r0,#0; bx lr` (`00 20 70 47`), exactly like Skeuse's sandbox stubs. Located by
+parsing libsystem_sandbox's export trie (verified: the parser reproduces Skeuse's
+`_sandbox_check` 0x939b1f0, `_sandbox_init` 0x939b1dc, `_sandbox_init_with_parameters`
+0x939af04). Our function is at **cache file offset 0x939b334** (runtime 0x3939b334).
+Container-required apps won't have their container path registered, so they may not
+launch cleanly later, but boot-to-home-screen is unaffected (they aren't launched at
+boot). The flash-source `adapted/…/dyld_shared_cache_armv7s` is patched to match.
+
+Applied with **tools/n0ir_poke.c** — a tiny armv7 open/lseek/pwrite byte-patcher with
+an expect-guard (the device busybox has no dd/xxd/python). Built like the dumper
+(xcrun clang -target armv7-apple-ios6.0 against the extended libSystem_armv7 .tbd),
+pushed with cat-over-ssh, at /var/root/n0ir_poke. Command:
+`n0ir_poke <cache> 0x939b334 00207047 80b56f46`.
+
+**Also applied (live):** lockdownd hacktivation — `/usr/libexec/lockdownd` @0x1aeae
+`02 46` → `01 22` (should_hactivate forced; stock backup `lockdownd.pre_hact`). This
+is the activation bypass; it was correct but is *not* the current blocker (the wedge
+is before any activation check). A re-flash restores stock lockdownd, so re-apply.
+
+Pending: DFU boot to test — expect installd to complete its reconcile, lsd to finish
+seeding, and SpringBoard to present (home screen, or the Setup assistant, since
+hacktivated). lsd/installd still carry the stack-dumper wrapper to catch a further
+wedge; SpringBoard runs clean.
