@@ -30,6 +30,38 @@
 #include <stddef.h>
 #include <stdbool.h>
 
+/* ---- Optional GL-engagement trace (build with -DN0IR_GPU_TRACE) --------------
+ * Writes one line per tag, per process, the FIRST time the GL stack calls that
+ * shim symbol, to the process's stderr (backboardd -> bb.log, SpringBoard ->
+ * sb.log via the launchd wrappers), prefixed "[n0ir-gl]". Lets us
+ * see how far the render path gets: ctor only = stack merely mapped;
+ * +mg/cfruntime = IOAccelerator/driver initializing; +iosurface/kdebug =
+ * surfaces created + GPU work submitted (rendering); +gpucrash = GPU faulted.
+ * Compiles to nothing in the default (committed) build. */
+#ifdef N0IR_GPU_TRACE
+/* Write to STDERR (fd 2), never open() a file: a sandboxed daemon like backboardd
+ * is hard-killed by its sandbox if it opens a path under /var/mobile/Library/Logs.
+ * The launchd wrappers already redirect fd 2 -> …/Logs/bb.log (backboardd) and
+ * …/Logs/sb.log (SpringBoard), so markers land there with no new file open. */
+extern long write(int, const void *, unsigned long);
+extern const char *getprogname(void);
+static void n0ir_mark(const char *tag) {
+    const char *p = getprogname(); if (!p) p = "?";
+    char b[160]; int n = 0;
+    const char pre[] = "[n0ir-gl] ";
+    for (const char *s = pre; *s; s++) b[n++] = *s;
+    for (const char *s = tag; *s && n < 80; s++) b[n++] = *s;
+    b[n++] = ' ';
+    for (const char *s = p; *s && n < 150; s++) b[n++] = *s;
+    b[n++] = '\n';
+    write(2, b, (unsigned long)n);
+}
+#define N0IR_MARK_ONCE(tag) do { static int _m = 0; \
+    if (__sync_bool_compare_and_swap(&_m, 0, 1)) n0ir_mark(tag); } while (0)
+#else
+#define N0IR_MARK_ONCE(tag) ((void)0)
+#endif
+
 /* ---- External iOS 6.1.4 symbols resolved dynamically at runtime ---- */
 extern void *dispatch_queue_create(const char *label, void *attr);
 extern void dispatch_set_target_queue(void *object, void *queue);
@@ -49,11 +81,13 @@ uint64_t _os_activity_current = 0;
 bool os_log_type_enabled(void *oslog, uint8_t type) {
     (void)oslog;
     (void)type;
+    N0IR_MARK_ONCE("os_log_type_enabled");
     return false;
 }
 
 void _os_log_impl(void *dso, void *log, uint8_t type, const char *format, uint8_t *buf, uint32_t size) {
     (void)dso; (void)log; (void)type; (void)format; (void)buf; (void)size;
+    N0IR_MARK_ONCE("os_log_impl");
 }
 
 void *_os_activity_create(void *dso, const char *description, void *activity, uint32_t flags) {
@@ -76,6 +110,7 @@ uint64_t kdebug_trace_string(uint32_t debugid, uint64_t str_id, const char *str)
 
 int kdebug_trace(uint32_t code, uintptr_t a1, uintptr_t a2, uintptr_t a3, uintptr_t a4) {
     (void)code; (void)a1; (void)a2; (void)a3; (void)a4;
+    N0IR_MARK_ONCE("kdebug_trace(gpu-submit)");
     return 0;
 }
 
@@ -97,6 +132,7 @@ void *__NSDictionary0__ = (void *)0;
 __attribute__((constructor))
 static void skeuse_compat_init(void) {
     if (!__NSDictionary0__) {
+    N0IR_MARK_ONCE("ctor(stack-mapped)");
         __NSDictionary0__ = CFDictionaryCreate((void *)0, (const void **)0, (const void **)0,
                                                0, (const void *)0, (const void *)0);
     }
@@ -125,6 +161,7 @@ void *dispatch_pthread_root_queue_copy_current(void) {
 /* ---- 5. MobileGestalt MGGetBoolAnswer ---- */
 bool MGGetBoolAnswer(void *property) {
     if (!property) return false;
+    N0IR_MARK_ONCE("MGGetBoolAnswer");
     void *ans = MGCopyAnswer(property);
     if (!ans) return false;
     bool res = false;
@@ -138,6 +175,7 @@ bool MGGetBoolAnswer(void *property) {
 /* ---- 6. IOSurface & CoreFSCache iOS 10+ helpers ---- */
 bool IOSurfaceAllowsPixelSizeCasting(void *surface) {
     (void)surface;
+    N0IR_MARK_ONCE("IOSurfaceAllowsPixelSizeCasting");
     return false;
 }
 
@@ -214,6 +252,7 @@ static void init_aligned_cf_alloc(void) {
 }
 
 void *_CFRuntimeCreateInstance(void *allocator, unsigned long typeID, long extraBytes, unsigned char *category) {
+    N0IR_MARK_ONCE("CFRuntimeCreateInstance(IOAccel-init)");
     pthread_once(&g_cf_alloc_once, init_aligned_cf_alloc);
     if (!g_real_CFRuntimeCreateInstance) return (void *)0;
     void *use_alloc = g_aligned_cf_alloc ? g_aligned_cf_alloc : allocator;
@@ -238,6 +277,7 @@ size_t __strlcat_chk(char *dst, const char *src, size_t len, size_t dstlen) {
 
 typedef struct { float sinval; float cosval; } skeuse_sincosf_t;
 skeuse_sincosf_t __sincosf_stret(float x) {
+    N0IR_MARK_ONCE("sincosf(render-math)");
     skeuse_sincosf_t r;
     r.sinval = sinf(x);
     r.cosval = cosf(x);
@@ -249,6 +289,7 @@ skeuse_sincosf_t __sincosf_stret(float x) {
 void _os_trace_with_buffer(void *dso, const char *fmt, uint8_t type,
                            const void *buf, uint32_t sz, void *x) {
     (void)dso; (void)fmt; (void)type; (void)buf; (void)sz; (void)x;
+    N0IR_MARK_ONCE("os_trace_with_buffer");
 }
 /* CoreFSCache async maps (iOS10) -> stub success-with-no-data */
 int fscache_maps_async(void *cache, void *cb, void *ctx) {
@@ -256,12 +297,14 @@ int fscache_maps_async(void *cache, void *cb, void *ctx) {
     return 0;
 }
 /* GPU crash-log generator (GPUSupport) -> no-op */
-void gpusGenerateCrashLog(void *a, void *b) { (void)a; (void)b; }
+void gpusGenerateCrashLog(void *a, void *b) { (void)a; (void)b;
+    N0IR_MARK_ONCE("gpusGenerateCrashLog(GPU-FAULT)"); }
 /* GPU texture readback (GPUSupport). Not on the CA composite path (readback only).
  * Stub returns 0 (no data) and sets an observable flag so P3 can detect if it IS hit. */
 volatile int n0ir_gpumread_hit = 0;
 long gpumReadTextureData(void *ctx, void *tex, void *dst, void *a, void *b, void *c) {
     (void)ctx; (void)tex; (void)dst; (void)a; (void)b; (void)c;
     n0ir_gpumread_hit = 1;
+    N0IR_MARK_ONCE("gpumReadTextureData(readback)");
     return 0;
 }
