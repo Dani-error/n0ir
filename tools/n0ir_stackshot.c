@@ -8,8 +8,9 @@
  * (from its dyld_all_image_infos, read with vm_read_overwrite) so the raw PCs can
  * be symbolicated offline against the shared cache and the main binary.
  *
- * Built -arch armv7 against a minimal libSystem .tbd (see build_stackshot.sh);
- * runs as root with AMFI disabled. No libc beyond write(); all formatting here.
+ * Built -arch armv7 -marm against a minimal libSystem .tbd, linked with -e _main and
+ * signed with task_for_pid-allow; runs as root with AMFI disabled. Also walks each
+ * thread's r7 frame chain ("bt:") and lists every image. No libc beyond write(); all formatting here.
  *
  * usage:  n0ir_stackshot <pid>
  */
@@ -24,7 +25,7 @@ extern int  task_for_pid(u32 target, int pid, u32 *t);
 extern int  task_threads(u32 task, u32 **list, u32 *count);
 extern int  thread_get_state(u32 thr, int flavor, u32 *state, u32 *count);
 extern int  task_info(u32 task, int flavor, u32 *info, u32 *count);
-extern int  vm_read_overwrite(u32 task, u64 addr, u64 size, u32 *data, u64 *outsz);
+extern int  vm_read_overwrite(u32 task, u32 addr, u32 size, void *data, u32 *outsz);
 extern int  vm_deallocate(u32 task, u32 addr, u32 size);
 extern long write(int fd, const void *buf, ulong n);
 extern ulong strlen(const char *s);
@@ -51,8 +52,7 @@ static int parse_pid(const char *s){
     int v=0; for(int i=0;s[i];i++){ if(s[i]<'0'||s[i]>'9') break; v=v*10+(s[i]-'0'); } return v;
 }
 
-int amain(int argc, char **argv);
-int amain(int argc, char **argv)
+int main(int argc, char **argv)
 {
     if (argc < 2){ sput("usage: n0ir_stackshot <pid>\n"); return 2; }
     int pid = parse_pid(argv[1]);
@@ -77,19 +77,19 @@ int amain(int argc, char **argv)
          ... later: u32 dyldImageLoadAddress (offset 0x1c on v<=14).
        We read the first ~64 bytes and the first few infoArray entries.          */
     if (aii){
-        u32 hdr[16]; u64 got=0;
-        if (vm_read_overwrite(task, aii, sizeof hdr, hdr, &got) == 0){
+        u32 hdr[16]; u32 got=0;
+        if (vm_read_overwrite(task, (u32)aii, sizeof hdr, hdr, &got) == 0){
             u32 ver = hdr[0], cnt = hdr[1], arr = hdr[2];
             sput("  dyld_aii ver="); sdec(ver); sput(" infoCount="); sdec(cnt);
             sput(" infoArray="); sx8(arr); sput(" dyldLoad~="); sx8(hdr[7]); sput("\n");
-            u32 show = cnt; if (show > 6) show = 6;
+            u32 show = cnt;
             for (u32 i=0;i<show;i++){
-                u32 ent[3]; u64 g2=0;
-                if (vm_read_overwrite(task, (u64)arr + (u64)i*12, sizeof ent, ent, &g2)) break;
+                u32 ent[3]; u32 g2=0;
+                if (vm_read_overwrite(task, arr + i*12, sizeof ent, ent, &g2)) break;
                 /* read up to 80 bytes of the path */
-                char path[81]; u64 g3=0; path[0]=0;
-                if (vm_read_overwrite(task, (u64)ent[1], 80, (u32*)path, &g3)==0){ path[80]=0; }
-                sput("  img["); sdec(i); sput("] load="); sx8(ent[0]); sput(" path=");
+                char path[81]; u32 g3=0; path[0]=0;
+                if (vm_read_overwrite(task, ent[1], 80, (u32*)path, &g3)==0){ path[80]=0; }
+                sput(" img load="); sx8(ent[0]); sput(" slide=00000000 ");
                 sput(path[0]?path:"?"); sput("\n");
             }
         } else {
@@ -111,6 +111,17 @@ int amain(int argc, char **argv)
         sput(" sp="); sx8(st[13]);
         sput(" r7="); sx8(st[7]);
         sput(" cpsr="); sx8(st[16]);
+        sput("\n");
+        sput("  bt: "); sx8(st[15]); sput(" "); sx8(st[14]);
+        u32 fp = st[7];
+        for (int d=0; d<40 && fp && !(fp&3); d++){
+            u32 fr[2]; u32 g=0;
+            if (vm_read_overwrite(task, fp, 8, fr, &g)) break;
+            if (!fr[1]) break;
+            sput(" "); sx8(fr[1]);
+            if (fr[0] <= fp) break;
+            fp = fr[0];
+        }
         sput("\n");
     }
     return 0;

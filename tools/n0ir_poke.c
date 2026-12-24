@@ -10,6 +10,20 @@ static int hx(char c){ if(c>='0'&&c<='9')return c-'0'; if(c>='a'&&c<='f')return 
 static long long parsehex(const char*s){ long long v=0; if(s[0]=='0'&&(s[1]=='x'||s[1]=='X'))s+=2; for(;*s;s++){ int d=hx(*s); if(d<0)break; v=v*16+d; } return v; }
 int main(int argc,char**argv){
   char msg[300];
+  /* n0ir_poke -r <file> <hexoff:hexlen>... : print each span as one hex line, read-only */
+  if(argc>=4 && argv[1][0]=='-' && argv[1][1]=='r'){
+    int rf=open(argv[2],0); if(rf<0){ write(2,"open failed\n",12); return 1; }
+    for(int a=3;a<argc;a++){
+      const char*c=argv[a]; while(*c&&*c!=':')c++; if(!*c) return 2;
+      long long o=parsehex(argv[a]), left=parsehex(c+1);
+      if(lseek(rf,o,0)!=o){ write(2,"lseek failed\n",13); return 1; }
+      while(left>0){ unsigned char d[64]; long n=read(rf,d,left>64?64:(unsigned long)left); if(n<=0) return 1;
+        char h[128]; for(long i=0;i<n;i++){ h[2*i]="0123456789abcdef"[d[i]>>4]; h[2*i+1]="0123456789abcdef"[d[i]&15]; }
+        write(1,h,(unsigned long)n*2); left-=n; }
+      write(1,"\n",1);
+    }
+    close(rf); return 0;
+  }
   if(argc<4){ write(2,"usage: n0ir_poke <file> <0xoffset> <hexbytes> [expect_hex]\n",57); return 2; }
   int fd=open(argv[1],O_RDWR); if(fd<0){ write(2,"open failed\n",12); return 1; }
   long long off=parsehex(argv[2]);
