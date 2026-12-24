@@ -14,8 +14,9 @@ Skeuse (GPL-2.0; `KiwiOnGit`), retargeted from A9 to A8.
 > **Status (honest).** Proven off screen, after a normal boot: `n0ir_gltest 6` draws
 > with shaders, and `n0ir_catest` runs iOS 6's own QuartzCore renderer on the GPU into
 > an IOSurface with exact pixels, at about 3 ms per full-screen frame. The compiler
-> starts at boot. **backboardd itself has not been switched yet**: `gpu_ui.sh on` does
-> that until the next reboot, but had not been run when this was written.
+> starts at boot. `gpu_ui.sh on` then switched the live UI: backboardd stayed up, 359 swaps went
+> through without an error, and the captured lock screen is clean. What the physical
+> screen shows, and long-term stability, still need confirming.
 
 ## Why A8 differs from A9 (the useful part)
 
