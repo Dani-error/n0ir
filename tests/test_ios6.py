@@ -132,7 +132,7 @@ class TestLive(Tmp):
         self.file("h/n0ir_poke", b"p")
         self.file("h/n0ir_stackshot", b"s")
         self.file("h/n0ir_prof", b"r")
-        for name in ("n0ir_gltest", "n0ir_ioreg", "n0ir_chroot"):
+        for name in ("n0ir_gltest", "n0ir_catest", "n0ir_ioreg", "n0ir_chroot"):
             self.file("h/" + name, b"x")
         dev = Device({"/" + ios6.CACHE: cache, "/etc/a": b"old"})
         long_old, long_new = b"L" * 70, b"M" * 70

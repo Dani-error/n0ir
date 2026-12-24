@@ -61,6 +61,7 @@ gtar -cf - -C <src> . | ssh root@device "untar /mnt/iOS6"
 | `n0ir_stackshot.c` | thread stacks of a running process |
 | `n0ir_prof.c` | sampling profiler: stacks of running threads only |
 | `n0ir_gltest.c` | off-screen test of the A8 GPU stack, in its own process |
+| `n0ir_catest.c` | off-screen test of QuartzCore's own GPU renderer: IOSurface target, blending, padded and 16-bit images, speed |
 | `n0ir_ioreg.c` | print IORegistry entries of a class |
 | `n0ir_chroot.c` | run a program with another root (arm64 helpers) |
 | `n0ir_frametrace.c` | injected into backboardd: swap counts and saved frames |

@@ -11,13 +11,11 @@ host kernel is based on, and which natively drives this A8) back under iOS 6, th
 same approach Skeuse uses for the A9 iPhone SE. These tools are adapted from
 Skeuse (GPL-2.0; `KiwiOnGit`), retargeted from A9 to A8.
 
-> **Status (honest).** The A8 GPU draws under iOS 6, off screen: `n0ir_gltest 6`
-> gets a complete framebuffer, a correct clear (`ff00ff40`) and a correct shader
-> draw (`ff8000ff`). That was proven with a throwaway arm64 loader that maps the
-> shared cache privately. The permanent route (the three-edit `chroot_shared_region`
-> kernel patch plus the `com.n0ir.agxcompilerd` launchd job) is installed but had
-> not been booted when this was written. **The UI still uses software rendering**;
-> backboardd has not been switched to the GPU.
+> **Status (honest).** Proven off screen, after a normal boot: `n0ir_gltest 6` draws
+> with shaders, and `n0ir_catest` runs iOS 6's own QuartzCore renderer on the GPU into
+> an IOSurface with exact pixels, at about 3 ms per full-screen frame. The compiler
+> starts at boot. **backboardd itself has not been switched yet**: `gpu_ui.sh on` does
+> that until the next reboot, but had not been run when this was written.
 
 ## Why A8 differs from A9 (the useful part)
 
@@ -48,6 +46,20 @@ iOS 6 cannot start that service, so:
 - `com.n0ir.agxcompilerd.plist` starts it at boot (`/System/Library/LaunchDaemons`,
   owned by root; `n0ir_chroot` goes in `/usr/libexec`). Log: `/var/log/agx_compilerd.log`.
 - The reply's XPC key `error` is really a success flag: 1 means it compiled.
+
+### Texture uploads (`n0ir_gl_rowbytes.c`)
+
+iOS 6 QuartzCore gives bitmap strides through `GL_APPLE_row_bytes`, which iOS 10's
+GLEngine rejects, so images with padded rows come out sheared (400 of 472 test pixels
+wrong before, 0 after). The shim wraps the upload calls, and also converts xRGB1555.
+
+### Switching the UI (`gpu_ui.sh on|off|status`, runs on the iPod)
+
+`make_gpu_plist.py` makes a second backboardd job with GPU drawing and
+`DYLD_FRAMEWORK_PATH=/usr/lib/n0irgl`, a folder that holds only a link to our
+OpenGLES redirector. So one process gets the new GL and the shared cache does not
+need the `OpenGLES` → `OpenGL6S` edit described under "Device wiring". The installed
+job is never touched: a reboot returns to software drawing.
 
 ## Coexistence renaming
 
@@ -124,6 +136,8 @@ revertible (flip `6→E`, restore the plists).
 | `build_shim.sh`         | n0ir | builds the shim and the compiler daemon |
 | `agx_compilerd.c`       | n0ir | arm64 shader compiler daemon |
 | `n0ir_gpucompat.c`      | Skeuse (GPL-2.0), A8-adapted | `libn0irGPUCompat.dylib` shim source |
+| `n0ir_gl_rowbytes.c`   | Skeuse (GPL-2.0), adapted | texture upload fix, part of the shim |
+| `gpu_ui.sh`, `make_gpu_plist.py` | n0ir | switch the UI between GPU and software |
 | `build_redirector.sh`   | n0ir | OpenGLES→OpenGLE1 redirector (compat 1.0.0) |
 | `find_opengles_lcid.py` | n0ir | compute the cache LC_ID flip offsets |
 | `ios6_gpu_push.sh`      | n0ir | device push: tree + cache flip + env, revertible |
