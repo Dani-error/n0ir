@@ -820,9 +820,20 @@ answers selectors 10/11 with AES-256 key wrap (RFC 3394) under `/var/Keychains/n
 use. Logic tested on the Mac (round trip, tampering, restart, damaged key file); **it works on
 the iPod**: `SecItemAdd` returns 0 for AfterFirstUnlock, Always and WhenUnlocked, and the items read back
 correctly after securityd restarts. **The user joined a
-protected network and loaded a web page in Safari.** Rejoining after a reboot is not tested yet.
+protected network and loaded a web page in Safari.** It rejoins by itself after a reboot.
 
 If a join says "incorrect password" at once, read wifid's log: set `LoggingEnabled` and
 `LoggingFileEnabled` in `com.apple.wifi.plist`, restart wifid, see `/Library/Logs/wifi.log`. "No password
 for ..." means the app never saved it. Apps opened before securityd was replaced keep failing that way
 until they are closed, so reboot after installing `--keychain`.
+
+## Dec 24 (night) — Bluetooth
+
+`BTServer` died about every 12 s (SpringBoard: `BT_SESSION_TERMINATED`) because the chip never got its
+firmware: iOS 6's BlueTool runs `/etc/bluetool/<product-id>.{boot,init,deepsleep}.script` and there were none for
+the iPod. As in Skeuse, the firmware is cut out of iOS 10.2.1's BlueTool: "BCM4345B0 Bacchus USI" at 0x39af64,
+88139 bytes, matching the Wi-Fi module (vendor `u`). An iPod with a Murata or TDK module needs that maker's build
+(`BT_MODULE` in `n0ir/ios6.py`).
+
+With the files installed SpringBoard logs "power is now on" and BTServer kept running. Pairing and audio
+are not tested. Skeuse also patches BTServer for two AirPods bugs (`skeuse_btfix.c`); not ported.

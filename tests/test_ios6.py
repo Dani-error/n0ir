@@ -197,6 +197,23 @@ class TestBuildTree(Tmp):
                           "EnvironmentVariables": {"DYLD_INSERT_LIBRARIES": "/usr/lib/n0ir_keywrap.dylib"}})
 
 
+    def test_bluetooth_firmware_is_cut_out_whole(self):
+        def hcd(label):
+            return (b"\x4c\xfc\x04abcd" + b"\x4c\xfc" + bytes([len(label)]) + label + b"\x4c\xfc\x02zz"
+                    + b"\x4e\xfc\x04\xff\xff\xff\xff")
+        want = hcd(b"BCM4345B0 Bacchus USI")
+        tool = b"Bacchus USI in a table\0" + hcd(b"BCM4345B0 Bacchus TDK") + want + b"tail"
+        self.assertEqual(ios6.bluetooth_firmware(tool), want)
+        with self.assertRaises(N0irError):
+            ios6.bluetooth_firmware(tool.replace(b"Bacchus USI", b"Bacchus MUR"))
+        path = self.file("BlueTool", tool)
+        done = self.build(bluetooth=path or os.path.join(self.dir, "BlueTool"))
+        boot = f"{ios6.BT_DIR}/{ios6.BT_PRODUCT_ID}.boot.script"
+        self.assertIn(boot, done)
+        self.assertIn(f"bcm -w /etc/bluetool/{ios6.BT_HCD}\n".encode(), self.read("out/" + boot))
+        self.assertEqual(self.read(f"out/{ios6.BT_DIR}/{ios6.BT_HCD}"), want)
+
+
 class TestLauncher(Tmp):
     """n0ir_ui.sh picks software drawing whenever the GPU cannot be proven to work."""
 
