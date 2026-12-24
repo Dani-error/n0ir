@@ -66,6 +66,8 @@ gtar -cf - -C <src> . | ssh root@device "untar /mnt/iOS6"
 | `n0ir_chroot.c` | run a program with another root (arm64 helpers) |
 | `n0ir_frametrace.c` | injected into backboardd: swap counts and saved frames |
 | `n0ir_crashlog.c` | injected into SpringBoard: registers and stack on a crash |
+| `n0ir_wifiloader.c` | loads the BCM4345 Wi-Fi firmware at boot (from Skeuse) |
+| `n0ir_keywrap.c` | inserted into securityd: wraps keychain keys with a random key kept on the iPod (opt-in) |
 | `build_ios6_overlay.py`, `push_ios6_overlay.sh` | USB and SSH overlay for a new flash |
 | `build_hfs_flash.py` | flash image from the stock tree and `n0ir ios6 build` output |
 

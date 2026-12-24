@@ -27,7 +27,7 @@ fw() { # <file> <install name> <symbols>
 }
 fw IOKit /System/Library/Frameworks/IOKit.framework/Versions/A/IOKit "_kIOMasterPortDefault, _IOServiceMatching, \
 _IOServiceGetMatchingService, _IOServiceOpen, _IOServiceClose, _IOObjectRelease, _IOConnectCallScalarMethod, \
-_IOConnectCallStructMethod, _IORegistryEntryCreateCFProperty"
+_IOConnectCallStructMethod, _IOConnectCallMethod, _IORegistryEntryCreateCFProperty"
 fw CF /System/Library/Frameworks/CoreFoundation.framework/CoreFoundation "_CFStringCreateWithCString, _CFStringGetCString, \
 _CFArrayGetCount, _CFArrayGetValueAtIndex, _CFDictionaryGetValue, _CFGetTypeID, _CFStringGetTypeID, _CFArrayGetTypeID, \
 _CFBooleanGetTypeID, _CFBooleanGetValue, _CFRelease"
@@ -43,4 +43,7 @@ exe n0ir_ioreg
 exe n0ir_chroot
 dylib n0ir_frametrace
 dylib n0ir_crashlog
+xcrun clang "${CFLAGS[@]}" -c n0ir_keywrap.c -o "$OBJ/kw.o"
+"${LD[@]}" -dylib -install_name /usr/lib/n0ir_keywrap.dylib -o "$OUT/n0ir_keywrap.dylib" "$OBJ/kw.o" "$OBJ/IOKit.tbd" ios6_libSystem.tbd
+codesign -f -s - "$OUT/n0ir_keywrap.dylib"
 ls -l "$OUT"

@@ -26,7 +26,7 @@ python3 -m n0ir prepare --ios6 --quiet --root disk0s2 --ipsw <10.2.1.ipsw> --im4
 tools/build_ios6_helpers.sh
 python3 tools/a8gpu/build_overlay.py <mounted 10.2.1> work/ios6_helpers work/ios6_gpu
 python3 -m n0ir ios6 build --rootfs <mounted 6.1.4> --mtprops N102.mtprops \
-    --wifi C-4345__s-B1 --gpu work/ios6_gpu
+    --wifi C-4345__s-B1 --gpu work/ios6_gpu --keychain
 ```
 
 Leave out `build_overlay.py` and `--gpu` to draw in software (much slower).
@@ -41,6 +41,7 @@ Output goes to `work/ios6_adapted`:
 | `com.apple.backboardd.plist`, `/usr/libexec/n0ir_ui` | tests the GPU at each start, then runs backboardd with GPU or software drawing |
 | GPU overlay | iOS 10 GL stack, arm64 shader compiler (`tools/a8gpu/README.md`) |
 | Wi-Fi firmware, `n0ir_wifiloader` and its job, `CaptiveNetworkSupport` off | the iPhone 5 loader cannot load this chip; hotspot login pages no longer open by themselves |
+| `n0ir_keywrap.dylib` in `securityd` (`--keychain`, opt-in) | the SEP-less keystore cannot wrap keys, so nothing is saved and protected Wi-Fi cannot be joined. **Weaker than stock:** the random key is a file on the iPod (`/var/Keychains/n0ir_keywrap.key`), so reading the whole disk reveals saved passwords; deleting it loses them |
 | `N102.mtprops` | touch controller settings |
 | `fstab`, `com.apple.purplebuddy.plist` | disk layout, skip Setup |
 

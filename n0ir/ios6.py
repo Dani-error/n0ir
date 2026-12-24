@@ -50,6 +50,8 @@ WIFI_LOADER = "usr/libexec/n0ir_wifiloader"
 WIFI_JOB = "System/Library/LaunchDaemons/com.apple.wifiFirmwareLoader.plist"
 WIFI_FIRMWARE = "usr/share/firmware/wifi/C-4345__s-B1"
 CAPTIVE_PLIST = "System/Library/SystemConfiguration/CaptiveNetworkSupport.bundle/Info.plist"
+KEYWRAP_LIB = "usr/lib/n0ir_keywrap.dylib"
+SECURITYD_JOB = "System/Library/LaunchDaemons/com.apple.securityd.plist"
 GPU_MARKER = "usr/lib/n0irgl/OpenGLES.framework/OpenGLES"
 BIG = 64 << 20               # compared by size only: reading one back takes minutes
 
@@ -150,12 +152,13 @@ def _write(root: str, rel: str, data: bytes, mode: int = 0o644) -> None:
 
 def build_tree(rootfs: str, out: str, mtprops: str | None = None,
                gpu: str | None = None, wifi: str | None = None,
-               helpers: str | None = None) -> list[str]:
+               helpers: str | None = None, keychain: bool = False) -> list[str]:
     """Write the adapted files under `out`; returns their relative paths.
 
     `gpu` is a directory made by tools/a8gpu/build_overlay.py. Without it the UI is
     drawn in software. `wifi` is C-4345__s-B1 from an iPod7,1 iOS root (firmware/wifi);
-    it also needs `helpers` for the firmware loader.
+    it also needs `helpers` for the firmware loader. `keychain` lets iOS 6 save passwords
+    under a random key kept on the iPod (from `helpers`), weaker than Apple's hardware keys.
     """
     console.step("Building the adapted iOS 6 files")
     recipe = load_edits()
@@ -199,6 +202,10 @@ def build_tree(rootfs: str, out: str, mtprops: str | None = None,
         done += _add_wifi(rootfs, out, wifi, helpers)
     else:
         console.warn("no --wifi: Wi-Fi needs the C-4345__s-B1 firmware from an iPod7,1 iOS root filesystem")
+    if keychain:
+        done += _add_keychain(rootfs, out, helpers)
+    else:
+        console.warn("no --keychain: nothing can be saved in the keychain, so protected Wi-Fi networks cannot be joined")
     if gpu:
         done += _add_gpu(gpu, out)
     else:
@@ -207,6 +214,19 @@ def build_tree(rootfs: str, out: str, mtprops: str | None = None,
         console.info(f"  /{rel}")
     console.ok(f"{len(done)} files and {len(plugins)} realigned plug-ins in {out}")
     return done + plugins
+
+
+def _add_keychain(rootfs: str, out: str, helpers: str | None) -> list[str]:
+    path = os.path.join(helpers or "", os.path.basename(KEYWRAP_LIB))
+    if not os.path.isfile(path):
+        raise N0irError(f"no {path}; run tools/build_ios6_helpers.sh first")
+    with open(path, "rb") as f:
+        _write(out, KEYWRAP_LIB, f.read(), 0o755)
+    job = plistlib.loads(_read(rootfs, SECURITYD_JOB))
+    job.setdefault("EnvironmentVariables", {})["DYLD_INSERT_LIBRARIES"] = "/" + KEYWRAP_LIB
+    _write(out, SECURITYD_JOB, plistlib.dumps(job, fmt=plistlib.FMT_BINARY))
+    console.warn("--keychain: anyone who can read the iPod's whole disk can read saved passwords")
+    return [KEYWRAP_LIB, SECURITYD_JOB]
 
 
 def _add_wifi(rootfs: str, out: str, wifi: str, helpers: str | None) -> list[str]:

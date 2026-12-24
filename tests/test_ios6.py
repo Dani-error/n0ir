@@ -184,6 +184,19 @@ class TestBuildTree(Tmp):
         self.assertEqual(plistlib.loads(self.read("out/" + ios6.CAPTIVE_PLIST)), {"Enabled": False, "x": 1})
 
 
+    def test_keychain_is_opt_in_and_keeps_the_job(self):
+        self.file("root/" + ios6.SECURITYD_JOB, plistlib.dumps({"UserName": "_securityd"}))
+        self.assertNotIn(ios6.KEYWRAP_LIB, self.build())
+        with self.assertRaises(N0irError):
+            self.build(keychain=True, helpers=self.dir)
+        self.file("helpers/n0ir_keywrap.dylib", b"lib")
+        done = self.build(keychain=True, helpers=os.path.join(self.dir, "helpers"))
+        self.assertIn(ios6.KEYWRAP_LIB, done)
+        self.assertEqual(plistlib.loads(self.read("out/" + ios6.SECURITYD_JOB)),
+                         {"UserName": "_securityd",
+                          "EnvironmentVariables": {"DYLD_INSERT_LIBRARIES": "/usr/lib/n0ir_keywrap.dylib"}})
+
+
 class TestLauncher(Tmp):
     """n0ir_ui.sh picks software drawing whenever the GPU cannot be proven to work."""
 

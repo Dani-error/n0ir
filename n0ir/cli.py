@@ -253,7 +253,7 @@ def cmd_ios6(args) -> int:
     if args.action == "build":
         if not args.rootfs:
             raise N0irError("build needs --rootfs (a mounted stock iPhone5,1 6.1.4 root filesystem)")
-        ios6.build_tree(args.rootfs, args.tree, args.mtprops, args.gpu, args.wifi, args.helpers)
+        ios6.build_tree(args.rootfs, args.tree, args.mtprops, args.gpu, args.wifi, args.helpers, args.keychain)
         return 0
     with ios6.Live(args.tree, args.key, args.helpers, args.port) as live:
         if args.action == "debug":
@@ -415,6 +415,8 @@ def build_parser() -> argparse.ArgumentParser:
                          "apply: install what differs; debug: turn the UI loggers on")
     i6.add_argument("--rootfs", help="build: mounted stock iPhone5,1 6.1.4 (10B350) root filesystem")
     i6.add_argument("--mtprops", help="build: N102.mtprops from an iPod7,1 iOS root (for touch)")
+    i6.add_argument("--keychain", action="store_true",
+                    help="build: let iOS 6 save passwords under a random key stored on the iPod (weaker than stock)")
     i6.add_argument("--wifi", help="build: C-4345__s-B1 folder from an iPod7,1 iOS root (usr/share/firmware/wifi)")
     i6.add_argument("--gpu", help="build: output of tools/a8gpu/build_overlay.py, to draw the UI on the GPU")
     i6.add_argument("--tree", default="work/ios6_adapted",
