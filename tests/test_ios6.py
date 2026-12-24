@@ -191,16 +191,22 @@ class TestMisc(unittest.TestCase):
             patches._SANDBOX_SEATBELT_SIG + [0xD503201F, 0xAA0003F3, 0x37F801F3]))
         self.assertEqual(r.status, "not_found")
 
+    ENTRY = [0xF9408668, 0xF9400D08, 0xB40001C8, 0x528002D7]
     CHROOT = [0xF9408668, 0xF9400D08, 0xB50015E8, 0xA9095BF4, 0xB0000D28,
               0xF9405D08, 0xF9406EA9, 0xF9406D08, 0xEB08013F, 0x54000140]
 
-    def test_chroot_shared_region_edits_both_checks(self):
-        r = patches.chroot_shared_region(self._kernel([0xD503201F] + self.CHROOT))
+    def test_chroot_shared_region_edits_all_three_checks(self):
+        r = patches.chroot_shared_region(self._kernel(self.ENTRY + self.CHROOT))
         self.assertEqual([(e.va, e.new) for e in r.edits],
-                         [(0xFFFFFFF00600000C, 0xD503201F), (0xFFFFFFF006000028, 0x1400000A)])
+                         [(0xFFFFFFF006000008, 0x1400000E), (0xFFFFFFF006000018, 0xD503201F),
+                          (0xFFFFFFF006000034, 0x1400000A)])
+
+    def test_chroot_shared_region_needs_the_entry_check(self):
+        r = patches.chroot_shared_region(self._kernel(self.CHROOT))
+        self.assertEqual(r.status, "not_found")
 
     def test_chroot_shared_region_needs_the_volume_check(self):
-        r = patches.chroot_shared_region(self._kernel(self.CHROOT[:-1] + [0xD503201F]))
+        r = patches.chroot_shared_region(self._kernel(self.ENTRY + self.CHROOT[:-1] + [0xD503201F]))
         self.assertEqual(r.status, "not_found")
 
 

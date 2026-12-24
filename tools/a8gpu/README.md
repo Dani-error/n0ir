@@ -11,13 +11,13 @@ host kernel is based on, and which natively drives this A8) back under iOS 6, th
 same approach Skeuse uses for the A9 iPhone SE. These tools are adapted from
 Skeuse (GPL-2.0; `KiwiOnGit`), retargeted from A9 to A8.
 
-> **Status (honest).** `n0ir_gltest` creates a working GL ES 2.0 context on the
-> iPod under iOS 6 (`Apple A8 GPU`, driver 95.58) and allocates textures. The
-> driver then refuses every framebuffer, because validating one builds small GPU
-> programs and the shader compiler service is missing (see below). **Nothing has
-> been drawn by the GPU yet**, and the UI still uses software rendering. The
-> compiler daemon is written but needs the `chroot_shared_region` kernel patch,
-> which had not been booted when this was written.
+> **Status (honest).** The A8 GPU draws under iOS 6, off screen: `n0ir_gltest 6`
+> gets a complete framebuffer, a correct clear (`ff00ff40`) and a correct shader
+> draw (`ff8000ff`). That was proven with a throwaway arm64 loader that maps the
+> shared cache privately. The permanent route (the three-edit `chroot_shared_region`
+> kernel patch plus the `com.n0ir.agxcompilerd` launchd job) is installed but had
+> not been booted when this was written. **The UI still uses software rendering**;
+> backboardd has not been switched to the GPU.
 
 ## Why A8 differs from A9 (the useful part)
 
@@ -40,10 +40,14 @@ iOS 6 cannot start that service, so:
 - the daemon runs under `tools/n0ir_chroot.c` in `/private/var/n0ir64`, which holds
   iOS 10.2.1's arm64 `dyld`, `dyld_shared_cache_arm64` (811 MB) and
   `AGXCompilerCore.framework`. arm64 code runs fine next to iOS 6 on this kernel,
-  but the kernel refuses to map a shared cache for a chrooted process or from
-  another volume. The `chroot_shared_region` patch lifts both checks. Of Skeuse's
+  but the kernel refuses to map a shared cache for a chrooted process (checked twice:
+  at the entry of the call and again per file) or from another volume. The
+  `chroot_shared_region` patch lifts all three; two edits alone still give errno 22. Of Skeuse's
   four `arm64ul` sites, the commpage and dylinker ones are not needed here; the AMFI
   one looks covered by `amfi_get_out_of_my_way`.
+- `com.n0ir.agxcompilerd.plist` starts it at boot (`/System/Library/LaunchDaemons`,
+  owned by root; `n0ir_chroot` goes in `/usr/libexec`). Log: `/var/log/agx_compilerd.log`.
+- The reply's XPC key `error` is really a success flag: 1 means it compiled.
 
 ## Coexistence renaming
 

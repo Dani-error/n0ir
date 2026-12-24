@@ -1559,16 +1559,19 @@ def chroot_shared_region(kc: KernelCache) -> PatchResult:
 
     The A8 GL driver needs Apple's shader compiler, which only exists as arm64. It runs
     in a chroot on the data partition with iOS 10's own dyld and arm64 shared cache, but
-    shared_region_map_and_slide_np refuses that twice:
+    shared_region_map_and_slide_np refuses that three times:
 
-        ldr  x8, [x8, #0x18]    ; p->p_fd->fd_rdir
-        cbnz x8, fail           ; chrooted -> EINVAL                    -> NOP
+        ldr  x8, [x8, #0x18]    ; p->p_fd->fd_rdir, first thing in the call
+        cbz  x8, ok             ; chrooted -> EINVAL                    -> B ok
+        ...
+        ldr  x8, [x8, #0x18]    ; the same check again, per file
+        cbnz x8, fail                                                  -> NOP
         ...
         cmp  x9, x8             ; vp->v_mount vs rootvnode->v_mount
         b.eq ok                 ; otherwise EPERM                       -> B ok
 
     Shared regions are already kept per root directory and per CPU type, so the iOS 6
-    region is never shared with the chroot. Skeuse's `arm64ul` group patches the second
+    region is never shared with the chroot. Skeuse's `arm64ul` group patches the volume
     check only (it does not use a chroot).
     """
     name = "chroot_shared_region"
@@ -1576,17 +1579,22 @@ def chroot_shared_region(kc: KernelCache) -> PatchResult:
     hits = [va for va in _find_sig(kc, [0xF9408668, 0xF9400D08])
             if kc.u32(va + 8) & 0xFF00001F == 0xB5000008
             and kc.u32(va + 0x20) == 0xEB08013F and kc.u32(va + 0x24) & 0xFF00001F == 0x54000000]
-    if not hits:
+    entry = [va + 8 for va in _find_sig(kc, [0xF9408668, 0xF9400D08])
+             if _is_cbz_x(kc.u32(va + 8)) and kc.u32(va + 8) & 0x1F == 8
+             and kc.u32(va + 0xC) == 0x528002D7]                 # mov w23, #EINVAL
+    if not hits or not entry:
         return PatchResult(name, "not_found", desc, stage=3)
-    if len(hits) > 1:
+    if len(hits) > 1 or len(entry) > 1:
         return PatchResult(name, "located", desc, stage=3, note="ambiguous signature")
     root, vol = hits[0] + 8, hits[0] + 0x24
+    first = kc.u32(entry[0])
     beq = kc.u32(vol)
     off = (beq >> 5) & 0x7FFFF
     if off & 0x40000:
         return PatchResult(name, "located", desc, anchor_va=vol, stage=3, note="unexpected backward branch")
     return PatchResult(name, "applied", desc, anchor_va=root, stage=3,
-                       edits=[Edit(root, kc.u32(root), 0xD503201F, "cbnz fd_rdir -> NOP"),
+                       edits=[Edit(entry[0], first, _b(entry[0], _cbz_target(entry[0], first)), "cbz fd_rdir -> B"),
+                              Edit(root, kc.u32(root), 0xD503201F, "cbnz fd_rdir -> NOP"),
                               Edit(vol, beq, 0x14000000 | off, "b.eq -> B (any volume)")])
 
 

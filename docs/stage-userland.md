@@ -746,3 +746,27 @@ scenes about 12-20 fps with backboardd at ~110% CPU of the two cores. `ft_mode` 
 
 SpringBoard died twice after launch with no report. `tools/n0ir_crashlog.c` is now injected into it and
 appends to `/var/mobile/Library/Logs/sb.crash`.
+
+## Where software rendering spends its time
+
+`n0ir_prof` on backboardd while the UI was in use: 2314 samples, 1594 of them inside
+QuartzCore. Share of those 1594 by innermost function (6.1.4 armv7s cache):
+
+| Loop | Function | Share |
+|---|---|---|
+| Bilinear sampling, ARGB | `0x32de12e8` | 25% |
+| Alpha blend (source over) | `0x32de5a6c` | 23% |
+| Nearest sampling, ARGB | `0x32de1148` | 10% |
+| Bilinear sampling, opaque | `0x32de1b98` | 8% |
+| Nearest sampling, opaque | `0x32de19f0` | 6% |
+| Everything else | | 28% |
+
+All five are scalar ARM code (ARMv6 SIMD at best), one or two pixels per pass, not
+NEON. The names are read from the disassembly; Apple's symbols are stripped.
+
+## Do not rename the SpringBoard binary
+
+`PLIsSpringboard()` in PhotoLibraryServices goes by the process name. Running the
+binary as `SpringBoard.real` behind a wrapper script makes it return 0, and
+`-[PLCameraPageController stopCameraPreview]` then aborts SpringBoard. To insert a
+library, use `EnvironmentVariables` in `com.apple.SpringBoard.plist`.

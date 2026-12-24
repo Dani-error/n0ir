@@ -8,7 +8,7 @@
  * (kernel patch chroot_shared_region): n0ir_chroot /private/var/n0ir64 /usr/libexec/agx_compilerd
  *
  * request: magic, architecture, state length, bitcode length, state, bitcode
- * reply:   magic, error, length, data */
+ * reply:   magic, ok, length, data   (Apple calls the XPC key for `ok` "error", but 1 means success) */
 #include <dlfcn.h>
 #include <errno.h>
 #include <signal.h>
@@ -53,15 +53,15 @@ static int serve(int fd) {
             if (ctx) destroy(ctx);
             ctx = create(NULL, 0, h[1]); ctx_arch = h[1];
         }
-        void *reply = NULL; size_t len = 0; int err = 1;
+        void *reply = NULL; size_t len = 0; int ok = 0;
         if (ctx) {
             alarm(60); /* a hung compiler must not hang the UI: die, launchd starts a new one */
-            err = build(ctx, state, h[2], code, h[3], h[1], &reply, &len) & 0xff;
+            ok = build(ctx, state, h[2], code, h[3], h[1], &reply, &len) & 0xff;
             alarm(0);
         }
         if (len > MAX_BLOB || !reply) len = 0;
-        fprintf(stderr, "agx_compilerd: arch %u state %u bitcode %u -> error %d, %zu bytes\n", h[1], h[2], h[3], err, len);
-        uint32_t r[3] = { MAGIC, (uint32_t)err, (uint32_t)len };
+        fprintf(stderr, "agx_compilerd: arch %u state %u bitcode %u -> %s, %zu bytes\n", h[1], h[2], h[3], ok ? "ok" : "FAILED", len);
+        uint32_t r[3] = { MAGIC, (uint32_t)ok, (uint32_t)len };
         rc = all(fd, r, sizeof r, 1) || all(fd, reply, len, 1) ? -1 : 0;
         if (ctx) release(ctx);
     }
