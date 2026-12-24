@@ -817,4 +817,6 @@ its data back when decrypting, even with a plain custom key, so the request layo
 
 **Chosen fix (user decision): a random key per iPod.** `tools/n0ir_keywrap.c` is inserted into securityd and
 answers selectors 10/11 with AES-256 key wrap (RFC 3394) under `/var/Keychains/n0ir_keywrap.key`, made at first
-use. Logic tested on the Mac (round trip, tampering, restart, damaged key file); **not yet run on the iPod**.
+use. Logic tested on the Mac (round trip, tampering, restart, damaged key file); **it works on
+the iPod**: `SecItemAdd` returns 0 for AfterFirstUnlock, Always and WhenUnlocked, and the items read back
+correctly after securityd restarts. Joining a protected network is not tested yet.
