@@ -36,7 +36,7 @@ n0ir = "n0ir.cli:main"
 include = ["n0ir*"]
 
 [tool.setuptools.package-data]
-n0ir = ["data/*.json"]
+n0ir = ["data/*"]
 
 [tool.setuptools_scm]
 version_file = "n0ir/_version.py"

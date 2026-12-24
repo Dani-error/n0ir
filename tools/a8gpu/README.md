@@ -15,8 +15,9 @@ Skeuse (GPL-2.0; `KiwiOnGit`), retargeted from A9 to A8.
 > with shaders, and `n0ir_catest` runs iOS 6's own QuartzCore renderer on the GPU into
 > an IOSurface with exact pixels, at about 3 ms per full-screen frame. The compiler
 > starts at boot. `gpu_ui.sh on` then switched the live UI: backboardd stayed up, 359 swaps went
-> through without an error, and the captured lock screen is clean. What the physical
-> screen shows, and long-term stability, still need confirming.
+> through without an error, and the captured lock screen is clean. The user confirmed the
+> physical screen: smooth, no glitches. GPU drawing is now the default (`n0ir_ui`); that
+> default is installed but its first boot is still to be checked.
 
 ## Why A8 differs from A9 (the useful part)
 
@@ -56,11 +57,12 @@ wrong before, 0 after). The shim wraps the upload calls, and also converts xRGB1
 
 ### Switching the UI (`gpu_ui.sh on|off|status`, runs on the iPod)
 
-`make_gpu_plist.py` makes a second backboardd job with GPU drawing and
-`DYLD_FRAMEWORK_PATH=/usr/lib/n0irgl`, a folder that holds only a link to our
-OpenGLES redirector. So one process gets the new GL and the shared cache does not
-need the `OpenGLES` → `OpenGL6S` edit described under "Device wiring". The installed
-job is never touched: a reboot returns to software drawing.
+launchd starts `/usr/libexec/n0ir_ui` (`n0ir/data/n0ir_ui.sh`) as the backboardd job. It runs
+`n0ir_gltest 6` first and becomes backboardd with GPU drawing only if that passes; otherwise,
+or after more than 3 quick restarts, it uses software. `gpu_ui.sh off` forces software.
+`DYLD_FRAMEWORK_PATH=/usr/lib/n0irgl`, a folder that holds only our OpenGLES redirector,
+gives one process the new GL, so the shared cache does not need the `OpenGLES` → `OpenGL6S`
+edit described under "Device wiring".
 
 ## Coexistence renaming
 
@@ -138,7 +140,8 @@ revertible (flip `6→E`, restore the plists).
 | `agx_compilerd.c`       | n0ir | arm64 shader compiler daemon |
 | `n0ir_gpucompat.c`      | Skeuse (GPL-2.0), A8-adapted | `libn0irGPUCompat.dylib` shim source |
 | `n0ir_gl_rowbytes.c`   | Skeuse (GPL-2.0), adapted | texture upload fix, part of the shim |
-| `gpu_ui.sh`, `make_gpu_plist.py` | n0ir | switch the UI between GPU and software |
+| `build_overlay.py`      | n0ir | everything above as one tree for `n0ir ios6 build --gpu` |
+| `gpu_ui.sh`             | n0ir | force software drawing, or go back to the GPU |
 | `build_redirector.sh`   | n0ir | OpenGLES→OpenGLE1 redirector (compat 1.0.0) |
 | `find_opengles_lcid.py` | n0ir | compute the cache LC_ID flip offsets |
 | `ios6_gpu_push.sh`      | n0ir | device push: tree + cache flip + env, revertible |

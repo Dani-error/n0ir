@@ -770,3 +770,21 @@ NEON. The names are read from the disassembly; Apple's symbols are stripped.
 binary as `SpringBoard.real` behind a wrapper script makes it return 0, and
 `-[PLCameraPageController stopCameraPreview]` then aborts SpringBoard. To insert a
 library, use `EnvironmentVariables` in `com.apple.SpringBoard.plist`.
+
+## Dec 24 (late) — Notification Center hang, app-close animation
+
+**Notification Center froze SpringBoard (fixed live).** SpringBoard waited on configd, configd on
+mDNSResponder, and mDNSResponder died with SIGBUS each time it loaded `WiFiD2DPlugin`: the
+`NullHALPlugin` problem again. Loading every on-disk 6.1.4 library with dlopen (except kext and
+L2TP plug-ins) found 106 that die this way; nearly all have `__LINKEDIT` below 0x4000. All 106 are
+realigned and installed (originals: `/var/root/plugins16k_stock.tar`). mDNSResponder then stayed
+up and SpringBoard went back to its run loop without a restart; opening Notification Center again
+is not yet tested. BTServer now has a pid too. 51 repaired files could not be fully loaded in the
+test program (missing host symbols), but none crashes any more.
+
+**The app-close animation is skipped (cause likely, not proven).** `IOSurfaceLookupFromMachPort`
+returns NULL on our kernel: `IOSurfaceSendRight` wants a 0x3c8-byte reply and iOS 6 asks for 0x548.
+A small test on the iPod shows lookup by id working and lookup by port failing, with the kernel
+logging `outputCount count mismatch 0x548 0x3c8`. So no process can open a picture another one sends
+it, which the closing-app snapshot probably needs. `iosurface_sendright` (Skeuse p28) relaxes the
+size. It is in `work/boot_ios6_hfs/kernelcache.img4` (previous: `.pre_sendright`), **not booted yet**.

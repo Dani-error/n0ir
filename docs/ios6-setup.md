@@ -8,6 +8,7 @@ picture). Nothing here ships Apple code; you supply the firmware.
 | iPod7,1 10.2.1 (14D27) IPSW + an A8 IM4M | host kernel and boot chain |
 | iPhone5,1 6.1.4 (10B350) root filesystem, decrypted and mounted | userland |
 | `N102.mtprops` from an iPod7,1 iOS root (`/usr/share/firmware/multitouch/`) | touch |
+| iPod7,1 10.2.1 (14D27) root filesystem, mounted | GPU drawing (optional) |
 | a bootstrap root with armv7 sshd/bash | SSH overlay (`tools/build_ios6_overlay.py`) |
 
 ## 1. Boot chain (Mac only)
@@ -21,18 +22,22 @@ python3 -m n0ir prepare --ios6 --quiet --root disk0s2 --ipsw <10.2.1.ipsw> --im4
 ## 2. Changed userland files (Mac only)
 
 ```bash
-python3 -m n0ir ios6 build --rootfs <mounted 6.1.4> --mtprops N102.mtprops
 tools/build_ios6_helpers.sh
+python3 tools/a8gpu/build_overlay.py <mounted 10.2.1> work/ios6_helpers work/ios6_gpu
+python3 -m n0ir ios6 build --rootfs <mounted 6.1.4> --mtprops N102.mtprops --gpu work/ios6_gpu
 ```
+
+Leave out `build_overlay.py` and `--gpu` to draw in software (much slower).
 
 Output goes to `work/ios6_adapted`:
 
 | File | Why |
 |---|---|
 | shared cache (112 edits), `dyld` (3), `lockdownd` (1) | 16 KB pages, iOS 10 kernel ABI, IOSurface lock size, activation |
-| `NullHALPlugin` | `__LINKEDIT` moved to a 16 KB boundary; without it `mediaserverd` crash-loops and stalls SpringBoard |
+| 107 plug-ins (`n0ir/data/ios6_realign16k.txt`) | `__LINKEDIT` moved to a 16 KB boundary; without it they kill the service that loads them (audio, mDNSResponder, ...) |
 | `N102AP.plist` | SpringBoard needs a capability file for this model |
-| `com.apple.backboardd.plist` | software rendering |
+| `com.apple.backboardd.plist`, `/usr/libexec/n0ir_ui` | tests the GPU at each start, then runs backboardd with GPU or software drawing |
+| GPU overlay | iOS 10 GL stack, arm64 shader compiler (`tools/a8gpu/README.md`) |
 | `N102.mtprops` | touch controller settings |
 | `fstab`, `com.apple.purplebuddy.plist` | disk layout, skip Setup |
 
@@ -62,5 +67,6 @@ DFU, then `python3 -m n0ir boot --from work/boot_ios6_hfs`. The boot is tethered
 ## Debugging
 
 `n0ir ios6 debug` makes backboardd log to `bb.log` and SpringBoard to `sb.log` / `sb.crash` in
-`/var/mobile/Library/Logs`; `--off` restores the stock binaries. `/var/root/n0ir_stackshot <pid>`
+`/var/mobile/Library/Logs`; `--off` turns that off; both
+apply from the next boot. `/var/root/gpu_ui.sh off` forces software drawing. `/var/root/n0ir_stackshot <pid>`
 prints thread stacks. The bring-up history is in `stage-userland.md`.

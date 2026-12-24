@@ -7,7 +7,9 @@ import plistlib
 import re
 import shutil
 import struct
+import subprocess
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -93,7 +95,7 @@ class Device:
         self.files = files
 
     def __call__(self, cmd, stdin):
-        m = re.match(r"cat (\S+) 2>/dev/null$", cmd)
+        m = re.match(r"cat (\S+)(?: 2>/dev/null)?$", cmd)
         if m:
             return (0, self.files[m[1]]) if m[1] in self.files else (1, b"")
         m = re.match(r"mkdir -p \S+ && cat > (\S+)$", cmd)
@@ -122,7 +124,72 @@ class Device:
                 d[o:o + len(new) // 2] = bytes.fromhex(new)
                 self.files[path] = bytes(d)
             return 0, b""
+        if cmd.startswith((": >> ", "rm -f ")):
+            return 0, b""
         raise AssertionError(cmd)
+
+
+class TestBuildTree(Tmp):
+    """build_tree on a made-up root filesystem."""
+
+    def setUp(self):
+        super().setUp()
+        root, sb = "root/", ios6.SPRINGBOARD
+        self.file(root + sb + "/N41AP.plist", b"caps")
+        self.file(root + ios6.BACKBOARDD_PLIST, plistlib.dumps(
+            {"Label": "com.apple.backboardd", "ProgramArguments": ["/usr/libexec/backboardd"]}))
+        for rel in ios6.realign_list():
+            self.file(root + rel, macho32(0x3000))
+        patcher = mock.patch.object(ios6, "load_edits", return_value={})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def build(self, **kw):
+        return ios6.build_tree(os.path.join(self.dir, "root"), os.path.join(self.dir, "out"), **kw)
+
+    def test_plugins_are_realigned_and_the_launcher_starts_the_ui(self):
+        done = self.build()
+        self.assertGreater(len(ios6.realign_list()), 100)
+        for rel in ios6.realign_list():
+            self.assertIn(rel, done)
+            self.assertEqual(self.read("out/" + rel), macho32(0x4000))
+        job = plistlib.loads(self.read("out/" + ios6.BACKBOARDD_PLIST))
+        self.assertEqual(job["ProgramArguments"], ["/usr/libexec/n0ir_ui"])
+        self.assertTrue(os.access(os.path.join(self.dir, "out", ios6.UI_LAUNCHER), os.X_OK))
+
+    def test_gpu_overlay_is_merged_and_checked(self):
+        with self.assertRaises(N0irError):
+            self.build(gpu=os.path.join(self.dir, "root"))
+        self.file("gpu/" + ios6.GPU_MARKER, b"gl")
+        self.assertIn(ios6.GPU_MARKER, self.build(gpu=os.path.join(self.dir, "gpu")))
+        self.assertEqual(self.read("out/" + ios6.GPU_MARKER), b"gl")
+
+
+class TestLauncher(Tmp):
+    """n0ir_ui.sh picks software drawing whenever the GPU cannot be proven to work."""
+
+    def launch(self, **files):
+        for name, data in files.items():
+            self.file(name, data)
+        env = {"PATH": os.environ["PATH"], "N0IR_LOGS": self.dir, "N0IR_BACKBOARDD": "/usr/bin/env",
+               "N0IR_GLTEST": os.path.join(self.dir, "missing")}
+        subprocess.run(["sh", ios6.UI_SCRIPT], env=env, check=True)
+        return self.read("bb.log").decode()
+
+    def test_no_gl_stack_means_software(self):
+        log = self.launch()
+        self.assertIn("software drawing (no GL stack)", log)
+        self.assertIn("CA_NO_ACCEL=1\n", log)
+        self.assertNotIn("DYLD_FRAMEWORK_PATH", log)
+
+    def test_repeated_quick_starts_mean_software(self):
+        now = int(time.time())
+        self.assertIn("started 4 times in a row", self.launch(ui_starts=b"%d 3\n" % now))
+        self.assertIn("no GL stack", self.launch(ui_starts=b"%d 3\n" % (now - 500)))
+        self.assertIn("no GL stack", self.launch(ui_starts=b"garbage"))
+
+    def test_the_user_can_force_software(self):
+        self.assertIn("ui_software is set", self.launch(ui_software=b""))
 
 
 class TestLive(Tmp):
@@ -156,6 +223,22 @@ class TestLive(Tmp):
         self.assertEqual(dev.files["/etc/a"], b"new")
         self.assertEqual(dev.files["/" + ios6.CACHE], b"..xx......" + b"M" * 70 + b"." * 20)
         self.assertEqual(live.sync(write=False), 0)
+
+    def test_debug_never_renames_the_binaries(self):
+        dev, live = self.live(b"")
+        stock = plistlib.dumps({"Label": "com.apple.SpringBoard"})
+        dev.files["/" + ios6.SPRINGBOARD_PLIST] = stock
+        for name in ("n0ir_frametrace", "n0ir_crashlog"):
+            self.file(f"helpers/{name}.dylib", b"x")
+        live.helpers = os.path.join(self.dir, "helpers")
+        before = set(dev.files)
+        live.set_debug(True)
+        job = plistlib.loads(dev.files["/" + ios6.SPRINGBOARD_PLIST])
+        self.assertEqual(job["EnvironmentVariables"],
+                         {"DYLD_INSERT_LIBRARIES": "/usr/lib/n0ir_crashlog.dylib"})
+        self.assertFalse([f for f in set(dev.files) - before if f.endswith(".real")])
+        live.set_debug(False)
+        self.assertEqual(plistlib.loads(dev.files["/" + ios6.SPRINGBOARD_PLIST]), plistlib.loads(stock))
 
     def test_unknown_cache_is_refused(self):
         dev, live = self.live(b"?" * 100)
@@ -208,6 +291,22 @@ class TestMisc(unittest.TestCase):
     def test_chroot_shared_region_needs_the_volume_check(self):
         r = patches.chroot_shared_region(self._kernel(self.ENTRY + self.CHROOT[:-1] + [0xD503201F]))
         self.assertEqual(r.status, "not_found")
+
+    def _sendright(self, *rows):
+        code = 0xFFFFFFF006000000
+        data = b"".join(struct.pack("<6Q", *r) for r in rows)
+        return patches.iosurface_sendright(KernelCache(build_macho([
+            ("__PLK_TEXT_EXEC", code, bytes(0x100)), ("__PLK_DATA_CONST", 0xFFFFFFF007000000, data)])))
+
+    def test_sendright_relaxes_only_the_output_size(self):
+        r = self._sendright((0,) * 6, (0, 0xFFFFFFF006000010, 0, 2, 0, 0x3C8))
+        self.assertEqual([(e.va, e.old, e.new) for e in r.edits],
+                         [(0xFFFFFFF007000058, 0x3C8, 0xFFFFFFFF)])
+
+    def test_sendright_needs_one_real_method_row(self):
+        row = (0, 0xFFFFFFF006000010, 0, 2, 0, 0x3C8)
+        self.assertEqual(self._sendright((0, 0x1234, 0, 2, 0, 0x3C8)).status, "not_found")
+        self.assertEqual(self._sendright(row, row).status, "located")
 
 
 if __name__ == "__main__":

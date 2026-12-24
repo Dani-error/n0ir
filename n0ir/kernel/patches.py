@@ -1554,6 +1554,35 @@ def sandbox_seatbelt(kc: KernelCache) -> PatchResult:
                        edits=[Edit(bl, kc.u32(bl), 0xD2800000, "bl -> mov x0,#0")])
 
 
+def iosurface_sendright(kc: KernelCache) -> PatchResult:
+    """Stage 3 (Skeuse p28 iosurf_sendright): accept iOS 6's IOSurface struct size here too.
+
+    Opening a surface another process sent over a mach port goes through
+    IOSurfaceSendRight, whose only method is a legacy IOExternalMethod row
+    (object, fn, adj, flags, count0, count1) that wants exactly 0x3c8 bytes back.
+    iOS 6 passes 0x548, so every IOSurfaceLookupFromMachPort returns NULL.
+    """
+    name = "iosurface_sendright"
+    desc = "IOSurfaceSendRight sMethods[0]: variable struct out (surfaces sent between apps)"
+    seg = next((s for s in kc.segments if s.name == "__PLK_DATA_CONST"), None)
+    hits = []
+    if seg is not None:
+        blob = bytes(kc.data[seg.fileoff:seg.fileoff + seg.filesize])
+        tail = struct.pack("<QQQQ", 0, 2, 0, 0x3C8)      # adj, kIOUCScalarIStructO, count0, count1
+        i = blob.find(tail)
+        while i >= 0:
+            if i >= 16 and i % 8 == 0:
+                obj, fn = struct.unpack_from("<QQ", blob, i - 16)
+                if obj == 0 and _seg_of(kc, fn) == "__PLK_TEXT_EXEC":
+                    hits.append(seg.vmaddr + i - 16)
+            i = blob.find(tail, i + 4)
+    if len(hits) != 1:
+        return PatchResult(name, "not_found" if not hits else "located", desc, stage=3,
+                           note=f"{len(hits)} method rows match")
+    return PatchResult(name, "applied", desc, anchor_va=hits[0], stage=3,
+                       edits=[Edit(hits[0] + 0x28, 0x3C8, 0xFFFFFFFF, "structOut 0x3c8 -> any")])
+
+
 def chroot_shared_region(kc: KernelCache) -> PatchResult:
     """Stage 3: let a chrooted process map a shared cache from any volume.
 
@@ -1610,7 +1639,7 @@ ALL_PATCHES = (amfi_get_out_of_my_way, cs_enforcement_disable, root_mount_rw,
                hid_user_access, hid_event_format, amfi_inherit_ipc_ports,
                iokit_mig_props_xml, apple0_exec_path, iosurface_smethods,
                iomfb_compat, applekeystore_sepless, iomfb_scanout,
-               sandbox_seatbelt, chroot_shared_region)
+               sandbox_seatbelt, chroot_shared_region, iosurface_sendright)
 
 
 def scan(kc: KernelCache) -> list[PatchResult]:

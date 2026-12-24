@@ -28,22 +28,26 @@ from dataclasses import dataclass
 from . import console, toolchain
 from .errors import N0irError
 
-DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "ios6_10B350.json")
+_HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+DATA = os.path.join(_HERE, "ios6_10B350.json")
+REALIGN = os.path.join(_HERE, "ios6_realign16k.txt")
+UI_SCRIPT = os.path.join(_HERE, "n0ir_ui.sh")
 CACHE = "System/Library/Caches/com.apple.dyld/dyld_shared_cache_armv7s"
 BACKBOARDD_PLIST = "System/Library/LaunchDaemons/com.apple.backboardd.plist"
-NULLHAL = "Library/Audio/Plug-Ins/HAL/NullHALPlugin.pdev/NullHALPlugin"
+UI_LAUNCHER = "usr/libexec/n0ir_ui"
+SPRINGBOARD_PLIST = "System/Library/LaunchDaemons/com.apple.SpringBoard.plist"
 MTPROPS = "usr/share/firmware/multitouch/N102.mtprops"
 SPRINGBOARD = "System/Library/CoreServices/SpringBoard.app"
 FSTAB = "private/etc/fstab"
 SETUP_PREFS = "private/var/mobile/Library/Preferences/com.apple.purplebuddy.plist"
 
-# Software CoreAnimation: the GPU bridge (tools/a8gpu) is not usable yet.
-SOFTWARE_RENDER_ENV = {"CA_NO_ACCEL": "1", "CA_ENABLE_OGL": "0"}
 FSTAB_DATA = (b"/dev/disk0s2 / hfs rw 0 1\n"
               b"/dev/disk0s1 /private/var hfs rw,nosuid,nodev 0 2\n")
 SETUP_DONE = {"AssistantPresented": True, "SetupDone": True,
               "SetupFinishedAllSteps": True, "SetupVersion": 3}
 LOGS = "/var/mobile/Library/Logs"
+GPU_MARKER = "usr/lib/n0irgl/OpenGLES.framework/OpenGLES"
+BIG = 64 << 20               # compared by size only: reading one back takes minutes
 
 
 # ---------------------------------------------------------------- byte edits
@@ -119,6 +123,11 @@ def realign_linkedit_16k(data: bytes) -> bytes:
 
 
 # ---------------------------------------------------------------- build
+def realign_list(path: str = REALIGN) -> list[str]:
+    with open(path, encoding="utf-8") as f:
+        return [ln.strip() for ln in f if ln.strip() and not ln.startswith("#")]
+
+
 def _read(root: str, rel: str) -> bytes:
     path = os.path.join(root, rel)
     if not os.path.isfile(path):
@@ -135,8 +144,13 @@ def _write(root: str, rel: str, data: bytes, mode: int = 0o644) -> None:
     os.chmod(path, mode)
 
 
-def build_tree(rootfs: str, out: str, mtprops: str | None = None) -> list[str]:
-    """Write the adapted files under `out`; returns their relative paths."""
+def build_tree(rootfs: str, out: str, mtprops: str | None = None,
+               gpu: str | None = None) -> list[str]:
+    """Write the adapted files under `out`; returns their relative paths.
+
+    `gpu` is a directory made by tools/a8gpu/build_overlay.py. Without it the UI is
+    drawn in software.
+    """
     console.step("Building the adapted iOS 6 files")
     recipe = load_edits()
     done = []
@@ -156,25 +170,53 @@ def build_tree(rootfs: str, out: str, mtprops: str | None = None) -> list[str]:
         os.replace(dst + ".tmp", dst)
         done.append(rel)
 
-    _write(out, NULLHAL, realign_linkedit_16k(_read(rootfs, NULLHAL)), 0o775)
+    plugins = realign_list()
+    for rel in plugins:
+        _write(out, rel, realign_linkedit_16k(_read(rootfs, rel)), 0o755)
     # The iPod has the iPhone 5's 640x1136 panel, so its capability plist fits.
     _write(out, f"{SPRINGBOARD}/N102AP.plist", _read(rootfs, f"{SPRINGBOARD}/N41AP.plist"))
     pl = plistlib.loads(_read(rootfs, BACKBOARDD_PLIST))
-    pl["EnvironmentVariables"] = {**pl.get("EnvironmentVariables", {}), **SOFTWARE_RENDER_ENV}
+    pl["ProgramArguments"] = ["/" + UI_LAUNCHER]        # picks GPU or software drawing
     _write(out, BACKBOARDD_PLIST, plistlib.dumps(pl, fmt=plistlib.FMT_BINARY))
+    with open(UI_SCRIPT, "rb") as f:
+        _write(out, UI_LAUNCHER, f.read(), 0o755)
     _write(out, FSTAB, FSTAB_DATA)
     _write(out, SETUP_PREFS, plistlib.dumps(SETUP_DONE, fmt=plistlib.FMT_BINARY))
-    done += [NULLHAL, f"{SPRINGBOARD}/N102AP.plist", BACKBOARDD_PLIST, FSTAB, SETUP_PREFS]
+    done += [f"{SPRINGBOARD}/N102AP.plist", BACKBOARDD_PLIST, UI_LAUNCHER, FSTAB, SETUP_PREFS]
     if mtprops:
         with open(mtprops, "rb") as f:
             _write(out, MTPROPS, f.read())
         done.append(MTPROPS)
     else:
         console.warn("no --mtprops: touch needs N102.mtprops from an iPod7,1 iOS root filesystem")
+    if gpu:
+        done += _add_gpu(gpu, out)
+    else:
+        console.warn("no --gpu: the UI will be drawn in software (see tools/a8gpu/README.md)")
     for rel in done:
         console.info(f"  /{rel}")
-    console.ok(f"{len(done)} files in {out}")
-    return done
+    console.ok(f"{len(done)} files and {len(plugins)} realigned plug-ins in {out}")
+    return done + plugins
+
+
+def _add_gpu(gpu: str, out: str) -> list[str]:
+    if not os.path.isfile(os.path.join(gpu, GPU_MARKER)):
+        raise N0irError(f"{gpu} has no /{GPU_MARKER}; make it with tools/a8gpu/build_overlay.py")
+    added = []
+    for base, _dirs, names in os.walk(gpu):
+        for n in names:
+            src = os.path.join(base, n)
+            rel = os.path.relpath(src, gpu)
+            dst = os.path.join(out, rel)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            if os.path.exists(dst):
+                os.remove(dst)
+            try:
+                os.link(src, dst)           # the arm64 shared cache alone is 811 MB
+            except OSError:
+                shutil.copy2(src, dst)
+            added.append(rel)
+    return sorted(added)
 
 
 def same_content(rel: str, a: bytes, b: bytes) -> bool:
@@ -242,7 +284,9 @@ class Live:
         size = self.run(f"ls -ln {dst}.n0ir-new").split()
         if len(size) < 5 or int(size[4]) != len(data):
             raise N0irError(f"/{rel}: incomplete copy; the original was left alone")
-        owner = "" if "/mobile/" not in rel else f" && chown mobile:mobile {dst}.n0ir-new"
+        # The debug shell has no chown by default; root-owned and readable works too.
+        owner = "" if "/mobile/" not in rel else (
+            f" && {{ ! command -v chown >/dev/null || chown mobile:mobile {dst}.n0ir-new; }}")
         # Keep the first version of anything replaced, except our own helpers.
         keep = "" if rel.startswith("private/var/") or "n0ir_" in rel else (
             f"[ ! -f {dst} ] || [ -e {dst}.stock ] || cp -p {dst} {dst}.stock; ")
@@ -286,8 +330,13 @@ class Live:
         for rel in self.tree_files():
             local = os.path.join(self.tree, rel)
             want = _read(self.tree, rel)
-            rc, cur = self._runner(f"cat {shlex.quote('/' + rel)} 2>/dev/null", b"")
-            if rc == 0 and same_content(rel, cur, want):
+            if len(want) >= BIG:
+                rc, cur = self._runner(f"ls -ln {shlex.quote('/' + rel)} 2>/dev/null", b"")
+                same = rc == 0 and len(cur.split()) > 4 and int(cur.split()[4]) == len(want)
+            else:
+                rc, cur = self._runner(f"cat {shlex.quote('/' + rel)} 2>/dev/null", b"")
+                same = rc == 0 and same_content(rel, cur, want)
+            if same:
                 console.ok(f"/{rel}")
             elif write:
                 self.push(rel, want, os.stat(local).st_mode & 0o7777)
@@ -315,26 +364,31 @@ class Live:
         return left
 
     def set_debug(self, on: bool) -> None:
-        """Wrap (or unwrap) backboardd and SpringBoard with the logging dylibs."""
-        for rel, lib, log in (("usr/libexec/backboardd", "n0ir_frametrace", "bb.log"),
-                              (f"{SPRINGBOARD}/SpringBoard", "n0ir_crashlog", "sb.log")):
-            dst = "/" + rel
-            wrapped = self._runner(f"[ -f {dst}.real ]", b"")[0] == 0
-            if not on:
-                if wrapped:
-                    self.run(f"cp -p {dst}.real {dst}.n0ir-new && mv {dst}.n0ir-new {dst} "
-                             f"&& mv {dst}.real {dst}.stock")
-                console.ok(f"{dst}: stock binary")
-                continue
-            with open(os.path.join(self.helpers or "", lib + ".dylib"), "rb") as f:
-                self.push(f"usr/lib/{lib}.dylib", f.read(), 0o755)
-            if not wrapped:
-                self.run(f"cp -p {dst} {dst}.real")
-            script = (f"#!/bin/sh\nexec /usr/bin/env DYLD_INSERT_LIBRARIES=/usr/lib/{lib}.dylib "
-                      f"{dst}.real \"$@\" >{LOGS}/{log} 2>&1\n")
-            self.run(f"cat > {dst}.n0ir-new && chmod 755 {dst}.n0ir-new && mv {dst}.n0ir-new {dst}",
-                     script.encode())
-            console.ok(f"{dst}: logging to {LOGS}/{log}")
+        """Turn the frame log (backboardd) and the crash log (SpringBoard) on or off.
+
+        Both are loaded through the environment. The binaries keep their names: Apple's
+        camera code aborts SpringBoard when the process is called anything else.
+        """
+        lib = "/usr/lib/n0ir_crashlog.dylib"
         if on:
-            self.run(f": >> {LOGS}/sb.crash; chmod 666 {LOGS}/sb.crash; "
-                     f"echo 0 > {LOGS}/ft_mode; chmod 644 {LOGS}/ft_mode")
+            for name in ("n0ir_frametrace", "n0ir_crashlog"):
+                with open(os.path.join(self.helpers or "", name + ".dylib"), "rb") as f:
+                    self.push(f"usr/lib/{name}.dylib", f.read(), 0o755)
+        job = plistlib.loads(self.run(f"cat /{SPRINGBOARD_PLIST}"))
+        env = job.setdefault("EnvironmentVariables", {})
+        if on:
+            env["DYLD_INSERT_LIBRARIES"] = lib
+            job["StandardOutPath"] = job["StandardErrorPath"] = f"{LOGS}/sb.log"
+        else:
+            env.pop("DYLD_INSERT_LIBRARIES", None)
+            job.pop("StandardOutPath", None)
+            job.pop("StandardErrorPath", None)
+        if not env:
+            del job["EnvironmentVariables"]
+        self.push(SPRINGBOARD_PLIST, plistlib.dumps(job, fmt=plistlib.FMT_BINARY), 0o644)
+        if on:
+            self.run(f": >> {LOGS}/sb.crash; : >> {LOGS}/sb.log; chmod 666 {LOGS}/sb.crash {LOGS}/sb.log; "
+                     f"echo 0 > {LOGS}/ft_mode; chmod 644 {LOGS}/ft_mode; : > {LOGS}/ui_trace")
+        else:
+            self.run(f"rm -f {LOGS}/ui_trace")
+        console.ok(f"UI loggers {'on' if on else 'off'} from the next boot (logs in {LOGS})")
