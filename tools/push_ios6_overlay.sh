@@ -45,8 +45,18 @@ S "untar /mnt1" < "$OV/root_overlay.tar"
 echo "== var overlay -> /mnt2"
 S "untar /mnt2" < "$OV/var_overlay.tar"
 
+# SpringBoard's SBPlatformController throws 'Unable to load configuration' for an
+# unknown hardware model: the iPhone5,1 (N41AP) userland does not ship an N102AP
+# (iPod7,1) capability plist, so iOS 6 SpringBoard crash-loops and the console
+# never hands off. The iPod touch 6G has the same 640x1136 4" panel as the
+# iPhone 5, so N41AP.plist is a correct config -- reuse it as N102AP.plist (the
+# same move Skeuse makes for N69AP on the SE).
+echo "== SpringBoard N102AP capability plist (reuse iPhone5 N41AP)"
+SBA=/mnt1/System/Library/CoreServices/SpringBoard.app
+S "[ -f $SBA/N102AP.plist ] || /bin/cat $SBA/N41AP.plist > $SBA/N102AP.plist"
+
 echo "== verify"
-S "/bin/ls -l /mnt1/usr/sbin/sshd /mnt1/bin/sh /mnt1/Library/LaunchDaemons /mnt2/root/.ssh"
+S "/bin/ls -l /mnt1/usr/sbin/sshd /mnt1/bin/sh /mnt1/Library/LaunchDaemons /mnt2/root/.ssh $SBA/N102AP.plist"
 S "/bin/sync"
 S "/sbin/umount /mnt2" || true
 S "/sbin/umount /mnt1" || true

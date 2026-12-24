@@ -1420,6 +1420,46 @@ def applekeystore_sepless(kc: KernelCache) -> PatchResult:
                        note=f"entry {entry:#x} -> cave {cave:#x}")
 
 
+# AppleH7DisplayPipe iomfb_pa scanout: ccmp / b.eq / movz w8,#0x9114 / mov w9,#1 /
+# strb w9,[x19,x8].  The b.eq (2nd word) skips the store that sets the
+# "use iomfb_pa physical scanout" flag; NOP it so the flag is always set.
+_IOMFB_PA_SIG = [0x7A401904, 0x54000080, 0x52922288, 0x320003E9, 0x38286A69]
+# IOSurfaceClient lock_surface size check: cmp w8,#0x3c8 / b.ne / ldr w24,[x22].
+# `cmp #0x3c8` is unique in the kernel. b.ne (reject != 0x3c8) -> b.lo (accept
+# anything >= 0x3c8), so iOS 6's larger IOSurfaceLockResult passes.
+_LOCK_SURFACE_SIG = [0x710F211F, 0x54000801, 0xB94002D8]
+
+
+def iomfb_scanout(kc: KernelCache) -> PatchResult:
+    """Stage 3 (Skeuse p26): force iomfb_pa scanout + relax lock_surface size.
+
+    Without this every daemon (backboardd, SpringBoard, ...) comes up but the
+    display controller keeps scanning out the kernel console framebuffer instead
+    of the surface backboardd composites into, so the screen stays on the verbose
+    boot console. p26 has two edits in __PLK_TEXT_EXEC:
+      * A1 AppleH7DisplayPipe: NOP the b.eq so the iomfb_pa physical-scanout flag
+        is always set (fixes the band/wrap; here the whole handoff);
+      * A2 IOSurfaceClient lock_surface: b.ne -> b.lo on the 0x3c8 size check so
+        iOS 6's larger IOSurfaceLockResult is accepted.
+    Both sites are found by signature; both originals are asserted.
+    """
+    name = "iomfb_scanout"
+    desc = "iomfb_pa physical scanout + lock_surface size check (p26 A1/A2)"
+    pa = _find_sig(kc, _IOMFB_PA_SIG)
+    ls = _find_sig(kc, _LOCK_SURFACE_SIG)
+    if not pa or not ls:
+        return PatchResult(name, "not_found", desc, stage=3,
+                           note=f"iomfb_pa={len(pa)} lock_surface={len(ls)}")
+    if len(pa) > 1 or len(ls) > 1:
+        return PatchResult(name, "located", desc, stage=3, note="ambiguous signature")
+    return PatchResult(name, "applied", desc, anchor_va=pa[0], stage=3,
+                       edits=[Edit(pa[0] + 4, 0x54000080, NOP,
+                                   "AppleH7DisplayPipe b.eq -> NOP (force iomfb_pa scanout)"),
+                              Edit(ls[0] + 4, 0x54000801, 0x54000803,
+                                   "IOSurface lock_surface size check b.ne -> b.lo")],
+                       note="Skeuse p26 A1/A2")
+
+
 # Order matters only for display. Stage 3 entries are gated out of the default
 # apply() by KernelPatcher.apply(max_stage=...); scan() always reports them.
 ALL_PATCHES = (amfi_get_out_of_my_way, cs_enforcement_disable, root_mount_rw,
@@ -1431,7 +1471,7 @@ ALL_PATCHES = (amfi_get_out_of_my_way, cs_enforcement_disable, root_mount_rw,
                gettimeofday_compat, mmap_fourk,
                hid_user_access, amfi_inherit_ipc_ports,
                iokit_mig_props_xml, apple0_exec_path, iosurface_smethods,
-               iomfb_compat, applekeystore_sepless)
+               iomfb_compat, applekeystore_sepless, iomfb_scanout)
 
 
 def scan(kc: KernelCache) -> list[PatchResult]:

@@ -447,3 +447,83 @@ externalMethod by cross-checking the externalMethod vtable slot against a kext
 whose externalMethod is known (e.g. IOMFB via its sMethods @ 0x6f76708), then
 hook our out-of-range path; (c) observe the live hang over SSH to confirm the
 exact selectors before patching.
+
+## Dec 24 — keystore works; narrowed to the IOMFB display takeover
+
+The SEP-less AppleKeyStore stand-in (`applekeystore_sepless`) **works**: after it,
+every UI daemon comes up and stays stable over SSH — lockdownd
+(com.apple.mobile.lockdown), backboardd, SpringBoard, securityd, keybagd. The
+original keystore/SEP blocker is cleared.
+
+Ruled out as the remaining blocker:
+- **`SandboxViolation: softwareupdated … /dev/rdisk0s1`** — harmless (Skeuse's SE
+  logs it too).
+- **HID deadlock** (Skeuse p28 "hang after ALS: open") — both halves are present
+  on device: kernel QueueSize fix (`hid_user_access`) and the IOHIDLib dyld-cache
+  unlock branch (cache off `0x284850` = `0ad1`, verified on-device).
+- **p26** (`iomfb_scanout`: iomfb_pa A1 + lock_surface A2) — ported and applied
+  (2-word diff, verified; A8 does use AppleH7DisplayPipe), but it did not change
+  the on-screen result.
+
+Remaining blocker: the screen stays on the **kernel verbose console**, i.e.
+backboardd never completes the IOMobileFramebuffer takeover. backboardd is
+killable (ABRT makes it relaunch, so it is not kernel-wedged), does not crash, and
+logs no error (its binary was wrapped so stderr → `/var/mobile/Library/Logs/bb.log`;
+only a benign BKTetherController line appears). The crash-report path is dead on
+this stripped userland (ABRT / `simulatecrash -r` write no report), so live thread
+stacks are not obtainable the easy way.
+
+Next (offline, no DFU): (a) check whether `AppleH7DisplayPipe::start_hardware`
+lights/scans out the A8 panel (A8 may need more display-pipe patching than the A9
+SE); (b) verify `iomfb_compat`'s swap_end/sel3/sel9 translation against the A8
+IOMFB struct layout (it was ported from the A9 SE). Ground truth needs either a
+fuller userland with working CrashReporter + stackshot, or a captured kernel
+display log (larger ring / serial).
+
+## Dec 24 (pm) — display handoff achieved; blocker moved to activation/LaunchServices
+
+The IOMFB takeover was not a kernel problem. SpringBoard was crash-looping in
+`-[SBPlatformController discoverCurrentConfiguration]` with
+`Couldn't determine configuration for N102AP` → `NSInternalInconsistencyException:
+Unable to load configuration`, because the iPhone5,1 (N41AP) userland ships no
+capability plist for the iPod7,1 model `N102AP`. While SpringBoard died on launch
+the kernel console kept owning the framebuffer.
+
+**Fix:** copy `N41AP.plist` → `N102AP.plist` in
+`/System/Library/CoreServices/SpringBoard.app/`. The iPod touch 6G has the same
+640×1136 4" panel as the iPhone 5, so the N41AP config is correct. This is exactly
+Skeuse's move for `N69AP` on the SE (prepare_se_rootfs.sh §4). Applied live and
+wired into `tools/push_ios6_overlay.sh` (via `cat`, so no dependency on `cp` in the
+restore ramdisk).
+
+**Result:** console → Apple logo → a brief flash of glitched colors → black.
+SpringBoard now has a stable PID (no crash-loop) and runs well past the config
+crash. The colored flash is meaningful: SpringBoard *did* acquire the framebuffer
+and push pixels. The garble is a software-render surface-format/stride mismatch on
+A8 under `CA_NO_ACCEL` — the same IOMFB surface tuning Skeuse's p26 / surface work
+targets — not a crash.
+
+**New blocker (startup, not display):** SpringBoard parks early. `sb.log`:
+`*** failed to connect to lockdown...` + `No AppleBaseband service detected`
+(the latter is normal on an iPod). A live main-thread stack (captured with the
+injected `libn0irself.dylib` dumper) shows it blocked in a synchronous `mach_msg`
+from **MobileCoreServices / LaunchServices**, reached via a QuartzCore CA
+transaction from SpringBoard `main`. The device is **unactivated**
+(`/var/root/Library/Lockdown` is empty).
+
+Next: activation bypass. Skeuse injects `libSkeuSELockdownShim` into lockdownd
+(forces `ShouldHactivate`, self-activates) and sets purplebuddy `SetupVersion=3`.
+Our `lockdownd` differs from Skeuse's (byte @0x1aeae is `0120`, not their stock
+`0246` / hacktivation `0122`), so their 2-byte offset does **not** transfer — the
+should_hactivate site must be found in our binary, or port the shim.
+
+### On-device debugging method (no DFU; root FS is writable live over SSH)
+`task_for_pid` is gated by AMFI (`_permitUnrestrictedDebugging` → amfid untrusted),
+and the `task_for_pid-allow` entitlement gets the tool SIGKILLed; crash reports do
+not persist on this stripped userland. Working approach: inject an in-process dylib
+via a shell wrapper + `DYLD_INSERT_LIBRARIES` (library validation is off), and dump
+`task_threads(mach_task_self_)` from inside the target — no entitlement needed. See
+`tools/n0ir_selfstacks.c` (works) and `tools/n0ir_stackshot.c` (task_for_pid
+version, AMFI-blocked, kept for reference). Push binaries with `cat` over SSH
+(scp/sftp are unavailable on the overlay sshd). Symbolicate offline:
+`addr − image_load = file offset`, resolved against the shared cache / main binary.
