@@ -16,6 +16,7 @@ from unittest import mock
 from n0ir import images, ios6
 from n0ir.errors import N0irError
 from n0ir.kernel import KernelCache
+from n0ir.kernel import _apple80211 as wlan
 from n0ir.kernel import patches
 
 from ._fixtures import build_macho
@@ -165,6 +166,24 @@ class TestBuildTree(Tmp):
         self.assertEqual(self.read("out/" + ios6.GPU_MARKER), b"gl")
 
 
+    def test_wifi_files_and_jobs(self):
+        root = "root/"
+        self.file(root + ios6.WIFI_JOB, plistlib.dumps({"ProgramArguments": ["/usr/libexec/wifiFirmwareLoader"]}))
+        self.file(root + ios6.CAPTIVE_PLIST, plistlib.dumps({"Enabled": True, "x": 1}))
+        self.file("fw/bacchus.trx", b"fw")
+        self.file("fw/notes.md", b"no")
+        fw, helpers = os.path.join(self.dir, "fw"), os.path.join(self.dir, "helpers")
+        with self.assertRaises(N0irError):
+            self.build(wifi=fw, helpers=helpers)
+        self.file("helpers/n0ir_wifiloader", b"loader")
+        done = self.build(wifi=fw, helpers=helpers)
+        self.assertIn(ios6.WIFI_FIRMWARE + "/bacchus.trx", done)
+        self.assertNotIn(ios6.WIFI_FIRMWARE + "/notes.md", done)
+        self.assertEqual(plistlib.loads(self.read("out/" + ios6.WIFI_JOB))["ProgramArguments"],
+                         ["/usr/libexec/n0ir_wifiloader"])
+        self.assertEqual(plistlib.loads(self.read("out/" + ios6.CAPTIVE_PLIST)), {"Enabled": False, "x": 1})
+
+
 class TestLauncher(Tmp):
     """n0ir_ui.sh picks software drawing whenever the GPU cannot be proven to work."""
 
@@ -291,6 +310,37 @@ class TestMisc(unittest.TestCase):
     def test_chroot_shared_region_needs_the_volume_check(self):
         r = patches.chroot_shared_region(self._kernel(self.ENTRY + self.CHROOT[:-1] + [0xD503201F]))
         self.assertEqual(r.status, "not_found")
+
+    def _wlan(self, spoil=None):
+        """A kernel holding only the words apple80211_ios6 checks, plus an empty cave."""
+        text, h = 0xFFFFFFF006000000, 0x100
+        code = [0xD503201F] * 0x8000
+        for off, word in wlan.ANCHOR:
+            code[(h + off) // 4] = word
+        for off, old, _new, _note in wlan.EDITS:
+            code[(h + off) // 4] = old
+        if spoil is not None:
+            code[(h + wlan.EDITS[spoil][0]) // 4] = 0
+        code += [0] * 0x400
+        return KernelCache(build_macho([("__TEXT_EXEC", text, struct.pack("<%dI" % len(code), *code))])), text + h
+
+    def test_wifi_patch_hooks_and_returns_where_it_should(self):
+        kc, h = self._wlan()
+        r = patches.apple80211_ios6(kc)
+        self.assertEqual(r.status, "applied")
+        new = {e.va: e.new for e in r.edits}
+        self.assertEqual(len(new), len(r.edits))
+        target = lambda va: va + 4 * (((new[va] & 0x3FFFFFF) ^ 0x2000000) - 0x2000000)  # noqa: E731
+        cave = min(e.va for e in r.edits if e.old == 0)
+        off, _old, (_c, idx), _n = wlan.EDITS[0]
+        self.assertEqual(target(h + off), cave + 4 * idx)
+        for i, w in enumerate(wlan.CAVE_WORDS):
+            if not isinstance(w, int):
+                self.assertEqual(target(cave + 4 * i), h + w[1])
+
+    def test_wifi_patch_refuses_other_code(self):
+        last = max(range(len(wlan.EDITS)), key=lambda i: wlan.EDITS[i][0])
+        self.assertEqual(patches.apple80211_ios6(self._wlan(spoil=last)[0]).status, "located")
 
     def _sendright(self, *rows):
         code = 0xFFFFFFF006000000

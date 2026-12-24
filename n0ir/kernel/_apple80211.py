@@ -1,0 +1,53 @@
+# n0ir - checkm8/PongoOS boot framework for the iPod touch 6G.
+# Copyright (C) 2026  n0ir contributors; patches (C) 2026 KiwiOnGit (Skeuse)
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Skeuse's Apple80211 patches (p28 #8-#10, wlan_scanreq, GET 103) as words.
+
+Offsets are relative to the kernel's SCAN_RESULT handler: IO80211Family has the same
+code in the SE and iPod7,1 14D27 kernels, only moved as a block.
+"""
+B, CAVE = "B", "CAVE"          # (B, offset): branch to a kernel address; (CAVE, i): branch to cave word i
+
+# Enough of the SCAN_RESULT handler to find it: (offset, word).
+ANCHOR = ((0x64, 0x7102411F), (0x88, 0x350018F5), (0x230, 0x52801202), (0x254, 0xB9400BE8), (0x360, 0x52801202))
+
+CAVE_WORDS = [
+    0x528d3909, 0x72b00409, 0xeb09005f, 0x540000a0, 0x528d3929, 0x72b80409, 0xeb09005f, 0x54000061,
+    0xb900209f, 0x91410042, 0xa9bc5ff8, (B, 0x16964), 0x5280001b, 0x7102311f, 0x54000061,
+    0x5280003b, (B, 0x6c), 0x7102411f, 0x54000040, (B, 0x384), (B, 0x6c), 0x52801202, 0x3400005b,
+    0x52801182, (B, 0x234), 0x340000bb, 0x79424fe9, 0xb9412bea, 0x790257e9, 0xb9012fea, 0xb9400be8,
+    (B, 0x258), 0x52801202, 0x3400011b, 0x9102c3e9, 0xd28003ea, 0xb940052b, 0xb800452b, 0xf100054a,
+    0x54ffffa1, 0x52801182, (B, 0x364), 0x7106811f, 0x1a9f17fb, 0x7107411f, (B, 0x96a4), 0x34000056,
+    (B, 0x98f8), 0x340001fb, 0x9106d3e9, 0xd280082a, 0xb940012b, 0xb900312b, 0xd1001129, 0xf100054a,
+    0x54ffff81, 0x9102d3e9, 0x29007d3f, 0x29017d3f, 0x29027d3f, 0x29037d3f, 0x29047d3f, 0x29057d3f,
+    (B, 0x96e4), 0x2a0803f8, 0x7102511f, 0x54000080, 0x7101911f, 0x54000040, (B, 0x8cf0), (B,
+    0x8c80), 0x340000f5, 0x528088c8, 0x72bc1048, 0x6b0802bf, 0x54000041, 0x528000b5, (B, 0x3a4), (B,
+    0x8c), 0x5280001b, 0x7102311f, 0x54000061, 0x5280003b, (B, 0x3c60), 0x7102611f, 0x54000040, (B,
+    0x3db8), (B, 0x3c60), 0x52801302, 0x3400005b, 0x52801182, (B, 0x3ccc), 0x340000bb, 0x79424fe9,
+    0xb9412bea, 0x790257e9, 0xf9009bea, 0x794257e8, (B, 0x3cf0), 0x3400013b, 0x9102c3e9, 0xd28003ca,
+    0xb940052b, 0xb800452b, 0xf100054a, 0x54ffffa1, 0xb94133eb, 0xb9012beb, 0xaa1403e2, (B, 0x3d74),
+    0x35000375, 0x52813288, 0x6b0802ff, 0x540002e1, 0xb9465268, 0x340002a8, 0x7100411f, 0x52800209,
+    0x1a888128, 0x51000508, 0x340001e8, 0x52800689, 0x9b094d0a, 0x9119514a, 0x52800709, 0x9b094d0b,
+    0x9119516b, 0xb900357f, 0x5280060c, 0xb86c694d, 0xb82c696d, 0x7100118c, 0x54ffffa5, 0x51000508,
+    0x17fffff2, 0xb9068a7f, (B, 0x9388), (B, 0x93dc),
+]
+
+EDITS = [
+    (0x16960, 0xa9bc5ff8, (CAVE, 0), "Apple80211 ioctl dispatcher hook"),
+    (0x1de80, 0xa9be4ff4, 0x52800020, "Apple80211 entitlement check: mov w0,#1"),
+    (0x1de84, 0xa9017bfd, 0xd65f03c0, "Apple80211 entitlement check: ret"),
+    (0x64, 0x7102411f, (CAVE, 12), "SCAN_RESULT len hook"),
+    (0x230, 0x52801202, (CAVE, 21), "SCAN_RESULT copyin len hook"),
+    (0x254, 0xb9400be8, (CAVE, 25), "SCAN_RESULT post-copyin hook"),
+    (0x360, 0x52801202, (CAVE, 32), "SCAN_RESULT copyout hook"),
+    (0x96a0, 0x7107411f, (CAVE, 42), "ASSOCIATE len hook"),
+    (0x96e0, 0x350010d6, (CAVE, 46), "ASSOCIATE post-copyin hook"),
+    (0x8c78, 0x7102511f, (CAVE, 64), "CIPHER_KEY len hook"),
+    (0x8c9c, 0x52801282, 0x2a1803e2, "CIPHER_KEY copyin len = mov w2,w24"),
+    (0x88, 0x350018f5, (CAVE, 71), "SCAN_RESULT fetch error hook"),
+    (0x3c58, 0x7102611f, (CAVE, 79), "CURRENT_NETWORK len hook"),
+    (0x3cc8, 0x52801302, (CAVE, 88), "CURRENT_NETWORK copyin len hook"),
+    (0x3cec, 0x794257e8, (CAVE, 92), "CURRENT_NETWORK post-copyin hook"),
+    (0x3d70, 0xaa1403e2, (CAVE, 99), "CURRENT_NETWORK copyout hook"),
+    (0x9384, 0x350002d5, (CAVE, 110), "SET IOC 10 multi-SSID hook"),
+]

@@ -9,6 +9,7 @@ picture). Nothing here ships Apple code; you supply the firmware.
 | iPhone5,1 6.1.4 (10B350) root filesystem, decrypted and mounted | userland |
 | `N102.mtprops` from an iPod7,1 iOS root (`/usr/share/firmware/multitouch/`) | touch |
 | iPod7,1 10.2.1 (14D27) root filesystem, mounted | GPU drawing (optional) |
+| `C-4345__s-B1` from the same root (`/usr/share/firmware/wifi/`) | Wi-Fi firmware |
 | a bootstrap root with armv7 sshd/bash | SSH overlay (`tools/build_ios6_overlay.py`) |
 
 ## 1. Boot chain (Mac only)
@@ -24,7 +25,8 @@ python3 -m n0ir prepare --ios6 --quiet --root disk0s2 --ipsw <10.2.1.ipsw> --im4
 ```bash
 tools/build_ios6_helpers.sh
 python3 tools/a8gpu/build_overlay.py <mounted 10.2.1> work/ios6_helpers work/ios6_gpu
-python3 -m n0ir ios6 build --rootfs <mounted 6.1.4> --mtprops N102.mtprops --gpu work/ios6_gpu
+python3 -m n0ir ios6 build --rootfs <mounted 6.1.4> --mtprops N102.mtprops \
+    --wifi C-4345__s-B1 --gpu work/ios6_gpu
 ```
 
 Leave out `build_overlay.py` and `--gpu` to draw in software (much slower).
@@ -38,6 +40,7 @@ Output goes to `work/ios6_adapted`:
 | `N102AP.plist` | SpringBoard needs a capability file for this model |
 | `com.apple.backboardd.plist`, `/usr/libexec/n0ir_ui` | tests the GPU at each start, then runs backboardd with GPU or software drawing |
 | GPU overlay | iOS 10 GL stack, arm64 shader compiler (`tools/a8gpu/README.md`) |
+| Wi-Fi firmware, `n0ir_wifiloader` and its job, `CaptiveNetworkSupport` off | the iPhone 5 loader cannot load this chip; hotspot login pages no longer open by themselves |
 | `N102.mtprops` | touch controller settings |
 | `fstab`, `com.apple.purplebuddy.plist` | disk layout, skip Setup |
 

@@ -22,6 +22,18 @@ dylib() {
     "${LD[@]}" -dylib -install_name "/usr/lib/$1.dylib" -o "$OUT/$1.dylib" "$OBJ/$1.o" ios6_libSystem.tbd
     codesign -f -s - "$OUT/$1.dylib"
 }
+fw() { # <file> <install name> <symbols>
+    printf -- "--- !tapi-tbd\ntbd-version: 4\ntargets: [ armv7-ios ]\ninstall-name: '%s'\nexports:\n  - targets: [ armv7-ios ]\n    symbols: [ %s ]\n...\n" "$2" "$3" > "$OBJ/$1.tbd"
+}
+fw IOKit /System/Library/Frameworks/IOKit.framework/Versions/A/IOKit "_kIOMasterPortDefault, _IOServiceMatching, \
+_IOServiceGetMatchingService, _IOServiceOpen, _IOServiceClose, _IOObjectRelease, _IOConnectCallScalarMethod, \
+_IOConnectCallStructMethod, _IORegistryEntryCreateCFProperty"
+fw CF /System/Library/Frameworks/CoreFoundation.framework/CoreFoundation "_CFStringCreateWithCString, _CFStringGetCString, \
+_CFArrayGetCount, _CFArrayGetValueAtIndex, _CFDictionaryGetValue, _CFGetTypeID, _CFStringGetTypeID, _CFArrayGetTypeID, \
+_CFBooleanGetTypeID, _CFBooleanGetValue, _CFRelease"
+xcrun clang "${CFLAGS[@]}" -c n0ir_wifiloader.c -o "$OBJ/wl.o"
+"${LD[@]}" -e _main -o "$OUT/n0ir_wifiloader" "$OBJ/wl.o" "$OBJ/IOKit.tbd" "$OBJ/CF.tbd" ios6_libSystem.tbd
+codesign -f -s - --entitlements n0ir_wifiloader.ent.plist "$OUT/n0ir_wifiloader"
 exe n0ir_poke
 exe n0ir_stackshot
 exe n0ir_prof

@@ -46,6 +46,10 @@ FSTAB_DATA = (b"/dev/disk0s2 / hfs rw 0 1\n"
 SETUP_DONE = {"AssistantPresented": True, "SetupDone": True,
               "SetupFinishedAllSteps": True, "SetupVersion": 3}
 LOGS = "/var/mobile/Library/Logs"
+WIFI_LOADER = "usr/libexec/n0ir_wifiloader"
+WIFI_JOB = "System/Library/LaunchDaemons/com.apple.wifiFirmwareLoader.plist"
+WIFI_FIRMWARE = "usr/share/firmware/wifi/C-4345__s-B1"
+CAPTIVE_PLIST = "System/Library/SystemConfiguration/CaptiveNetworkSupport.bundle/Info.plist"
 GPU_MARKER = "usr/lib/n0irgl/OpenGLES.framework/OpenGLES"
 BIG = 64 << 20               # compared by size only: reading one back takes minutes
 
@@ -145,11 +149,13 @@ def _write(root: str, rel: str, data: bytes, mode: int = 0o644) -> None:
 
 
 def build_tree(rootfs: str, out: str, mtprops: str | None = None,
-               gpu: str | None = None) -> list[str]:
+               gpu: str | None = None, wifi: str | None = None,
+               helpers: str | None = None) -> list[str]:
     """Write the adapted files under `out`; returns their relative paths.
 
     `gpu` is a directory made by tools/a8gpu/build_overlay.py. Without it the UI is
-    drawn in software.
+    drawn in software. `wifi` is C-4345__s-B1 from an iPod7,1 iOS root (firmware/wifi);
+    it also needs `helpers` for the firmware loader.
     """
     console.step("Building the adapted iOS 6 files")
     recipe = load_edits()
@@ -189,6 +195,10 @@ def build_tree(rootfs: str, out: str, mtprops: str | None = None,
         done.append(MTPROPS)
     else:
         console.warn("no --mtprops: touch needs N102.mtprops from an iPod7,1 iOS root filesystem")
+    if wifi:
+        done += _add_wifi(rootfs, out, wifi, helpers)
+    else:
+        console.warn("no --wifi: Wi-Fi needs the C-4345__s-B1 firmware from an iPod7,1 iOS root filesystem")
     if gpu:
         done += _add_gpu(gpu, out)
     else:
@@ -197,6 +207,29 @@ def build_tree(rootfs: str, out: str, mtprops: str | None = None,
         console.info(f"  /{rel}")
     console.ok(f"{len(done)} files and {len(plugins)} realigned plug-ins in {out}")
     return done + plugins
+
+
+def _add_wifi(rootfs: str, out: str, wifi: str, helpers: str | None) -> list[str]:
+    loader = os.path.join(helpers or "", os.path.basename(WIFI_LOADER))
+    if not os.path.isfile(loader):
+        raise N0irError(f"no {loader}; run tools/build_ios6_helpers.sh first")
+    names = sorted(n for n in os.listdir(wifi) if n.endswith((".trx", ".txt", ".clmb", ".txcb")))
+    if not any(n.endswith(".trx") for n in names):
+        raise N0irError(f"{wifi} holds no Wi-Fi firmware (.trx)")
+    for n in names:
+        _write(out, f"{WIFI_FIRMWARE}/{n}", _read(wifi, n))
+    with open(loader, "rb") as f:
+        _write(out, WIFI_LOADER, f.read(), 0o755)
+    # iOS 6's own loader only speaks the iPhone 5's driver protocol.
+    job = plistlib.loads(_read(rootfs, WIFI_JOB))
+    job["ProgramArguments"] = ["/" + WIFI_LOADER]
+    _write(out, WIFI_JOB, plistlib.dumps(job, fmt=plistlib.FMT_BINARY))
+    # From Skeuse: this plug-in keeps en0 from becoming the primary network, so nothing
+    # resolves. The cost: no automatic login page on public hotspots.
+    info = plistlib.loads(_read(rootfs, CAPTIVE_PLIST))
+    info["Enabled"] = False
+    _write(out, CAPTIVE_PLIST, plistlib.dumps(info, fmt=plistlib.FMT_BINARY))
+    return [f"{WIFI_FIRMWARE}/{n}" for n in names] + [WIFI_LOADER, WIFI_JOB, CAPTIVE_PLIST]
 
 
 def _add_gpu(gpu: str, out: str) -> list[str]:

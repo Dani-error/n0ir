@@ -22,6 +22,7 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass, field
 
+from . import _apple80211 as wlan
 from . import arm64
 from .macho import KernelCache
 
@@ -135,6 +136,13 @@ def _find_sig(kc: KernelCache, words: list[int]) -> list[int]:
     return out
 
 
+def _u32_or_none(kc: KernelCache, va: int) -> int | None:
+    try:
+        return kc.u32(va)
+    except (ValueError, KeyError, IndexError, struct.error):
+        return None
+
+
 def _b(src_va: int, dst_va: int) -> int:
     """Encode an unconditional `B` from `src_va` to `dst_va` (±128 MB)."""
     return 0x14000000 | (((dst_va - src_va) >> 2) & 0x03FFFFFF)
@@ -185,6 +193,7 @@ _CAVE_SLOTS = {
     "iomfb_sel9":      0x550,   #  5 words -> 0x564
     "aks_sepless":     0x570,   # 35 words -> 0x5fc (<= 0x600 reserve)
     "hid_event_format": -0x200, # 59 words -> -0x114; the reserve is full, so this sits below it
+    "apple80211_ios6": -0x500,  # 138 words -> -0x2d8
 }
 
 
@@ -1627,6 +1636,34 @@ def chroot_shared_region(kc: KernelCache) -> PatchResult:
                               Edit(vol, beq, 0x14000000 | off, "b.eq -> B (any volume)")])
 
 
+def apple80211_ios6(kc: KernelCache) -> PatchResult:
+    """Stage 3 (Skeuse p28): accept the Wi-Fi requests iOS 6's 32-bit wifid makes.
+
+    Converts the smaller iOS 6 structs (scan, scan result, join, key, current network)
+    in both directions, and drops the entitlement iOS 6's wifid does not have. Without
+    it wifid finds no Wi-Fi device.
+    """
+    name = "apple80211_ios6"
+    desc = "Apple80211 ioctls: iOS 6 struct layouts, no entitlement check (Wi-Fi)"
+    (off0, word0), *rest = wlan.ANCHOR
+    hits = [va - off0 for va in _find_sig(kc, [word0])
+            if all(_u32_or_none(kc, va - off0 + o) == w for o, w in rest)]
+    if len(hits) != 1:
+        return PatchResult(name, "not_found" if not hits else "located", desc, stage=3,
+                           note=f"{len(hits)} SCAN_RESULT handlers match")
+    h, cave = hits[0], _cave_base(kc, name)
+    odd = [f"{h + o:#x}" for o, old, _new, _n in wlan.EDITS if _u32_or_none(kc, h + o) != old]
+    if odd:
+        return PatchResult(name, "located", desc, anchor_va=h, stage=3,
+                           note="unexpected code at " + ", ".join(odd))
+    words = [w if isinstance(w, int) else _b(cave + 4 * i, h + w[1])
+             for i, w in enumerate(wlan.CAVE_WORDS)]
+    edits = _cave_fill(cave, words, "apple80211 cave")
+    edits += [Edit(h + o, old, new if isinstance(new, int) else _b(h + o, cave + 4 * new[1]), note)
+              for o, old, new, note in wlan.EDITS]
+    return PatchResult(name, "applied", desc, anchor_va=h, stage=3, edits=edits)
+
+
 # Order matters only for display. Stage 3 entries are gated out of the default
 # apply() by KernelPatcher.apply(max_stage=...); scan() always reports them.
 ALL_PATCHES = (amfi_get_out_of_my_way, cs_enforcement_disable, root_mount_rw,
@@ -1639,7 +1676,8 @@ ALL_PATCHES = (amfi_get_out_of_my_way, cs_enforcement_disable, root_mount_rw,
                hid_user_access, hid_event_format, amfi_inherit_ipc_ports,
                iokit_mig_props_xml, apple0_exec_path, iosurface_smethods,
                iomfb_compat, applekeystore_sepless, iomfb_scanout,
-               sandbox_seatbelt, chroot_shared_region, iosurface_sendright)
+               sandbox_seatbelt, chroot_shared_region, iosurface_sendright,
+               apple80211_ios6)
 
 
 def scan(kc: KernelCache) -> list[PatchResult]:

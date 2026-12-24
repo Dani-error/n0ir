@@ -17,7 +17,7 @@ Skeuse (GPL-2.0; `KiwiOnGit`), retargeted from A9 to A8.
 > starts at boot. `gpu_ui.sh on` then switched the live UI: backboardd stayed up, 359 swaps went
 > through without an error, and the captured lock screen is clean. The user confirmed the
 > physical screen: smooth, no glitches. GPU drawing is now the default (`n0ir_ui`); that
-> default is installed but its first boot is still to be checked.
+> default has booted once and picked the GPU by itself.
 
 ## Why A8 differs from A9 (the useful part)
 

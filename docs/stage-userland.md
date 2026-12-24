@@ -778,13 +778,26 @@ mDNSResponder, and mDNSResponder died with SIGBUS each time it loaded `WiFiD2DPl
 `NullHALPlugin` problem again. Loading every on-disk 6.1.4 library with dlopen (except kext and
 L2TP plug-ins) found 106 that die this way; nearly all have `__LINKEDIT` below 0x4000. All 106 are
 realigned and installed (originals: `/var/root/plugins16k_stock.tar`). mDNSResponder then stayed
-up and SpringBoard went back to its run loop without a restart; opening Notification Center again
-is not yet tested. BTServer now has a pid too. 51 repaired files could not be fully loaded in the
+up and SpringBoard went back to its run loop without a restart. The user confirms Notification
+Center works. BTServer now has a pid too. 51 repaired files could not be fully loaded in the
 test program (missing host symbols), but none crashes any more.
 
-**The app-close animation is skipped (cause likely, not proven).** `IOSurfaceLookupFromMachPort`
+**The app-close animation was skipped (fixed, user-confirmed).** `IOSurfaceLookupFromMachPort`
 returns NULL on our kernel: `IOSurfaceSendRight` wants a 0x3c8-byte reply and iOS 6 asks for 0x548.
 A small test on the iPod shows lookup by id working and lookup by port failing, with the kernel
 logging `outputCount count mismatch 0x548 0x3c8`. So no process can open a picture another one sends
-it, which the closing-app snapshot probably needs. `iosurface_sendright` (Skeuse p28) relaxes the
-size. It is in `work/boot_ios6_hfs/kernelcache.img4` (previous: `.pre_sendright`), **not booted yet**.
+it, which the closing-app snapshot needs. `iosurface_sendright` (Skeuse p28) relaxes the
+size. Booted: the lookup by port works.
+
+## Dec 24 (late) — Wi-Fi
+
+The chip is a BCM4345 B1 (module CORO, vendor u, 3.7). iOS 10's kernel driver finds it but waits for
+firmware, and iOS 6's `wifiFirmwareLoader` exits 1 (old protocol, iPhone 5 chip). `n0ir_wifiloader`
+(from Skeuse) loads the `C-4345__s-B1` files: `FirmwareLoaded now: 1`, firmware 7.63.44, `en0` created.
+
+wifid still reports no device, because iOS 6's Apple80211 structs are smaller than iOS 10's.
+`apple80211_ios6` is Skeuse's conversion (17 edits, 138 cave words); all 17 original words match our
+kernel at a constant -0xf000. Installed in `kernelcache.img4` (previous: `.pre_wlan`), **not booted yet**.
+
+Not ported on purpose: Skeuse saves Wi-Fi passwords by replacing the keychain's hardware encryption
+with a fixed key plus a bit flip (`aes_0x835`, `aks_wrap`), so anyone with disk access can read them.
