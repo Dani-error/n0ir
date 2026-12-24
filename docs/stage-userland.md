@@ -579,3 +579,49 @@ Pending: DFU boot to test — expect installd to complete its reconcile, lsd to 
 seeding, and SpringBoard to present (home screen, or the Setup assistant, since
 hacktivated). lsd/installd still carry the stack-dumper wrapper to catch a further
 wedge; SpringBoard runs clean.
+
+## Dec 24 (late) — full userland boots to a live SpringBoard; blocker = scanout surface
+
+Status: iOS 6 boots to a fully-running, idle SpringBoard. Every daemon healthy. The
+screen is black only because the display scanout surface is wrong (not a boot failure).
+
+### installd unblocked — it was the keystore, not sandbox
+installd wedged uninterruptibly right after "Set container path for com.apple.weather".
+Injected stack (see tooling below) showed the real wedge:
+`installd -> MobileKeyBag MKBGetDeviceLockState -> IOKit externalMethod -> mach_msg`.
+Our SEP-less AppleKeyStore kernel stand-in (`applekeystore_sepless`) does not answer
+the lock-state selector MKBGetDeviceLockState issues, so the call fell through to the
+absent SEP and blocked forever.
+
+Fix (userland cache stub, live-applicable, no kernel rebuild): stub `_MKBGetDeviceLockState`
+in `dyld_shared_cache_armv7s` to `movs r0,#0; bx lr` (`00207047`) at cache file offset
+`0x554ac5c`. Returns 0 (= device unlocked, correct for a no-passcode device); installd
+only *logs* the result (passes it to MOLogWrite), so the value is not load-bearing.
+After this: installd sits idle in its CFRunLoop; lsd finishes seeding and exits 0;
+com.apple.aggregated comes up. The earlier sandbox stub (`0x939b334`) stays — it moved
+the wedge one step forward to this keystore call.
+
+### Verbose console was overdrawing the framebuffer
+The kernel console (`-v`) and backboardd both draw through IOMobileFramebuffer; kernel
+log writes kept re-grabbing the panel after SpringBoard composited. Removed `-v` by
+blanking the baked boot-args in `work/boot_ios6_hfs/iBEC.patched` at `0x37119`
+("-v " -> "   ", length-preserving) and re-stitching `iBEC.img4` with
+`img4 -i iBEC.patched -o iBEC.img4 -M IM4M -A -T ibec`. Verified: only those 2 bytes
+differ from the known-good iBEC. Also removed the `com.n0ir.diag` watcher (printed to
+/dev/console every 15s). After a clean boot the console is gone — screen goes black.
+
+### SpringBoard is alive (proof)
+Injected `libn0irself.dylib` via the daemon wrapper (DYLD_INSERT_LIBRARIES + N0IR_DUMP_*)
+and dumped threads. SpringBoard: 217 images loaded; main thread idle in
+`BackBoardServices -> mach_msg` (its normal UIKit/BackBoard event loop) = startup
+complete, UI drawn. backboardd up with QuartzCore/IOMobileFramebuffer/IOSurface/
+CoreSurface loaded. Backlight on (LCD reacts to pressure). Earlier boots showed garbage
+pixels, so scanout hardware + backlight work.
+
+### Remaining blocker: scanout surface plumbing
+IOMFB scans out a black/garbage buffer, not the IOSurface backboardd composites
+SpringBoard into. Prime suspect: the p26 `iomfb_pa` fixed physical scanout address
+(`iomfb_scanout` in n0ir/kernel/patches.py) does not match backboardd's composite
+surface on the A8 `AppleH7DisplayPipe`. Next step: trace how AppleH7DisplayPipe picks
+its scanout surface and make it use backboardd's composited IOSurface (or steer
+backboardd's render target to the p26 address).
