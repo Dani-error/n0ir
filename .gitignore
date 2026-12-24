@@ -24,3 +24,8 @@ work/
 
 # Vendored third-party tool binaries (gaster, img4, iBoot64Patcher, ...)
 vendor/
+
+# A8 GPU bridge: in-place build outputs (dylibs are Apple-derived, never commit)
+tools/a8gpu/*.o
+tools/a8gpu/*.dylib
+tools/a8gpu/*.tar
