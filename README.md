@@ -33,7 +33,7 @@ n0ir install
 `n0ir install` finds or downloads the firmware, builds everything, and then guides you into DFU
 mode. The iPod shows its progress in its own colour. **It erases the iPod**, and asks before it does.
 
-> **Status:** iOS 6 itself is in daily use on a real iPod. The one-command installer is new: it
+> **Status:** iOS 6 itself runs on a real iPod, as listed below. The one-command installer is new: it
 > builds the same files and boot images that iPod runs and is tested against a simulated iPod, but it
 > has not installed a real one yet.
 
