@@ -1150,3 +1150,8 @@ installing inside Cydia works. A normal DFU boot with tweaks works, too (checked
 
 Found by it: `n0ir ios6 check` and everything else that flushes failed over SSH with exit 127, because a fresh install has no
 `/var/root/n0ir_poke`. `Live` now copies the helpers over when they are missing.
+
+**Laggy after resprings.** `n0ir_ui` falls back to software drawing when backboardd starts more than 3 times within a minute of each
+other. It counted resprings as crashes, so trying WinterBoard themes switched the GPU off ("started 5 times in a row"). It now asks launchd
+how the last run ended: SIGTERM (15) is a respring and resets the count; anything else counts as before. On the iPod: five resprings in a
+row stay on the GPU, three forced crashes (SIGSEGV) still switch to software, and the next respring brings the GPU back.

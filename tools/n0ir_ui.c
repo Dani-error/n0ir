@@ -1,7 +1,7 @@
 /* n0ir_ui: launchd runs this as the backboardd job. It proves the A8 GPU can draw, sets the drawing
  * mode, then becomes backboardd (exec keeps the pid, so the job's ports still work).
- * Software drawing is used when the GL stack is missing, its test fails or takes over 20 s, the job was
- * started more than 3 times within a minute of each other, or ui_software exists in the logs folder.
+ * Software drawing is used when the GL stack is missing, its test fails or takes over 20 s, the job
+ * crashed 3 times within a minute of each other (resprings do not count), or ui_software exists in the logs folder.
  * A program and not a script, because stock iOS 6 has no shell.
  * Build: tools/build_ios6_helpers.sh.  SPDX-License-Identifier: GPL-2.0-or-later */
 #include <fcntl.h>
@@ -45,14 +45,31 @@ static long digits(const char **p) {                /* -1: not a number */
     *p = s;
     return ok ? v : -1;
 }
-/* How many times in a row the job has started, each less than a minute after the last. */
+/* True when backboardd was asked to stop (SIGTERM): that is a respring. Crashes and hangs end with another signal. */
+extern void *launch_data_alloc(int type), *launch_data_new_string(const char *), *launch_msg(void *),
+    *launch_data_dict_lookup(void *, const char *);
+extern char launch_data_dict_insert(void *, void *, const char *);
+extern int launch_data_get_type(void *);
+extern long long launch_data_get_integer(void *);
+static int was_respring(void) {
+    const char *fake = getenv("N0IR_LAST_EXIT");
+    if (fake) return digits(&fake) == SIGTERM;
+    void *ask = launch_data_alloc(1 /* dictionary */), *job, *status;
+    if (!ask) return 0;
+    launch_data_dict_insert(ask, launch_data_new_string("com.apple.backboardd"), "GetJob");
+    job = launch_msg(ask);
+    if (!job || launch_data_get_type(job) != 1) return 0;
+    status = launch_data_dict_lookup(job, "LastExitStatus");
+    return status && launch_data_get_type(status) == 4 /* integer */ && launch_data_get_integer(status) == SIGTERM;
+}
+/* How many times in a row the job has started without a respring, each less than a minute after the last. */
 static int quick_starts(void) {
     char b[64];
     long now = (long)time(NULL), n = 1;
     read_file(in_logs("ui_starts"), b, sizeof b);
     const char *p = b;
     long last = digits(&p), count = *p == ' ' ? (p++, digits(&p)) : -1;
-    if (last >= 0 && count >= 0 && now >= last && now - last < 60) n = count + 1;
+    if (last >= 0 && count >= 0 && now >= last && now - last < 60 && !was_respring()) n = count + 1;
     int fd = open(in_logs("ui_starts"), O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd >= 0) {
         int k = snprintf(b, sizeof b, "%ld %ld\n", now, n);
