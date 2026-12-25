@@ -132,6 +132,9 @@ class Device:
     fresh = False           # installed a moment ago: no helper programs yet
 
     def __call__(self, cmd, stdin):
+        m = re.match(r"cat (\S+) 2>/dev/null \|\| true$", cmd)
+        if m:
+            return 0, self.files.get(m[1], b"")
         m = re.match(r"cat (\S+)(?: 2>/dev/null)?$", cmd)
         if m:
             return (0, self.files[m[1]]) if m[1] in self.files else (1, b"")
@@ -172,7 +175,7 @@ class Device:
         if cmd.endswith("n0ir_poke -s"):
             self.flushed = True
             return 0, b""
-        if cmd.startswith((": >> ", "rm -f ")):
+        if cmd.startswith(("touch ", ": >> ", "rm -f ")):
             return 0, b""
         raise AssertionError(cmd)
 
@@ -323,6 +326,7 @@ class TestLauncher(Tmp):
             self.file(name, data)
         env = {"PATH": os.environ["PATH"], "N0IR_LOGS": self.dir, "N0IR_BACKBOARDD": "/usr/bin/env",
                "N0IR_GLTEST": os.path.join(self.dir, "missing")}
+        self.file("bb.log", b"")
         subprocess.run([os.path.join(self.bin, "ui")], env=env, check=True)
         return self.read("bb.log").decode()
 
@@ -331,6 +335,12 @@ class TestLauncher(Tmp):
         self.assertIn("software drawing (no GL stack)", log)
         self.assertIn("CA_NO_ACCEL=1\n", log)
         self.assertNotIn("DYLD_FRAMEWORK_PATH", log)
+
+    def test_no_log_unless_asked_for(self):
+        env = {"PATH": os.environ["PATH"], "N0IR_LOGS": self.dir, "N0IR_BACKBOARDD": "/usr/bin/true", "N0IR_GLTEST": "/missing"}
+        subprocess.run([os.path.join(self.bin, "ui")], env=env, check=True, stdout=subprocess.DEVNULL)
+        self.assertEqual(os.listdir(self.dir), ["ui_starts"])
+        self.assertIn(b"\nn0ir_ui: software drawing (no GL stack)\n", self.read("ui_starts"))
 
     def crash_report(self, when):
         self.file("CrashReporter/LatestCrash-backboardd.plist", b"")
@@ -432,6 +442,32 @@ class TestLive(Tmp):
         self.assertFalse([f for f in set(dev.files) - before if f.endswith(".real")])
         live.set_debug(False)
         self.assertEqual(plistlib.loads(dev.files["/" + ios6.SPRINGBOARD_PLIST]), plistlib.loads(stock))
+
+    def test_debug_gives_the_jobs_logs_and_keeps_the_jailbreak(self):
+        dev, live = self.live(b"")
+        board = plistlib.dumps({"EnvironmentVariables": {"DYLD_INSERT_LIBRARIES": "/usr/lib/tweaks.dylib"}})
+        motion = plistlib.dumps({"Label": "com.n0ir.oscar"})
+        dev.files.update({"/" + ios6.SPRINGBOARD_PLIST: board, "/" + ios6.MOTION_JOB: motion})
+        for name in ("n0ir_frametrace", "n0ir_crashlog"):
+            self.file(f"helpers/{name}.dylib", b"x")
+        live.helpers = os.path.join(self.dir, "helpers")
+        live.set_debug(True)
+        live.set_debug(True)
+        self.assertEqual(plistlib.loads(dev.files["/" + ios6.SPRINGBOARD_PLIST])["EnvironmentVariables"],
+                         {"DYLD_INSERT_LIBRARIES": "/usr/lib/tweaks.dylib:/usr/lib/n0ir_crashlog.dylib"})
+        self.assertEqual(plistlib.loads(dev.files["/" + ios6.MOTION_JOB])["StandardErrorPath"], "/var/log/n0ir_oscar.log")
+        live.set_debug(False)
+        for rel, stock in ((ios6.SPRINGBOARD_PLIST, board), (ios6.MOTION_JOB, motion)):
+            self.assertEqual(plistlib.loads(dev.files["/" + rel]), plistlib.loads(stock))
+
+    def test_update_keeps_the_tweaks(self):
+        dev, live = self.live(b"..AA......" + b"L" * 70 + b"." * 20)
+        self.file("tree/" + ios6.SPRINGBOARD_PLIST, plistlib.dumps({"ThrottleInterval": 1}))
+        env = {"EnvironmentVariables": {"DYLD_INSERT_LIBRARIES": "/usr/lib/tweaks.dylib"}}
+        dev.files["/" + ios6.SPRINGBOARD_PLIST] = plistlib.dumps(env)
+        live.sync(write=True)
+        self.assertEqual(plistlib.loads(dev.files["/" + ios6.SPRINGBOARD_PLIST]), {"ThrottleInterval": 1, **env})
+        self.assertEqual(live.sync(write=False), 0)
 
     def test_unknown_cache_is_refused(self):
         dev, live = self.live(b"?" * 100)

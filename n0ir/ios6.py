@@ -55,6 +55,9 @@ FSTAB = "private/etc/fstab"
 FSTAB_DATA = (b"/dev/disk0s2 / hfs rw 0 1\n"
               b"/dev/disk0s1 /private/var hfs rw,nosuid,nodev 0 2\n")
 LOGS = "/var/mobile/Library/Logs"
+# Written only while they exist: `n0ir ios6 debug` makes them.
+DEBUG_LOGS = (*(f"{LOGS}/{n}" for n in ("bb.log", "sb.log", "sb.crash", "h6isp.log", "h264enc.log", "h264dec.log")),
+              "/var/log/n0ir_wifiloader.log")
 WIFI_LOADER = "usr/libexec/n0ir_wifiloader"
 WIFI_JOB = "System/Library/LaunchDaemons/com.apple.wifiFirmwareLoader.plist"
 WIFI_FIRMWARE = "usr/share/firmware/wifi/C-4345__s-B1"
@@ -132,6 +135,9 @@ UsePrivilegeSeparation no
 StrictModes no
 UseDNS no
 """
+# Jobs whose output `n0ir ios6 debug` sends to a file.
+LOGGED_JOBS = {MOTION_JOB: "/var/log/n0ir_oscar.log", TWEAKFIX_JOB: "/var/log/n0ir_tweakfix.log",
+               "System/Library/LaunchDaemons/com.n0ir.agxcompilerd.plist": "/var/log/agx_compilerd.log"}
 SSHD_JOB = {"Label": "com.openssh.sshd", "ProgramArguments": ["/usr/sbin/sshd", "-i"], "SessionCreate": True,
             "Sockets": {"Listeners": {"SockServiceName": "ssh"}}, "inetdCompatibility": {"Wait": False},
             "StandardErrorPath": "/dev/null"}
@@ -369,6 +375,16 @@ def usb_settings(stock: bytes) -> bytes:
     return plistlib.dumps(pl, fmt=plistlib.FMT_BINARY)
 
 
+def with_inserted(job: bytes, current: bytes) -> bytes:
+    """`job` with the libraries `current` loads into its program: the jailbreak's are not ours to remove."""
+    libs = plistlib.loads(current).get("EnvironmentVariables", {}).get("DYLD_INSERT_LIBRARIES")
+    if not libs:
+        return job
+    pl = plistlib.loads(job)
+    pl.setdefault("EnvironmentVariables", {})["DYLD_INSERT_LIBRARIES"] = libs
+    return plistlib.dumps(pl, fmt=plistlib.FMT_BINARY)
+
+
 def springboard_job(stock: bytes) -> bytes:
     """SpringBoard's job, allowed to start again after 1 second instead of 5.
 
@@ -530,7 +546,7 @@ def _add_motion(out: str, motion: str, helpers: str | None) -> list[str]:
     with open(tool, "rb") as f:
         _write(out, MOTION_TOOL, f.read(), 0o755)
     job = {"Label": "com.n0ir.oscar", "RunAtLoad": True, "KeepAlive": True, "ThrottleInterval": 30,
-           "ProgramArguments": ["/" + MOTION_TOOL], "StandardOutPath": "/var/log/n0ir_oscar.log"}
+           "ProgramArguments": ["/" + MOTION_TOOL]}
     _write(out, MOTION_JOB, plistlib.dumps(job, fmt=plistlib.FMT_BINARY))
     return [MOTION_FIRMWARE, MOTION_TOOL, MOTION_JOB]
 
@@ -572,7 +588,7 @@ def _add_tweakfix(out: str, helpers: str | None) -> list[str]:
     """Convert old tweaks at every start and whenever a package installs something."""
     _write(out, TWEAKFIX_TOOL, _helper(helpers, os.path.basename(TWEAKFIX_TOOL)), 0o755)
     job = {"Label": "com.n0ir.tweakfix", "ProgramArguments": ["/" + TWEAKFIX_TOOL, "--watch"], "RunAtLoad": True,
-           "KeepAlive": True, "StandardOutPath": "/var/log/n0ir_tweakfix.log"}
+           "KeepAlive": True}
     _write(out, TWEAKFIX_JOB, plistlib.dumps(job, fmt=plistlib.FMT_BINARY))
     return [TWEAKFIX_TOOL, TWEAKFIX_JOB]
 
@@ -779,6 +795,8 @@ class Live:
                 same = rc == 0 and len(cur.split()) > 4 and int(cur.split()[4]) == len(want)
             else:
                 rc, cur = self._runner(f"cat {shlex.quote('/' + rel)} 2>/dev/null", b"")
+                if rel == SPRINGBOARD_PLIST and rc == 0:
+                    want = with_inserted(want, cur)
                 same = rc == 0 and same_content(rel, cur, want)
             same = same and rel not in no_exec
             if same:
@@ -820,10 +838,11 @@ class Live:
         return left
 
     def set_debug(self, on: bool) -> None:
-        """Turn the frame log (backboardd) and the crash log (SpringBoard) on or off.
+        """Turn all logs on or off. A normal install writes none.
 
-        Both are loaded through the environment. The binaries keep their names: Apple's
-        camera code aborts SpringBoard when the process is called anything else.
+        n0ir's programs log only to files that already exist; the jobs in LOGGED_JOBS get their output sent to one.
+        The frame log (backboardd) and the crash log (SpringBoard) are loaded through the environment. The binaries keep
+        their names: Apple's camera code aborts SpringBoard when the process is called anything else.
         """
         lib = "/usr/lib/n0ir_crashlog.dylib"
         if on:
@@ -832,20 +851,30 @@ class Live:
                     self.push(f"usr/lib/{name}.dylib", f.read(), 0o755)
         job = plistlib.loads(self.run(f"cat /{SPRINGBOARD_PLIST}"))
         env = job.setdefault("EnvironmentVariables", {})
+        inserted = [i for i in env.pop("DYLD_INSERT_LIBRARIES", "").split(":") if i and i != lib]   # the jailbreak has one, too
+        if inserted or on:
+            env["DYLD_INSERT_LIBRARIES"] = ":".join(inserted + [lib] * on)
         if on:
-            env["DYLD_INSERT_LIBRARIES"] = lib
             job["StandardOutPath"] = job["StandardErrorPath"] = f"{LOGS}/sb.log"
         else:
-            env.pop("DYLD_INSERT_LIBRARIES", None)
             job.pop("StandardOutPath", None)
             job.pop("StandardErrorPath", None)
         if not env:
             del job["EnvironmentVariables"]
         self.push(SPRINGBOARD_PLIST, plistlib.dumps(job, fmt=plistlib.FMT_BINARY), 0o644)
+        for rel, log in LOGGED_JOBS.items():
+            if stock := self.run(f"cat /{rel} 2>/dev/null || true"):
+                job = plistlib.loads(stock)
+                for key in ("StandardOutPath", "StandardErrorPath"):
+                    job.pop(key, None)
+                    if on:
+                        job[key] = log
+                self.push(rel, plistlib.dumps(job, fmt=plistlib.FMT_BINARY), 0o644)
+        files = " ".join(DEBUG_LOGS)
         if on:
-            self.run(f": >> {LOGS}/sb.crash; : >> {LOGS}/sb.log; chmod 666 {LOGS}/sb.crash {LOGS}/sb.log; "
+            self.run(f"touch {files}; chmod 666 {files}; "
                      f"echo 0 > {LOGS}/ft_mode; chmod 644 {LOGS}/ft_mode; : > {LOGS}/ui_trace")
         else:
-            self.run(f"rm -f {LOGS}/ui_trace")
+            self.run(f"rm -f {files} {' '.join(LOGGED_JOBS.values())} {LOGS}/ui_trace {LOGS}/ft_mode")
         self.flush()
-        console.ok(f"UI loggers {'on' if on else 'off'} from the next boot (logs in {LOGS})")
+        console.ok(f"Logs {'on' if on else 'off and deleted'}, from the next boot (they are in {LOGS} and /var/log)")

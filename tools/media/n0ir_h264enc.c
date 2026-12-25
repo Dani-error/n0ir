@@ -130,7 +130,7 @@ static void h264log(const char *fmt, ...) {
     va_end(ap);
     if (n <= 0) return;
     if (n >= (int)sizeof(buf)) n = (int)sizeof(buf) - 1;
-    int fd = open("/var/mobile/Library/Logs/h264enc.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
+    int fd = open("/var/mobile/Library/Logs/h264enc.log", O_WRONLY | O_APPEND);   // only if `n0ir ios6 debug` made it
     if (fd >= 0) {
         (void)write(fd, buf, (size_t)n);
         close(fd);

@@ -62,7 +62,7 @@ static CF *p_kAtoms, *p_kCVPixelBufferPixelFormatTypeKey, *p_kCVPixelBufferWidth
 static void dlog(const char *fmt, ...) {
     char b[200]; va_list ap; va_start(ap, fmt); int n = vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
     if (n <= 0) return; if (n >= (int)sizeof b) n = sizeof b - 1;
-    int fd = open("/var/mobile/Library/Logs/h264dec.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
+    int fd = open("/var/mobile/Library/Logs/h264dec.log", O_WRONLY | O_APPEND);   // only if `n0ir ios6 debug` made it
     if (fd >= 0) { write(fd, b, n); close(fd); }
 }
 

@@ -167,11 +167,11 @@ typedef struct {
 #define MODULE_PARAMS_SIZE 0x364u
 
 /* -------------------------------------------------------------------------- */
-/* Logging to /var/mobile/Library/Logs/h6isp.log                                       */
+/* Logging to H6_LOG_PATH, only if `n0ir ios6 debug` made that file            */
 /* -------------------------------------------------------------------------- */
 static pthread_mutex_t g_log_mu;
 static int g_log_mu_init = 0;
-static int g_log_fd = -1;
+static int g_log_fd = -1;     /* -2: no logging */
 
 static void h6log_init(void) {
     if (!g_log_mu_init) {
@@ -181,6 +181,7 @@ static void h6log_init(void) {
 }
 
 static void h6log(const char *fmt, ...) {
+    if (g_log_fd == -2) return;
     char buf[768];
     va_list ap;
     va_start(ap, fmt);
@@ -190,11 +191,9 @@ static void h6log(const char *fmt, ...) {
     if ((size_t)n >= sizeof(buf)) n = (int)(sizeof(buf) - 1);
 
     if (g_log_mu_init) pthread_mutex_lock(&g_log_mu);
-    if (g_log_fd < 0) {
-        g_log_fd = open(H6_LOG_PATH, O_WRONLY | O_CREAT | O_APPEND, 0644);
-        if (g_log_fd < 0) {
-            g_log_fd = open("/private/var/tmp/skeuse_h6isp.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
-        }
+    if (g_log_fd == -1) {
+        g_log_fd = open(H6_LOG_PATH, O_WRONLY | O_APPEND);
+        if (g_log_fd < 0) g_log_fd = -2;
     }
     if (g_log_fd >= 0) {
         (void)write(g_log_fd, buf, (size_t)n);

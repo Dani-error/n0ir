@@ -48,7 +48,7 @@ Only backboardd sees the new libraries, through `DYLD_FRAMEWORK_PATH=/usr/lib/n0
   checks; with only two of them lifted, it still fails with errno 22.
 - The reply's field `error` means success when it is 1.
 
-The compiler's log is `/var/log/agx_compilerd.log`.
+With `n0ir ios6 debug`, the compiler logs to `/var/log/agx_compilerd.log`.
 
 ## Pictures with padded rows
 

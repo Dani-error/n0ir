@@ -170,7 +170,7 @@ static long normalize(char *b, long n) {
 #define BAIL(...) do { printf(__VA_ARGS__); IOConnectCallScalarMethod(c, 1, 0, 0, 0, 0); IOServiceClose(c); return 1; } while (0)
 
 int main(int argc, char **argv) {
-    g_logfd = open("/var/log/n0ir_wifiloader.log", 0x1 | 0x200 | 0x8, 0644);  // O_WRONLY|O_CREAT|O_APPEND
+    g_logfd = open("/var/log/n0ir_wifiloader.log", 0x1 | 0x8);  // O_WRONLY|O_APPEND, only if `n0ir ios6 debug` made it
     if (g_logfd < 0) g_logfd = 1;
     printf("n0ir_wifiloader start\n");
     io_service_t svc = 0;

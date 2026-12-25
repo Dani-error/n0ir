@@ -12,6 +12,5 @@
 	<key>RunAtLoad</key><true/>
 	<key>KeepAlive</key><true/>
 	<key>ThrottleInterval</key><integer>30</integer>
-	<key>StandardErrorPath</key><string>/var/log/agx_compilerd.log</string>
 </dict>
 </plist>

@@ -59,7 +59,7 @@ This needs an iPod installed with `--ssh`.
 n0ir prepare            # rebuild after a change
 n0ir ios6 check         # compare the iPod with work/; read-only
 n0ir ios6 update        # install what differs
-n0ir ios6 debug         # log backboardd and SpringBoard from the next start; --off stops it
+n0ir ios6 debug         # write logs from the next start; --off stops it
 n0ir ssh -c "dmesg"
 ```
 
@@ -72,13 +72,21 @@ When you copy files by hand:
 - Do not delete `/var/Keychains/n0ir_keywrap.key`; saved passwords are gone without it.
 - Do not use key `0x7d2` of the AES driver. It hangs the iPod.
 
-Logs are in `/var/mobile/Library/Logs`:
+A normal install writes no logs of its own. `n0ir ios6 debug` turns them on from the next start, and `--off` turns them off and deletes
+them. n0ir's programs log only to files that exist, so for a single one it is enough to create the file, writable for everyone.
 
-| File | |
+| In `/var/mobile/Library/Logs` | |
 |---|---|
-| `bb.log` | first line: GPU or software drawing |
-| `ui_gltest` | output of the GPU test |
-| `sb.log`, `sb.crash` | SpringBoard, with `n0ir ios6 debug` |
+| `bb.log` | backboardd, and the GPU test if it failed |
+| `sb.log`, `sb.crash` | SpringBoard |
 | `h6isp.log`, `h264enc.log`, `h264dec.log` | camera and video |
+
+| In `/var/log` | |
+|---|---|
+| `n0ir_wifiloader.log`, `n0ir_oscar.log` | firmware for Wi-Fi and the motion chip |
+| `agx_compilerd.log` | shader compiler |
+| `n0ir_tweakfix.log` | tweak conversion |
+
+`ui_starts` is not a log. n0ir_ui counts crashes in it, and its second line says whether the GPU or software draws.
 
 `idevicesyslog` on the Mac shows the system log.

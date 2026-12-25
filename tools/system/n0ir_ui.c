@@ -76,25 +76,39 @@ static int gpu_works(const char *test) {
     static char out[8192];
     time_t end = time(NULL) + 20;
     while (time(NULL) < end) {
+        int fds[2], n = 0, r;
+        if (pipe(fds)) return 0;
         pid_t pid = fork();
         if (!pid) {
-            int fd = open(in_logs("ui_gltest"), O_WRONLY | O_CREAT | O_TRUNC, 0644);
-            dup2(fd, 1);
-            dup2(fd, 2);
+            dup2(fds[1], 1);
+            dup2(fds[1], 2);
+            close(fds[0]);
+            close(fds[1]);
             char *argv[] = {(char *)test, "6", NULL};
             execv(test, argv);
             _exit(127);
         }
-        int status = 0;
+        close(fds[1]);
+        int status = 0;                             /* the output is far smaller than a pipe holds */
         while (pid > 0 && !waitpid(pid, &status, WNOHANG)) {
             if (time(NULL) >= end) { kill(pid, SIGKILL); waitpid(pid, &status, 0); break; }
             usleep(200000);
         }
-        read_file(in_logs("ui_gltest"), out, sizeof out);
+        fcntl(fds[0], F_SETFL, O_NONBLOCK);
+        while (n < (int)sizeof out - 1 && (r = (int)read(fds[0], out + n, sizeof out - 1 - (size_t)n)) > 0) n += r;
+        out[n] = 0;
+        close(fds[0]);
         if (strstr(out, "\n  ff8000ff")) return 1;
         sleep(1);
     }
+    say(out);
     return 0;
+}
+/* The drawing mode as a second line in ui_starts, so that it can be looked up without a log. */
+static void remember(const char *mode) {
+    int fd = open(in_logs("ui_starts"), O_WRONLY | O_APPEND);
+    if (fd >= 0) { write(fd, mode, strlen(mode)); close(fd); }
+    say(mode);
 }
 
 int main(int argc, char **argv) {
@@ -103,7 +117,7 @@ int main(int argc, char **argv) {
     char why[64] = "";
     logs = setting("N0IR_LOGS", "/var/mobile/Library/Logs");
     mkdir(logs, 0755);                              /* a fresh system does not have it */
-    int fd = open(in_logs("bb.log"), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    int fd = open(in_logs("bb.log"), O_WRONLY | O_TRUNC);   /* only if `n0ir ios6 debug` made it */
     if (fd >= 0) { dup2(fd, 1); dup2(fd, 2); if (fd > 2) close(fd); }
     int crashing = keeps_crashing(why, sizeof why);
     if (!access(in_logs("ui_software"), F_OK)) snprintf(why, sizeof why, "ui_software is set");
@@ -111,7 +125,7 @@ int main(int argc, char **argv) {
     else if (access(test, X_OK) || access("/usr/lib/n0irgl/OpenGLES.framework/OpenGLES", F_OK)) snprintf(why, sizeof why, "no GL stack");
     else if (!gpu_works(test)) snprintf(why, sizeof why, "GPU test failed");
     if (!why[0]) {
-        say("n0ir_ui: GPU drawing\n");
+        remember("n0ir_ui: GPU drawing\n");
         setenv("CA_NO_ACCEL", "0", 1);
         setenv("CA_ENABLE_OGL", "1", 1);
         setenv("CA_ENABLE_TILING", "0", 1);
@@ -120,7 +134,7 @@ int main(int argc, char **argv) {
     } else {
         char line[120];
         snprintf(line, sizeof line, "n0ir_ui: software drawing (%s)\n", why);
-        say(line);
+        remember(line);
         setenv("CA_NO_ACCEL", "1", 1);
         setenv("CA_ENABLE_OGL", "0", 1);
     }

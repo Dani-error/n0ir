@@ -263,7 +263,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     c = add("ios6", cmd_ios6, "check or update a running iOS 6 (needs SSH on it)")
     c.add_argument("action", choices=("check", "update", "debug"),
-                   help="check: compare with the prepared files; update: install what differs; debug: turn the UI logs on")
+                   help="check: compare with the prepared files; update: install what differs; debug: turn the logs on")
     c.add_argument("--off", action="store_true", help="debug: turn the logs off again")
     c = add("ssh", cmd_ssh, "open a shell on a running iOS 6 (needs SSH on it)")
     c.add_argument("-c", dest="command_line", metavar="COMMAND", help="run one command instead")
