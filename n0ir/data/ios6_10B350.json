@@ -143,8 +143,8 @@
   "Applications/Weather.app/Weather": {
    "size": 187360,
    "edits": [
-    { "off": "0x2db10", "new": "58", "old": [ "18ac3e7343f01689" ], "note": "drop the container-required entitlement: iOS 6 cannot give Weather a container, so the kernel killed it" },
-    { "off": "0x2d41e", "new": "2257eb8d8d566b3cd3e1e1dbad26d79f1024694d", "old": [ "651a45be1aa495b7" ], "note": "entitlements hash in the code signature" }
+    { "off": "0x2d41e", "new": "2257eb8d8d566b3cd3e1e1dbad26d79f1024694d", "old": [ "651a45be1aa495b7" ], "note": "entitlements hash in the code signature" },
+    { "off": "0x2db10", "new": "58", "old": [ "18ac3e7343f01689" ], "note": "drop the container-required entitlement: iOS 6 cannot give Weather a container, so the kernel killed it" }
    ]
   }
  }
