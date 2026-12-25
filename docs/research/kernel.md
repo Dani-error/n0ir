@@ -32,6 +32,7 @@ iOS 6's system interface:
 | `commpage_mirror` | commpage at 0xffff1000 instead of 0xffff4000 |
 | `shared_region_base_arm`, `shared_region_map_bypass` | shared cache at 0x30000000, without the owner and signature checks |
 | `load_machfile_resid`, `mmap_fourk`, `mprotect_compat`, `ustk_align` | 4 KB alignment on a 16 KB kernel |
+| `madvise_inner` | see [below](#memory-given-back-in-4-kb-steps) |
 | `apple0_exec_path` | removes the `executable_path=` prefix that breaks `mainBundle` |
 | `iokit_mig_props_xml` | IOKit property requests in iOS 6's XML form |
 | `chroot_shared_region` | a process in a chroot can map a shared cache; needed by the [shader compiler](gpu.md) |
@@ -57,6 +58,16 @@ The A8's kernel maps memory in 16 KB pages; iOS 6 was built for 4 KB.
 - The commpage on the A8 is a single 4 KB page. Skeuse maps it at 0xffff0000 and shifts the content by 0x1000. On the A8 that leaves
   0xffff1000 unmapped, and the shift runs into the 64-bit commpage next to it. Mapping it at 0xffff1000 directly works.
 - What this means for iOS 6's files is in [system.md](system.md#16-kb-pages).
+
+### Memory given back in 4 KB steps
+
+iOS 6's `malloc` tells the kernel with `madvise` which 4 KB blocks it no longer needs. The kernel rounded each request outward to 16 KB and
+marked up to 12 KB of live data as free with it. When memory runs short, marked pages are reused and read as zeros. This is the likely cause
+of networkd, fseventsd and configd breaking within one minute; configd hung holding its malloc lock, and apps that asked for the network state
+were killed at start. `madvise_inner` rounds inward instead. With it, a test that uses up the memory gets whole pages reclaimed and loses none
+of the live blocks next to them.
+
+`munmap` refuses such requests, so `realloc` is safe. `vm_deallocate` also rounds outward; `malloc` was not seen to depend on it.
 
 ## Keystore
 

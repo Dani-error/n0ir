@@ -458,6 +458,18 @@ class TestFeaturePatches(unittest.TestCase):
                 + w(0x320003F5, 0x17FFFF92, 0xD0004BA8))   # AMFI inherit    @ +0xC8
         return fx.build_macho([("__TEXT_EXEC", self.EXEC, body)])
 
+    def test_madvise_gives_back_whole_pages_only(self):
+        w = fx.words
+        code = w(0xA9400828, 0xF100011F, 0xFA400844, 0x321F0129, 0x7A471920, 0x540001C0, 0xA9BF7BFD, 0x910003FD)
+        kc = KernelCache(fx.build_macho([("__TEXT_EXEC", self.EXEC, code + bytes(0x4000 - len(code)))]))
+        r = patches.madvise_inner(kc)
+        self.assertEqual((r.status, r.stage), ("applied", 3))
+        hook, *cave = r.edits
+        self.assertEqual((hook.va, hook.old), (self.EXEC + 0x18, 0xA9BF7BFD))
+        self.assertEqual(hook.new, patches._b(hook.va, cave[0].va))
+        self.assertEqual([e.new for e in cave[:2]], [0x7100187F, 0x7A481864])          # only behaviours 6 and 8
+        self.assertEqual([e.new for e in cave[-2:]], [hook.old, patches._b(cave[-1].va, hook.va + 4)])
+
     def test_hid_event_options(self):
         # The button's option word goes through the filter behind the serializer, which ends inside its slot.
         w = patches._HID_SER6_CAVE

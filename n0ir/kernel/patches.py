@@ -197,6 +197,7 @@ _CAVE_SLOTS = {
     "apple80211_ios6": -0x500,  # 138 words -> -0x2d8
     "iosurface_planes": -0x560, # 16 words -> -0x520
     "iosurface_scaler": -0x6C0, # 73 words -> -0x59c
+    "madvise_inner":  -0x700,   # 14 words -> -0x6c8
 }
 
 
@@ -1705,6 +1706,39 @@ def file_protection_accept(kc: KernelCache) -> PatchResult:
                        edits=[Edit(hits[0], 0x528005B7, 0x52800017, "ENOTSUP -> 0")])
 
 
+def madvise_inner(kc: KernelCache) -> PatchResult:
+    """Stage 3: `madvise` may only give back 16 KB pages that lie inside the request.
+
+    iOS 6's malloc returns free memory in 4 KB steps (MADV_FREE, MADV_FREE_REUSABLE). The kernel rounds the range
+    outward to 16 KB, so up to 12 KB of live data next to it are given back too and read as zeros once memory runs
+    short: heap damage in unrelated services. After its argument checks madvise holds the address in x8, the size
+    in x2 and the VM behaviour in w3 (6 free, 8 reusable). For those two the cave rounds inward; an empty range is
+    a success that does nothing.
+    """
+    name = "madvise_inner"
+    desc = "madvise: never give back memory next to a 4 KB request"
+    sig = [0xA9400828, 0xF100011F, 0xFA400844, 0x321F0129, 0x7A471920, 0x540001C0, 0xA9BF7BFD]
+    s = _find_sig(kc, sig)
+    if len(s) != 1:
+        return PatchResult(name, "located" if s else "not_found", desc, stage=3, note=f"{len(s)} matches")
+    hook = s[0] + 0x18                      # stp x29,x30,[sp,#-0x10]!
+    base = _cave_base(kc, name)
+    cave = [
+        0x7100187F, 0x7A481864,             # w3 == 6 || w3 == 8 ?
+        0x54000141,                         # b.ne out
+        0x8B020109,                         # add x9,x8,x2          end
+        0x91400D08, 0x913FFD08, 0x9272C508, # x8 = (x8 + 0x3fff) & ~0x3fff
+        0x9272C529,                         # x9 &= ~0x3fff
+        0xEB080122, 0x54000068,             # subs x2,x9,x8 ; b.hi out
+        0x52800000, 0xD65F03C0,             # return 0
+        0xA9BF7BFD,                         # out: stp x29,x30,[sp,#-0x10]!
+        _b(base + 0x34, hook + 4),
+    ]
+    return PatchResult(name, "applied", desc, anchor_va=hook, stage=3, note=f"cave @ {base:#x}",
+                       edits=[Edit(hook, 0xA9BF7BFD, _b(hook, base), "stp -> B madvise cave")]
+                       + _cave_fill(base, cave, "madvise cave"))
+
+
 # Order matters only for display. Stage 3 entries are gated out of the default
 # apply() by KernelPatcher.apply(max_stage=...); scan() always reports them.
 ALL_PATCHES = (amfi_get_out_of_my_way, cs_enforcement_disable, root_mount_rw,
@@ -1719,7 +1753,7 @@ ALL_PATCHES = (amfi_get_out_of_my_way, cs_enforcement_disable, root_mount_rw,
                iomfb_compat, applekeystore_sepless, iomfb_scanout,
                sandbox_seatbelt, chroot_shared_region, iosurface_sendright,
                apple80211_ios6, iosurface_planes, iosurface_scaler,
-               file_protection_accept)
+               file_protection_accept, madvise_inner)
 
 
 def scan(kc: KernelCache) -> list[PatchResult]:
