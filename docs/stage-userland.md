@@ -856,5 +856,5 @@ modem-less `CommCenterLite`. "Searching...", Settings > Phone and the FaceTime d
 `N102AP.plist`, which was a plain copy of the iPhone 5's `N41AP.plist` (telephony, sms, ...). `ipod_capabilities()`
 now converts it; the result equals the iPod touch 5G's `N78AP.plist` (6.1.3) except for `gas-gauge-battery`, kept
 for the battery percentage. SpringBoard shares the capabilities with every app, so it must restart to apply them.
-Applied on the iPod: SpringBoard is stable and hands out "iPod" with no telephony or sms. How it looks on screen
-is not confirmed yet.
+Applied on the iPod: SpringBoard is stable and hands out "iPod" with no telephony or sms. The user confirmed it
+looks like an iPod on screen.
