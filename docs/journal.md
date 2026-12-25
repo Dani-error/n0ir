@@ -1240,11 +1240,13 @@ recorder that logged CPU load, CPU speed and the time to create and delete one f
 
 - For about 17 s the CPU was idle (7 %) at full speed while every program crawled. One small file took 5 ms on `/var` and
   300 to 640 ms on `/`.
-- **Cause:** `CydiaSubstrate` reads `kern.osrelease`. Below Darwin 15 it hooks a function by changing memory; from 15 on it writes
+- **One part of it:** `CydiaSubstrate` reads `kern.osrelease`. Below Darwin 15 it hooks a function by changing memory; from 15 on it writes
   a library, loads it and deletes it, for every hook. Our kernel says 16. TLS Fix hooks in almost every service, so dozens
   of them did that at once in `/n0t`.
 - **Fix:** `n0ir_tweakfix` changes that check (armv7 part, 0x12d62, `cmp r0,#15` -> `#255`). The old way works on this kernel: own
   code and shared cache functions, as root and mobile. 30 programs with 12 tweaks starting at once: 24 s before, 5.5 s after.
+- **Not the whole cause.** The next start had no hook files, and the disk still took about 500 ms per file on `/` for 15 s with an idle
+  CPU; the home screen's program again started after 30 s. Once started it gets going sooner. What holds `/` is still open.
 - Not the cause: HFS also trims all free space at every mount while it holds the bitmap lock. A kernel patch that skips that
   changed nothing and was taken out again.
 - `n0ir_tweaks` also remembers which bundles are loaded. Substrate asks for every one a filter names, and CoreFoundation looks

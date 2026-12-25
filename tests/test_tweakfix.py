@@ -125,7 +125,7 @@ class TestTweakfix(unittest.TestCase):
         self.assertEqual(self.convert("CydiaSubstrate", data), library(0x4000, b"\0N0TDIR\0%s/x\0/n0t\0"))
 
     def test_substrate_hooks_in_memory(self):
-        """Its version check lets it use a file for every hook from Darwin 15 on; files made the start 17 s longer."""
+        """Its version check lets it use a file for every hook from Darwin 15 on; files are slow when many programs start at once."""
         names, check = b"\0TMPDIR\0%s/x\0/tmp\0", bytes.fromhex("0f2838bf0124")
         got = self.convert("CydiaSubstrate", library(0x4000, names + check))
         self.assertEqual(got, library(0x4000, b"\0N0TDIR\0%s/x\0/n0t\0" + b"\xff" + check[1:]))

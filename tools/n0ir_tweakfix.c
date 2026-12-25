@@ -9,7 +9,7 @@
  *
  * From Darwin 15 on it also hooks a function by writing a library to TMPDIR, or /tmp, and loading it; before that, as on a
  * real iOS 6, it changes the memory. Our kernel says 16 but allows the old way, so CydiaSubstrate is told that every version
- * is old. With the files, all services hooking at once while the iPod starts stood in line for the disk for 17 seconds.
+ * is old. With the files, 30 programs starting at once took 24 seconds instead of 6.
  * In case a version of it writes files anyway: this kernel maps no code from the data partition, so they go to /n0t.
  *
  * A program with a 32-bit and an arm64 part is killed: the kernel picks arm64, and iOS 6 has nothing to load it with.
