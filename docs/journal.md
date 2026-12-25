@@ -1268,7 +1268,7 @@ Checked with tweaks off: 23 of 26 cached files were drawn anew. The next normal 
 ### The first start opens Setup (Dec 25)
 
 `n0ir` used to install `com.apple.purplebuddy.plist` with everything marked as done, so a new iOS 6 went straight to the home screen.
-Without that file SpringBoard opens Setup.app by itself. Tried on the iPod by moving the file away: language, country, Wi-Fi, terms, Apple ID,
-restore choice and diagnostics, then the home screen, and Setup wrote the file itself. User-confirmed. Activation does not come up,
+Without that file SpringBoard opens Setup.app by itself. Tried on the iPod by moving the file away: language, country, location services,
+Wi-Fi and the rest, then the home screen, and Setup wrote the file itself. User-confirmed; signing in with an Apple ID was skipped. Activation does not come up,
 because `lockdownd` already reports "Activated". Setup can also go on without Wi-Fi, according to its texts; not tried.
 The iPod had a Wi-Fi network and an account from before. A start right after an install is not tried yet.
