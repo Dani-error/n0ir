@@ -28,6 +28,15 @@ The variable is removed from services without tweaks, because the 64-bit shader 
 Icons are drawn once by `lsd` and kept in `Library/Caches/com.apple.IconsCache`. When tweaks were on at the last start and are off now, or the
 other way round, `n0ir_tweaks` deletes them so that they are drawn again.
 
+## Apps that start through a script
+
+Some apps are a bash script that ends in `exec` of the real program. backboardd holds each app's task name and takes its death for the app's end. On iOS 6
+`exec` keeps the task, on iOS 10's kernel it makes a new one, so the app was closed at once, without a crash log. In backboardd, `n0ir_tweaks`
+replaces `task_name_for_pid`: it returns a port that dies when the process exits.
+
+iOS 6 also closes an app that goes to the background while it has a file outside its container locked (`dead10cc`). Cydia (`metadata.cb0`)
+does, so it starts again when reopened. This looks like iOS 6's own rule and was left alone; it was not compared with a stock iOS 6 device.
+
 ## Converting old tweaks
 
 Tweaks from 2013 have 4 KB segments, which end in SIGBUS here. `n0ir_tweakfix` moves `__LINKEDIT` to a 16 KB boundary and recomputes the

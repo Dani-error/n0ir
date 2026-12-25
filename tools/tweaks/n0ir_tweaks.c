@@ -5,11 +5,14 @@
  * Cydia would leave an iPod on which nothing starts. This file belongs to no package, and without Substrate it does nothing.
  * Build: tools/build.sh.  SPDX-License-Identifier: GPL-2.0-or-later */
 #include <dirent.h>
+#include <dispatch/dispatch.h>
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <mach/mach.h>
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
 #include <mach-o/nlist.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -170,6 +173,67 @@ static void fresh_icons(int tweaks) {
     if (fd >= 0) { write(fd, &now, 1); close(fd); }
 }
 
+/* backboardd holds the task name of every app and takes its death for the app's end. On iOS 10's kernel a program that
+ * execs gets a new task, so an app started by a script was closed the moment the script handed over to it.
+ * backboardd gets a port of ours instead, which dies when the process ends. Nobody answers on it, so task_info asks the real one. */
+static struct app { mach_port_t port; int pid; } apps[128];
+static pthread_mutex_t apps_lock = PTHREAD_MUTEX_INITIALIZER;
+static int in_backboardd;
+
+static void app_ended(void *context) {
+    struct app *app = context;
+    pthread_mutex_lock(&apps_lock);
+    mach_port_t port = app->port;
+    app->port = 0;
+    app->pid = 0;
+    pthread_mutex_unlock(&apps_lock);
+    if (port) mach_port_mod_refs(mach_task_self(), port, MACH_PORT_RIGHT_RECEIVE, -1);
+}
+
+static kern_return_t name_for_pid(mach_port_t target, int pid, mach_port_t *name) {
+    mach_port_t real = 0, port = 0;
+    struct app *app = 0;
+    kern_return_t kr = task_name_for_pid(target, pid, &real);
+    *name = real;
+    if (kr || !in_backboardd || target != mach_task_self() || pid == getpid()) return kr;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &port)) return kr;
+    pthread_mutex_lock(&apps_lock);
+    for (int i = 0; i < 128 && !app; i++) if (!apps[i].pid) { app = &apps[i]; app->pid = pid; app->port = port; }
+    pthread_mutex_unlock(&apps_lock);
+    dispatch_source_t end = !app || mach_port_insert_right(mach_task_self(), port, port, MACH_MSG_TYPE_MAKE_SEND) ? 0
+        : dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC, pid, DISPATCH_PROC_EXIT, dispatch_get_global_queue(0, 0));
+    if (!end) {                                             /* the real one is better than none */
+        if (app) app_ended(app);
+        else mach_port_mod_refs(mach_task_self(), port, MACH_PORT_RIGHT_RECEIVE, -1);
+        return kr;
+    }
+    mach_port_deallocate(mach_task_self(), real);
+    *name = port;
+    dispatch_set_context(end, app);
+    dispatch_source_set_event_handler_f(end, app_ended);    /* a process ends once; its few bytes stay */
+    dispatch_resume(end);
+    return kr;
+}
+
+static kern_return_t info_of(task_name_t name, task_flavor_t flavor, task_info_t out, mach_msg_type_number_t *count) {
+    int pid = 0;
+    mach_port_t real = 0;
+    if (in_backboardd) {
+        pthread_mutex_lock(&apps_lock);
+        for (int i = 0; i < 128 && name && !pid; i++) if (apps[i].port == name) pid = apps[i].pid;
+        pthread_mutex_unlock(&apps_lock);
+    }
+    if (!pid) return task_info(name, flavor, out, count);
+    kern_return_t kr = task_name_for_pid(mach_task_self(), pid, &real);
+    if (kr) return kr;
+    kr = task_info(real, flavor, out, count);
+    mach_port_deallocate(mach_task_self(), real);
+    return kr;
+}
+
+__attribute__((used, section("__DATA,__interpose"))) static const struct { const void *ours, *theirs; } swaps[] = {
+    { (const void *)name_for_pid, (const void *)task_name_for_pid }, { (const void *)info_of, (const void *)task_info } };
+
 __attribute__((constructor)) static void start(void) {
     static const char substrate[] = "/Library/MobileSubstrate/MobileSubstrate.dylib";
     char args[1024], path[1024] = "";
@@ -178,6 +242,7 @@ __attribute__((constructor)) static void start(void) {
     _NSGetExecutablePath(path, &room);
     const char *slash = strrchr(path, '/'), *program = slash ? slash + 1 : path;
     if (!strcmp(program, "n0ir_ui")) return;        /* becomes backboardd, which needs the library */
+    in_backboardd = !strcmp(program, "backboardd");
     int off = 0;
     if (!sysctlbyname("kern.bootargs", args, &size, 0, 0)) {
         args[size] = 0;

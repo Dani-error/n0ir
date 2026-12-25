@@ -512,6 +512,15 @@ class TestMisc(unittest.TestCase):
         self.assertIn("|| uses(text)", src)
         self.assertNotIn("com.apple.CFNetwork", src)        # no fixed list: MapsX asks for GeoServices
 
+    def test_an_app_started_by_a_script_is_not_taken_for_ended(self):
+        """backboardd must not hold the task itself: it dies when the script execs the real program."""
+        with open(os.path.join(os.path.dirname(images.__file__), "../tools/tweaks/n0ir_tweaks.c")) as f:
+            src = f.read()
+        for swap in ("(const void *)name_for_pid, (const void *)task_name_for_pid", "(const void *)info_of, (const void *)task_info"):
+            self.assertIn(swap, src)
+        self.assertIn("DISPATCH_SOURCE_TYPE_PROC, pid, DISPATCH_PROC_EXIT", src)
+        self.assertLess(src.index('in_backboardd = !strcmp(program, "backboardd")'), src.index("wanted(program))) {"))
+
     def test_booting_without_tweaks_only_adds_a_word(self):
         with open(os.path.join(os.path.dirname(images.__file__), "../tools/tweaks/n0ir_tweaks.c")) as f:
             self.assertIn(f'#define NO_TWEAKS "{images.NO_TWEAKS}"', f.read())
