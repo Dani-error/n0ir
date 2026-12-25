@@ -55,6 +55,7 @@ class TestPackages(unittest.TestCase):
     def test_the_whole_set(self):
         cydia = deb("cydia", [("usr", None, 0o755), ("usr/libexec/cydia/cydo", b"root program", 0o6755),
                               (jailbreak.MOVE, b"moves", 0o755), ("bin/uname", b"uname", 0o755),
+                              (jailbreak.CYDIA, b"code\0/etc/notify.conf\0more", 0o755),
                               ("usr/bin/dpkg", b"dpkg", 0o755), ("bin/bash", b"bash", 0o755),
                               ("etc/apt/x", b"1", 0o644), ("var/lib/cydia", None, 0o755)],
                     [("postinst", b"#!/bin/sh\n", 0o755)])
@@ -82,6 +83,9 @@ class TestPackages(unittest.TestCase):
                      "/.cydia_no_stash", "/" + jailbreak.APPS_LIBRARY, "/" + ios6.SPRINGBOARD_PLIST, "/" + ios6.TWEAKFIX_TOOL):
             self.assertIn(path, diverted)
         self.assertFalse([p for p in diverted if "mobile" in p or p.endswith(("/bash", "/User", "cydo"))], "not n0ir's")
+        self.assertEqual(files[jailbreak.CYDIA][1], b"code\0/etc/notify.n0ir\0more")
+        with self.assertRaises(N0irError):
+            jailbreak.without_reboot(b"another")
         self.assertEqual(files["usr/bin/dpkg.cydia"][1], b"dpkg")
         self.assertIn(hashlib.md5(b"uname").hexdigest() + "  bin/uname\n",
                       files[jailbreak.DPKG + "/info/cydia.md5sums"][1].decode())

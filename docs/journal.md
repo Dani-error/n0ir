@@ -1136,3 +1136,8 @@ settings are added to and not replaced. Both offline ways are tested with a pret
 
 Cydia report with `dead10cc`: iOS closes an app that goes to the background holding a system file. Opening another app by force while
 Cydia loads does that; not a fault of the jailbreak.
+
+**Cydia's "Reboot Device"** left the iPod off after installing WinterBoard: it is tethered, so a real reboot ends in recovery mode.
+Cydia hashes `/etc/notify.conf` before and after (0x37c98-0x37d38, armv6) and sets its finish action to 4, reboot, when it changed. When
+it cannot open the file it goes on, so the build changes that path in Cydia to one that does not exist. The package's own request
+(WinterBoard: respring) then counts. A package that itself says `finish:reboot` still gets the reboot button.

@@ -73,6 +73,7 @@ against a simulated iPod.)
 - Not every tweak works: those for 32-bit iOS 6 can, those that need another iOS or their own kernel tricks cannot.
 - Cydia and Substrate cannot be reinstalled or removed one by one; their setup programs do not suit this kernel.
 - A package cannot replace n0ir's own files. With `--ssh`, OpenSSH from Cydia therefore does not take over: login stays by key.
+- If Cydia ever offers "Reboot Device", the iPod needs DFU and `n0ir boot` afterwards. Respring is fine.
 - Only the BigBoss and Saurik sources are set. Cydia's other old defaults are gone.
 
 ## Starting

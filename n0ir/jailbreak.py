@@ -52,6 +52,8 @@ CYDIA_PREFS = {"CydiaVersion": 1, "CydiaSources": {"deb:http://apt.thebigboss.or
     "Type": "deb", "URI": "http://apt.thebigboss.org/repofiles/cydia/", "Distribution": "stable", "Sections": ["main"]}}}
 # Its files are empty: a script swaps Apple's /sbin/mount and others in and out around the unpacking.
 NO_FILES = {"firmware-sbin"}
+NOTIFY = (b"\0/etc/notify.conf\0", b"\0/etc/notify.n0ir\0")
+CYDIA = "Applications/Cydia.app/Cydia"
 HOLD = {"cydia", "mobilesubstrate"}     # their setup programs must not run: see data/dpkg_guard.sh
 STATE = "/private/var/root/n0ir_jailbreak"
 
@@ -232,6 +234,14 @@ def _settings(live: ios6.Live, on: bool) -> None:
     live.run("killall securityd; true")         # it starts again when needed and reads the new list
 
 
+def without_reboot(cydia: bytes) -> bytes:
+    """Cydia offers "Reboot Device" instead of a respring when a package changed /etc/notify.conf (WinterBoard does).
+    This iPod does not come back from a reboot without the computer. Cydia skips the check when there is no such file."""
+    if NOTIFY[0] not in cydia:
+        raise N0irError("Cydia is not the version n0ir knows")
+    return cydia.replace(*NOTIFY)
+
+
 def diversions(rels) -> bytes:
     """dpkg's list of files that belong to nobody: a package's own version goes to <name>.cydia, and stays the only
     one that is replaced or deleted with the package. dpkg compares names as written, so both spellings are given."""
@@ -250,6 +260,8 @@ def build(debs: list[str], rootfs: str, helpers: str, tool: str, protect: list[s
     `protect`: the files n0ir made or changed in iOS 6, which no package may replace or delete."""
     tree = Tree()
     status = [tree.package(path) for path in debs]
+    ti, data = tree.files[CYDIA]
+    tree.files[CYDIA] = ti, without_reboot(data)
     tree.add(f"{DPKG}/status", "\n".join(status).encode())
     for name in ("available", "lock"):
         tree.add(f"{DPKG}/{name}")
