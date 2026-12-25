@@ -946,4 +946,5 @@ plug-ins came back by themselves; the first recording took 16 ms a frame and pla
 
 The logo and rotation are user-confirmed (Dec 25). On that first boot the loader did not run (launchd: exit 13): the DFU reset
 had come before iOS 6 wrote its run permission to storage. `n0ir ios6 apply` now ends with `n0ir_poke -s` (sync and
-F_FULLFSYNC), and `check` reports programs without run permission. Rotation after a boot without help is not yet tested.
+F_FULLFSYNC), and `check` reports programs without run permission. After the next DFU reboot the
+chip started by itself and the screen rotated (user-confirmed).
