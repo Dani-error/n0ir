@@ -1216,3 +1216,10 @@ restarted itself once (pid 194, its neighbours are 16 to 21) and the table was v
   gs-loc.apple.com is alive and wants TLS 1.2 with ECDHE, so TLS Fix (installed by the user) has to be loaded in locationd, too.
 WeeLoader itself works: `/Library/WeeLoader/Plugins` is empty, so only the stock widgets show. User-confirmed: Action Menu, Activator, AppStoreFix.
 User-confirmed: Maps (MapsX) and Weather, with the position, work.
+
+DFU boot with the wider tweak loading (13:46): home screen up, GPU drawing, position found, light table valid, tweaks in locationd, wifid, timed
+and apsd without a crash. Open:
+- SpringBoard was already running when backboardd came up, so backboardd stopped it and started it again: about 6 s of the boot. Not seen in the
+  boot before; what asks for SpringBoard so early is not known.
+- `kbd` crashed once at 13:45:51, before the reboot, in libobjc on its main thread (Substrate, Activator and WinterBoard loaded). Not repeated.
+- `ReportCrash.SimulateCrash` still dies with SIGSYS in `syscall()`, twice in this boot.
