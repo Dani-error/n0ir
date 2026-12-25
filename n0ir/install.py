@@ -181,7 +181,7 @@ def ready(name: str = BOOT) -> bool:
 def boot_ios6(*, tweaks: bool = True) -> None:
     """`tweaks` False: this start only, nothing installed through Cydia is loaded into iOS 6 or its apps."""
     if not ready():
-        raise N0irError("nothing to boot yet; run `n0ir install` first")
+        raise N0irError("nothing to boot yet; run `n0ir install`, or `n0ir prepare` if the iPod already has iOS 6")
     chain = boot.BootImages.from_dir(path(BOOT))
     if not tweaks:
         chain.ibec = images.ibec_without_tweaks(path(BOOT))
@@ -309,7 +309,7 @@ def fill(link: agent.Installer, system: list[flash.Item], data: list[flash.Item]
 def confirm(erase: bool) -> None:
     console.info("")
     console.warn(f"{console.BOLD}This erases the iPod: every photo, app, account and setting on it.{console.RESET}")
-    console.info("Going back to iOS 12 later is possible: enter DFU and restore with Finder or iTunes.")
+    console.info("Going back to iOS 12 later is possible: enter DFU and restore with Finder on a Mac or iTunes on Windows.")
     console.info("iOS 6 needs this computer to start: every time the iPod was off, enter DFU and run `n0ir boot`.")
     if erase:
         return
