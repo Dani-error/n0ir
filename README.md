@@ -4,7 +4,7 @@ iOS 6 on the iPod touch 6G.
 
 <p align="center">
   <img src="docs/ipod.jpg" height="420" alt="An iPod touch 6G running iOS 6">
-  <img src="docs/install-screen.png" height="420" alt="The n0ir install screen on the iPod">
+  <img src="docs/installing.jpg" height="420" alt="n0ir installing iOS 6 from a Mac">
 </p>
 
 Apple shipped this iPod (`iPod7,1`, A8) with iOS 8.4. n0ir puts iOS 6.1.4 on it: Apple's own system from the iPhone 5
