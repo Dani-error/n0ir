@@ -503,6 +503,8 @@ class TestMisc(unittest.TestCase):
         edits = ios6.load_edits()
         (e,) = edits["usr/libexec/lockbot"][1]
         self.assertEqual((e.new.hex(), e.state(bytes.fromhex("2146"))), ("0021", "todo"))      # mov r1, r4 -> movs r1, #0
+        (e,) = edits["usr/libexec/installd"][1]                                                # cputype 12, subtype 11 (armv7s)
+        self.assertEqual((e.new.hex(), e.state(bytes.fromhex("2998002120f07f402990"))), ("0c2028900b2029900021", "todo"))
         crash = edits["System/Library/CoreServices/ReportCrash"][1]
         self.assertEqual([x.new.hex() for x in crash], ["4ff0ff30"] * 2)                       # mov.w r0, #-1
 

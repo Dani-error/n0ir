@@ -145,6 +145,12 @@
     { "off": "0x14cc", "new": "0021", "old": [ "95f85ca7e31768f1" ], "note": "setreuid(user, 0): the iOS 10 kernel does not give root back after setreuid(user, user), and every later connection from a computer fails" }
    ]
   },
+  "usr/libexec/installd": {
+   "size": 488192,
+   "edits": [
+    { "off": "0x1499a", "new": "0c2028900b2029900021", "old": [ "e4bb01af9d6c3c40" ], "note": "look for armv7s (12, 11) and older in an app: the kernel reports arm64, and every 32-bit app failed with IncorrectArchitecture" }
+   ]
+  },
   "System/Library/CoreServices/ReportCrash": {
    "size": 129392,
    "edits": [

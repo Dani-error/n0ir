@@ -94,6 +94,8 @@ salted PBKDF2 hash in `/private/var/db/n0ir_passcode`. Nothing is encrypted with
 - **Weather** has the entitlement `container-required`. iOS 10 asks a service iOS 6 does not have and kills the app. The entitlement is
   renamed and its hash in the signature corrected. WebViewService has it too and is left alone, because it shows web pages.
 - **lockbot** uses `setreuid(501, 0)` instead of `(501, 501)`. Without that, only the first few connections from a Mac work.
+- **installd** takes the processor type from the kernel, which says arm64, and refused every 32-bit app with `IncorrectArchitecture`
+  ("MobileInstallation error -1"). It now looks for armv7s and older. An app with a 32-bit and an arm64 part runs the 32-bit one.
 - **ReportCrash:** the two calls to `stack_snapshot` report failure instead of ending it.
 - **lockdownd** reports the iPod as activated (0x1aeae).
 - **SpringBoard's** `ThrottleInterval` is 1 instead of 5. Something starts it before backboardd is ready, backboardd stops it, and
