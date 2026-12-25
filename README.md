@@ -17,6 +17,7 @@ You need a Mac with Xcode and Python 3.9 or later, an iPod touch 6G on any iOS v
 git clone --recurse-submodules <address of this repository>
 cd n0ir
 python3 -m venv .venv && source .venv/bin/activate
+pip install --upgrade pip      # the one that comes with Xcode is too old
 pip install -e .
 n0ir doctor      # lists the tools that are still missing
 n0ir install
