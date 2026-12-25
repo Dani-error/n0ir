@@ -96,6 +96,9 @@ PASSCODE_LIB = "usr/lib/n0ir_passcode.dylib"
 PASSCODE_TOOL = "usr/libexec/n0ir_passcoded"
 PASSCODE_JOB = "System/Library/LaunchDaemons/com.n0ir.passcoded.plist"
 PASSCODE_FILE = "db/n0ir_passcode"      # below /private/var; an empty file means no passcode
+# Only with the jailbreak: converts what packages install (tools/n0ir_tweakfix.c).
+TWEAKFIX_TOOL = "usr/libexec/n0ir_tweakfix"
+TWEAKFIX_JOB = "System/Library/LaunchDaemons/com.n0ir.tweakfix.plist"
 SECURITYD_JOB = "System/Library/LaunchDaemons/com.apple.securityd.plist"
 # Stock files that are left out, as in Skeuse:
 REMOVED = (
@@ -287,7 +290,7 @@ def _helper(helpers: str | None, name: str) -> bytes:
 
 
 def build_tree(rootfs: str, out: str, *, helpers: str, ios10: str | None = None, gpu: str | None = None,
-               keychain: bool = False, ssh: tuple[str, str] | None = None) -> list[str]:
+               keychain: bool = False, ssh: tuple[str, str] | None = None, tweaks: bool = False) -> list[str]:
     """Write the adapted files under `out`; returns their relative paths.
 
     `rootfs` is the mounted stock 6.1.4 root and `helpers` the output of tools/build_ios6_helpers.sh.
@@ -295,6 +298,7 @@ def build_tree(rootfs: str, out: str, *, helpers: str, ios10: str | None = None,
     `gpu` is a directory made by tools/a8gpu/build_overlay.py; without it the UI is drawn in software.
     `keychain` lets iOS 6 save passwords under a random key kept on the iPod, weaker than Apple's
     hardware keys. `ssh` is (root with armv7 OpenSSH and bash, folder for the login key).
+    `tweaks` adds the converter for installed tweaks; Substrate itself comes as a package.
     """
     console.step("Building the adapted iOS 6 files")
     recipe = load_edits()
@@ -340,6 +344,8 @@ def build_tree(rootfs: str, out: str, *, helpers: str, ios10: str | None = None,
     done += _add_video(out, helpers) + _add_cpu_speed(out, helpers) + _add_passcode(out, helpers)
     if keychain:
         done += _add_keychain(rootfs, out, helpers)
+    if tweaks:
+        done += _add_tweakfix(out, helpers)
     if gpu:
         done += _add_gpu(gpu, out)
         _write(out, GL_TEST, _helper(helpers, os.path.basename(GL_TEST)), 0o755)
@@ -527,6 +533,15 @@ def _add_passcode(out: str, helpers: str | None) -> list[str]:
            "MachServices": {"com.n0ir.passcoded": True}}
     _write(out, PASSCODE_JOB, plistlib.dumps(job, fmt=plistlib.FMT_BINARY))
     return [PASSCODE_LIB, PASSCODE_TOOL, PASSCODE_JOB]
+
+
+def _add_tweakfix(out: str, helpers: str | None) -> list[str]:
+    """Convert old tweaks at every start and whenever a package installs something."""
+    _write(out, TWEAKFIX_TOOL, _helper(helpers, os.path.basename(TWEAKFIX_TOOL)), 0o755)
+    job = {"Label": "com.n0ir.tweakfix", "ProgramArguments": ["/" + TWEAKFIX_TOOL, "--watch"], "RunAtLoad": True,
+           "KeepAlive": True, "StandardOutPath": "/var/log/n0ir_tweakfix.log"}
+    _write(out, TWEAKFIX_JOB, plistlib.dumps(job, fmt=plistlib.FMT_BINARY))
+    return [TWEAKFIX_TOOL, TWEAKFIX_JOB]
 
 
 def _add_keychain(rootfs: str, out: str, helpers: str | None) -> list[str]:

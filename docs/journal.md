@@ -1038,10 +1038,31 @@ redirects there), md5 as in its `Packages` list: `mobilesubstrate` 0.9.6301, kep
 - **Old tweaks need converting.** With 4 KB segments, `dlopen` dies with SIGBUS; `realign_linkedit_16k` cures it.
 - **The loader refuses them anyway** ("recompile with -Wl,-segalign"): it wants each segment's address to be a multiple of
   `getpagesize()`. In 0.9.6301's armv6 `SubstrateLoader.dylib`, 0x2934 `00f06cee` -> `01200003` makes that 4 KB. After this
-  edit an unconverted tweak crashes its host, so nothing may reach DynamicLibraries unconverted.
+  edit an unconverted tweak crashes its host. (Replaced by a better edit, see "Converting tweaks" below.)
 - Confirmed on the home screen by the user, both the 16 KB build and the converted 4 KB one: a tick after every app name.
 - After a SpringBoard crash Substrate starts once without tweaks (safe mode), then loads them again.
 - A tweak that uses Foundation without linking it aborts at launch: inserted libraries run before Foundation is set up.
 
 Tested only with our own small tweak: no real third-party one, none of the armv6-only kind, no launchd injection
 (`cynject`); SpringBoard was started with `DYLD_INSERT_LIBRARIES` from a temporary copy of its job.
+
+### Converting tweaks (Dec 25)
+
+`n0ir_tweakfix` (C, runs on the iPod) does it after every install. `build_tree(tweaks=True)` adds it with its launchd job;
+nothing passes that yet, so an install without the jailbreak is unchanged.
+
+- It moves `__LINKEDIT` in every 32-bit slice of a dylib or bundle and redoes the page hashes in the signature, so nothing
+  has to be signed again. Incomplete files are left alone; a file is replaced by rename.
+- Substrate's loader is edited to check only `__LINKEDIT` ("L" at the third letter of the segment name) instead of every
+  segment. **A tweak that is not converted yet is skipped and cannot crash the home screen.** An unknown Substrate
+  version is left as it is, and then refuses old tweaks.
+- **launchd's `WatchPaths` never fires on this kernel**, so the tool stays running and waits on the folders with `kqueue`.
+- Tried on the iPod: Substrate unpacked -> loader converted by itself; an old tweak loaded at once -> skipped; seconds later ->
+  loaded, hooks work.
+- **WinterBoard 0.9.3918**, the user's own download (md5 as in Saurik's list; armv6, `__DATA` at 0x13000), converted by itself and
+  loaded in SpringBoard with a test theme. The user saw the themed Calculator icon in the folder preview, but not inside the
+  opened folder: the icon in `com.apple.IconsCache` was the original. WinterBoard also wants to be in `lsd` and `backboardd`
+  (its filter), and here only SpringBoard had Substrate; probably the reason, not checked.
+
+For the Cydia step: WinterBoard needs `/User` -> `/var/mobile`; its settings bundle is in `/System/Library/PreferenceBundles`, which
+the tool does not watch (take the file lists from dpkg); `TMPDIR` for `MSHookFunction`, see above.

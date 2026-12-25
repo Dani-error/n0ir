@@ -195,6 +195,15 @@ class TestBuildTree(Tmp):
     def build(self, **kw):
         return ios6.build_tree(os.path.join(self.dir, "root"), os.path.join(self.dir, "out"), **{"helpers": self.helpers, **kw})
 
+    def test_the_tweak_converter_is_only_added_when_asked_for(self):
+        self.file("helpers/n0ir_tweakfix", b"program")
+        self.assertNotIn(ios6.TWEAKFIX_TOOL, self.build())
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "out", ios6.TWEAKFIX_JOB)))
+        self.assertIn(ios6.TWEAKFIX_TOOL, self.build(tweaks=True))
+        with open(os.path.join(self.dir, "out", ios6.TWEAKFIX_JOB), "rb") as f:
+            job = plistlib.load(f)
+        self.assertEqual(job["ProgramArguments"], ["/" + ios6.TWEAKFIX_TOOL, "--watch"])
+
     def test_plugins_are_realigned_and_the_launcher_starts_the_ui(self):
         done = self.build()
         self.assertGreater(len(ios6.realign_list()), 100)
