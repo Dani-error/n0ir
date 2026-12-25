@@ -363,6 +363,7 @@ def install(opt: Options, *, erase: bool = False) -> None:
         link.close()
     console.step("iOS 6 is installed")
     console.info("Enter DFU once more to start it. From now on, starting the iPod is always: DFU, then `n0ir boot`.")
+    console.info("The first start opens iOS 6's Setup. Choose to set the iPod up as new there, not to restore a backup.")
     dfu.guide()
     boot_ios6()
 

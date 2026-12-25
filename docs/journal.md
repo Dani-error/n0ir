@@ -1264,3 +1264,11 @@ recorder that logged CPU load, CPU speed and the time to create and delete one f
 `Library/Caches/com.apple.IconsCache`. `n0ir_tweaks` now notes in `Caches/com.n0ir.tweaks` whether the last start had tweaks. The first of
 `lsd` and SpringBoard to start with another setting throws the drawn icons away. Removing the jailbreak does the same.
 Checked with tweaks off: 23 of 26 cached files were drawn anew. The next normal start drew the same 23 anew, with the theme on.
+
+### The first start opens Setup (Dec 25)
+
+`n0ir` used to install `com.apple.purplebuddy.plist` with everything marked as done, so a new iOS 6 went straight to the home screen.
+Without that file SpringBoard opens Setup.app by itself. Tried on the iPod by moving the file away: language, country, Wi-Fi, terms, Apple ID,
+restore choice and diagnostics, then the home screen, and Setup wrote the file itself. User-confirmed. Activation does not come up,
+because `lockdownd` already reports "Activated". Setup can also go on without Wi-Fi, according to its texts; not tried.
+The iPod had a Wi-Fi network and an account from before. A start right after an install is not tried yet.

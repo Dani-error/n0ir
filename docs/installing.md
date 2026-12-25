@@ -35,6 +35,11 @@ read-only memory.
 
 To see the install screen without changing anything on the iPod, use `n0ir install --test`.
 
+## The first start
+
+iOS 6 opens its own Setup: language, country, Wi-Fi, Apple ID and so on. Choose to set the iPod up as new; restoring a backup is not
+tested. The activation step does not appear, because this iOS 6 already counts as activated.
+
 ## Choices
 
 | Option | |

@@ -224,6 +224,10 @@ class TestBuildTree(Tmp):
         usb = plistlib.loads(self.read("out/" + ios6.USB_PLIST))["configurations"]
         self.assertEqual(usb, {"standardMuxOnly": {"x": 1}, "stdMuxPTPEthValIDA": {"x": 1}})
 
+    def test_the_first_start_opens_setup(self):
+        """SpringBoard opens Setup.app as long as com.apple.purplebuddy.plist does not say that it is done."""
+        self.assertFalse([rel for rel in self.build() if "purplebuddy" in rel])
+
     def test_touch_survives_the_screen_lock(self):
         pl = plistlib.loads(ios6.touch_settings(plistlib.dumps({"C1F58,1": {"ResetInterval": 1}})))
         self.assertEqual(pl, {"C1F58,1": {"ResetInterval": 1, "DisablePowerForUILock": True}})

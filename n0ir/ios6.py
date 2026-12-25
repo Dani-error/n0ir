@@ -51,12 +51,9 @@ SPRINGBOARD_PLIST = "System/Library/LaunchDaemons/com.apple.SpringBoard.plist"
 MTPROPS = "usr/share/firmware/multitouch/N102.mtprops"
 SPRINGBOARD = "System/Library/CoreServices/SpringBoard.app"
 FSTAB = "private/etc/fstab"
-SETUP_PREFS = "private/var/mobile/Library/Preferences/com.apple.purplebuddy.plist"
 
 FSTAB_DATA = (b"/dev/disk0s2 / hfs rw 0 1\n"
               b"/dev/disk0s1 /private/var hfs rw,nosuid,nodev 0 2\n")
-SETUP_DONE = {"AssistantPresented": True, "SetupDone": True,
-              "SetupFinishedAllSteps": True, "SetupVersion": 3}
 LOGS = "/var/mobile/Library/Logs"
 WIFI_LOADER = "usr/libexec/n0ir_wifiloader"
 WIFI_JOB = "System/Library/LaunchDaemons/com.apple.wifiFirmwareLoader.plist"
@@ -337,9 +334,7 @@ def build_tree(rootfs: str, out: str, *, helpers: str, ios10: str | None = None,
     _write(out, FTP_PROXY_JOB, ftp_proxy_job(_read(rootfs, FTP_PROXY_JOB)))
     _write(out, SPRINGBOARD_PLIST, springboard_job(_read(rootfs, SPRINGBOARD_PLIST)))
     _write(out, FSTAB, FSTAB_DATA)
-    _write(out, SETUP_PREFS, plistlib.dumps(SETUP_DONE, fmt=plistlib.FMT_BINARY))
-    done += [f"{SPRINGBOARD}/N102AP.plist", BACKBOARDD_PLIST, UI_LAUNCHER, USB_PLIST, FTP_PROXY_JOB, SPRINGBOARD_PLIST,
-             FSTAB, SETUP_PREFS]
+    done += [f"{SPRINGBOARD}/N102AP.plist", BACKBOARDD_PLIST, UI_LAUNCHER, USB_PLIST, FTP_PROXY_JOB, SPRINGBOARD_PLIST, FSTAB]
     if ios10:
         _write(out, MTPROPS, touch_settings(_read(ios10, MTPROPS)))
         done.append(MTPROPS)
