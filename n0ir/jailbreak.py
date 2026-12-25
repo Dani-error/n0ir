@@ -6,7 +6,7 @@
 The packages are Saurik's originals. They are unpacked here and entered into dpkg's database as installed, so none
 of their setup programs runs on the iPod. Those would move folders to the data partition, where this kernel runs no
 library, and put Substrate into launchd, where a mistake is a kernel panic. What they would do that is needed is
-done here. Everything loadable goes through tools/n0ir_tweakfix.c, which also runs on the iPod for later packages.
+done here. Everything loadable goes through tools/tweaks/n0ir_tweakfix.c, which also runs on the iPod for later packages.
 """
 from __future__ import annotations
 

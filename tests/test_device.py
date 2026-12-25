@@ -14,7 +14,7 @@ from unittest import mock
 from n0ir import device, targets
 from n0ir.device import _identify, _parse_serial, Mode
 
-# Verbatim from the real iPod7,1 in pwned DFU after `gaster pwn`.
+# From a real iPod7,1 in pwned DFU after `gaster pwn` (ECID redacted to zeros).
 PWNED_DFU_SERIAL = ("CPID:7000 CPRV:11 CPFM:03 SCEP:01 BDID:10 "
                     "ECID:0000000000000000 IBFL:1C SRTG:[iBoot-1992.0.0.1.19] PWND:[gaster]")
 

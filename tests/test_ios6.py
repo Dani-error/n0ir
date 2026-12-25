@@ -77,12 +77,12 @@ class TestRecipeFile(unittest.TestCase):
 
 
 class TestPasscode(Tmp):
-    """tools/n0ir_passcoded.c: setting, checking, changing, removing, and a damaged file."""
+    """tools/system/n0ir_passcoded.c: setting, checking, changing, removing, and a damaged file."""
 
     def test_rules(self):
         here = os.path.dirname(os.path.abspath(__file__))
         exe, note = os.path.join(self.dir, "check"), os.path.join(self.dir, "code")
-        subprocess.run(["cc", f"-I{here}/../tools", f'-DPC_FILE="{note}"', os.path.join(here, "passcode_check.c"), "-o", exe],
+        subprocess.run(["cc", f"-I{here}/../tools/system", f'-DPC_FILE="{note}"', os.path.join(here, "passcode_check.c"), "-o", exe],
                        check=True, capture_output=True)
         subprocess.run([exe], check=True, capture_output=True)
 
@@ -306,7 +306,7 @@ class TestBuildTree(Tmp):
 
 
 class TestLauncher(Tmp):
-    """tools/n0ir_ui.c picks software drawing whenever the GPU cannot be proven to work."""
+    """tools/system/n0ir_ui.c picks software drawing whenever the GPU cannot be proven to work."""
 
     @classmethod
     def setUpClass(cls):
@@ -315,7 +315,7 @@ class TestLauncher(Tmp):
         cc = shutil.which("cc") or shutil.which("clang")
         if not cc:
             raise unittest.SkipTest("no C compiler")
-        src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "n0ir_ui.c")
+        src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "system", "n0ir_ui.c")
         subprocess.run([cc, "-w", src, "-o", os.path.join(cls.bin, "ui")], check=True)
 
     def launch(self, **files):
@@ -471,13 +471,13 @@ class TestMisc(unittest.TestCase):
         self.assertEqual([x.new.hex() for x in crash], ["4ff0ff30"] * 2)                       # mov.w r0, #-1
 
     def test_services_get_tweaks_for_any_framework_they_use(self):
-        with open(os.path.join(os.path.dirname(images.__file__), "../tools/n0ir_tweaks.c")) as f:
+        with open(os.path.join(os.path.dirname(images.__file__), "../tools/tweaks/n0ir_tweaks.c")) as f:
             src = f.read()
         self.assertIn("|| uses(text)", src)
         self.assertNotIn("com.apple.CFNetwork", src)        # no fixed list: MapsX asks for GeoServices
 
     def test_booting_without_tweaks_only_adds_a_word(self):
-        with open(os.path.join(os.path.dirname(images.__file__), "../tools/n0ir_tweaks.c")) as f:
+        with open(os.path.join(os.path.dirname(images.__file__), "../tools/tweaks/n0ir_tweaks.c")) as f:
             self.assertIn(f'#define NO_TWEAKS "{images.NO_TWEAKS}"', f.read())
 
         def tool(name, args, **_kw):
@@ -654,8 +654,8 @@ class TestMisc(unittest.TestCase):
             ("__PLK_TEXT_EXEC", 0xFFFFFFF006000000, struct.pack("<%dI" % len(code), *code).ljust(0x4000, b"\0"))]))
 
     def test_thermal_limits_are_out_of_reach(self):
-        """A limit at or below the level we publish locks the screen or closes apps (tools/n0ir_thermal.c)."""
-        with open(os.path.join(os.path.dirname(__file__), "..", "tools", "n0ir_thermal.c")) as f:
+        """A limit at or below the level we publish locks the screen or closes apps (tools/system/n0ir_thermal.c)."""
+        with open(os.path.join(os.path.dirname(__file__), "..", "tools", "system", "n0ir_thermal.c")) as f:
             src = f.read()
         num = lambda name: int(re.search(rf"#define {name}\s+(\d+)", src)[1])
         self.assertGreater(num("NEVER"), num("NO_LIGHT"))

@@ -18,7 +18,7 @@ from .errors import N0irError
 from .targets import Target
 
 _COMMON = "debug=0x2014e wdt=-1 amfi_get_out_of_my_way=1 cs_enforcement_disable=1"
-NO_TWEAKS = "n0ir_no_tweaks=1"          # read on the iPod by tools/n0ir_tweaks.c
+NO_TWEAKS = "n0ir_no_tweaks=1"          # read on the iPod by tools/tweaks/n0ir_tweaks.c
 
 
 def ios6_boot_args(*, verbose: bool = False) -> str:

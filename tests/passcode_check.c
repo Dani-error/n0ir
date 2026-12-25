@@ -1,4 +1,4 @@
-/* The rules of tools/n0ir_passcoded.c, run on this computer by test_ios6.py. */
+/* The rules of tools/system/n0ir_passcoded.c, run on this computer by test_ios6.py. */
 #define N0IR_HOST_TEST
 #include "n0ir_passcoded.c"
 #include <assert.h>

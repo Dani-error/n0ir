@@ -44,7 +44,7 @@ IOS6 = Source(
     1037550400, "02f6073dbef688185f721455b795efd9501babd2976c8d2def70fdd9abadf20e")
 TICKET = Source(
     "IM4M8", "a generic ticket for A8 devices, from Legacy iOS Kit",
-    "https://github.com/LukeZGD/Legacy-iOS-Kit/raw/main/resources/sshrd/IM4M8",
+    "https://github.com/LukeZGD/Legacy-iOS-Kit/raw/20b96068dcc08731016e2494522b78bd87a059ed/resources/sshrd/IM4M8",
     5792, "bc798a6f127d645f7b8d9ac1ddd725e901a9342b1663c11b6ceb60f1ff36f1c5")
 X264 = Source(
     "x264-stable.tar.bz2", "x264, to record video",

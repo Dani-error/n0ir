@@ -125,20 +125,18 @@ def prepare(opt: Options) -> dict[str, str]:
         return None if os.path.exists(path(output)) and memory.get(name) == now else now
 
     console.step("Building the iPod's files (only what changed)")
-    sources_c = [os.path.join(_TOOLS, n) for n in sorted(os.listdir(_TOOLS)) if n.startswith(("n0ir_", "ios6_", "build_"))]
-    if new := todo("helpers", HELPERS, *sources_c):
-        _script("helper programs", *_tool("build_ios6_helpers.sh"), path(HELPERS))
+    if new := todo("helpers", HELPERS, *_tool("build.sh", "common", "system", "tweaks", "debug", "gpu/n0ir_chroot.c",
+                                              "gpu/n0ir_gltest.c", "media/n0ir_h6isp.c")):
+        _script("helper programs", *_tool("build.sh"), path(HELPERS))
         memory.set("helpers", new)
-    for name, plugin, script, tars in (("encoder", "H264H2.videoencoder", "build_ios6_x264.sh", [x264]),
-                                       ("decoder", "H264H2.videodecoder", "build_ios6_h264dec.sh", [ffmpeg, x264])):
-        c = "n0ir_h264enc.c" if name == "encoder" else "n0ir_h264dec.c"
-        tbd = "ios6_x264.tbd" if name == "encoder" else "ios6_h264dec.tbd"
-        if new := todo(name, f"{HELPERS}/{plugin}", *_tool(script, c, tbd, "ios6_cc.sh"),
+    for name, plugin, script, tars in (("encoder", "H264H2.videoencoder", "media/build_encoder.sh", [x264]),
+                                       ("decoder", "H264H2.videodecoder", "media/build_decoder.sh", [ffmpeg, x264])):
+        if new := todo(name, f"{HELPERS}/{plugin}", *_tool(script, f"media/n0ir_h264{name[:3]}.c", f"media/{name}.tbd", "common/cc.sh"),
                        sources.X264.sha256, sources.FFMPEG.sha256):
             _script(f"video {name} (takes a minute or two)", *_tool(script), *tars, path(HELPERS))
             memory.set(name, new)
 
-    gpu = todo("gpu", GPU, *_tool("a8gpu"), path(f"{HELPERS}/n0ir_chroot"))
+    gpu = todo("gpu", GPU, *_tool("gpu"), path(f"{HELPERS}/n0ir_chroot"))
     package = [os.path.join(_ROOT, "n0ir", n) for n in ("ios6.py", "data")]
     ssh = (os.path.abspath(opt.ssh), path(KEYS)) if opt.ssh else None
     with_ssh = [os.path.join(ssh[0], f) for f in ios6.SSH_FILES] + [ssh[1]] if ssh else []
@@ -152,7 +150,7 @@ def prepare(opt: Options) -> dict[str, str]:
             root10 = stack.enter_context(sources.mounted(stack.enter_context(sources.ios10_image(ipsw10))))
             if gpu:
                 shutil.rmtree(path(GPU + ".new"), ignore_errors=True)
-                _script("GPU drawing", sys.executable, *_tool("a8gpu/build_overlay.py"), root10, path(HELPERS),
+                _script("GPU drawing", sys.executable, *_tool("gpu/build_overlay.py"), root10, path(HELPERS),
                         path(GPU + ".new"))
                 _replace(path(GPU + ".new"), path(GPU))
                 memory.set("gpu", gpu)

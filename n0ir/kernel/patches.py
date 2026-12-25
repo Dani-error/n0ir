@@ -505,7 +505,7 @@ def commpage_mirror(kc: KernelCache) -> PatchResult:
     mapped AT 0xFFFF1000 exactly — mapping at 0xFFFF0000 (+content offset) can't
     work, because the one 4 KB data page would sit at the wrong 4 KB slot.
 
-    FIX (confirmed root cause via tools/n0ir_run): rewrite both `mov w1` to
+    FIX (cause confirmed on the iPod with a small armv7 test program): rewrite both `mov w1` to
     #-0xefff (0x129DFFE1 = MOVN w1,#0xEFFF = user base 0xFFFF1000). 0xFFFF1000 is
     4 KB-aligned, which the mapper's alignment gate (`and x9,x9,va; cbnz x9,panic`
     with the 4 KB page mask 0xFFF) accepts. No content-offset hook: the data page
@@ -1363,7 +1363,7 @@ def iomfb_compat(kc: KernelCache) -> PatchResult:
 # Skeuse's p27 "AppleKeyStore externalMethod shim": a self-contained cave that
 # answers the keystore selectors iOS 6 needs without ever touching the Secure
 # Enclave, so lockdownd/securityd/keybagd stop blocking on a SEP that has no
-# firmware. Verbatim from tools/patch_kernelcache_p28.py (Round 9, 35 words).
+# firmware. Verbatim from Skeuse's patch_kernelcache_p28.py (Round 9, 35 words).
 #
 # The cave reads w1 = selector and x2 = IOExternalMethodArguments*, and:
 #   sel 0 / 1 / 22 -> return 0 (success no-op)
