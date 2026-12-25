@@ -928,3 +928,6 @@ recording: stock 49 ms, `UIRunningThresholdFPS` at 1000 fps 16 ms (30 fps in the
 stock again 50 ms. The `com.n0ir.clpc` job now sets the first with `n0ir_clpc` at boot, as root (`n0ir_ui` runs as mobile). It lasts until reboot; the effect on battery life is not measured.
 
 Recording, playback, quick mode and camera switches and Auto flash are user-confirmed (Dec 25, before a reboot).
+
+After a DFU reboot with the normal boot images (Dec 25): GPU drawing, the CPU speed setting, Wi-Fi, Bluetooth and the video
+plug-ins came back by themselves; the first recording took 16 ms a frame and played back; no new crash logs.
