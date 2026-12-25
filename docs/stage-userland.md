@@ -864,3 +864,8 @@ containermanagerd when a container is required`. Two byte edits rename the entit
 signature; the binary then starts (same idea as Skeuse's re-sign). `WebViewService` has the same entitlement and
 is left alone on purpose: it shows web pages, so its sandbox matters, and views that need it will not open.
 Yahoo's weather service is gone, so do not expect forecasts without a replacement source (Skeuse: `skeuse_weather.c`).
+
+**Reboot check (25 December 2026).** After a DFU boot everything came back without help: Wi-Fi, GPU drawing, the
+iPod identity, Bluetooth with the AirPods Max reconnected and picked as the output, and Weather opens and stays open
+(user-confirmed). Still open: the camera (iOS 6 has no plug-in for `AppleH6CamIn`; Skeuse's `h6isp_mediacapture.c`
+is the starting point) and a replacement for Yahoo's weather data.
