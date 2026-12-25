@@ -4,6 +4,7 @@
 """tools/n0ir_tweakfix.c, built for this computer and run on small hand-made libraries."""
 import hashlib
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -125,13 +126,17 @@ class TestTweakfix(unittest.TestCase):
         self.assertEqual(self.convert("CydiaSubstrate", data), library(0x4000, b"\0N0TDIR\0%s/x\0/n0t\0"))
 
     def test_substrate_hooks_in_memory(self):
-        """Its version check lets it use a file for every hook from Darwin 15 on; files are slow when many programs start at once."""
-        names, check = b"\0TMPDIR\0%s/x\0/tmp\0", bytes.fromhex("0f2838bf0124")
-        got = self.convert("CydiaSubstrate", library(0x4000, names + check))
-        self.assertEqual(got, library(0x4000, b"\0N0TDIR\0%s/x\0/n0t\0" + b"\xff" + check[1:]))
+        """It wrote and loaded a library for every hook, which held up the disk for 10 to 15 s of every start."""
+        with open(os.path.join(HERE, "../tools/n0ir_tweakfix.c")) as f:
+            source = f.read()
+        was, now = (bytes(int(x, 16) for x in re.findall(r"0x(..)", re.search(name + r"\[\] = \{(.*?)\}", source, re.S)[1]))
+                    for name in ("by_file", "by_memory"))
+        self.assertEqual(len(was), len(now))
+        names, moved = b"\0TMPDIR\0%s/x\0/tmp\0", b"\0N0TDIR\0%s/x\0/n0t\0"
+        got = self.convert("CydiaSubstrate", library(0x4000, names + was))
+        self.assertEqual(got, library(0x4000, moved + now))
         self.assertEqual(self.convert("CydiaSubstrate", got), got)
-        half = library(0x4000, b"\0N0TDIR\0%s/x\0/n0t\0" + check)        # converted before this edit existed
-        self.assertEqual(self.convert("CydiaSubstrate", half), got)
+        self.assertEqual(self.convert("CydiaSubstrate", library(0x4000, moved + was)), got, "converted before this edit existed")
 
     def test_the_64_bit_part_of_a_program_is_hidden(self):
         def label(data, cpu):
