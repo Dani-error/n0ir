@@ -907,6 +907,15 @@ The normal boot-args include `debug=0x2014e`, with which a panicked kernel waits
 USB still enumerated, no SSH. Without it the iPod restarts into recovery instead, but no panic text was found afterwards.
 `h6isp.log` loses its last seconds in a panic; stream it over SSH to see them.
 
-**Video recording does not work yet.** iOS 6's `H264H2.videoencoder` looks for a kernel driver the A8 does not have
-(it has `AppleAVEDriver`), so recordings are 0 bytes. Skeuse's replacement stores raw macroblocks (I_PCM, about
-41 MB/s at 720p30). Plan: a software encoder with the same plug-in interface.
+**Video recording (works, Dec 25).** iOS 6's `H264H2.videoencoder` looks for a kernel driver the A8 does not have
+(it has `AppleAVEDriver`), so recordings were 0 bytes. `tools/n0ir_h264enc.c` replaces it with x264 (ultrafast, baseline,
+two sliced threads) behind Skeuse's VideoToolbox plug-in interface; `tools/build_ios6_x264.sh` builds it. The first
+user recording is a valid 720p H.264 + AAC file, but at 17 fps.
+- Speed: x264 alone does 78 fps at 720p and 40 fps at 1080p, so `capture_settings` makes recordings 720p.
+- VideoToolbox refuses any property missing from `CopySupportedPropertyDictionary` (-12900), the bitrate included.
+- The 17 fps came with a one-pixel-at-a-time NV12 to BGRA conversion in `H6ISP.mediacapture`. With NEON it takes 4 ms a
+  frame and the encoder 9 ms with the camera running; the frame rate in the Camera app is not yet re-measured.
+
+**Video playback does not work yet.** `VTDecompressionSessionCreate` returns -12906 for H.264: the stock decoder needs
+`AppleVXD390`/`VXD375` and the A8 has `AppleVXD393`. Skeuse replaces `H264H2.videodecoder` with one on
+FFmpeg's libavcodec (`tools/ondevice/h264sw_videodecoder.c`).

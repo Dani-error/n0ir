@@ -445,6 +445,16 @@ class TestMisc(unittest.TestCase):
         self.assertEqual(got, {"AVCaptureDevices": [{"Photo": {"HDR": False, "Width": 3264},
                                                      "hdrSupported": False, "p": {}}]})
 
+    def test_capture_settings_record_video_at_720p(self):
+        def preset(w, h, rate):
+            size = {"Width": w, "Height": h}
+            return {"LiveSourceOptions": {"Capture": size, "Sensor": size, "Preview": {"Width": 1136}},
+                    "VideoCompressionProperties": {"AverageBitRate": rate}}
+        src = {"AVCaptureDevices": [{"AVCaptureSessionPresetHigh": preset(1920, 1080, 17),
+                                     "AVCaptureSessionPreset1280x720": preset(1280, 720, 10)}]}
+        got = plistlib.loads(ios6.capture_settings(plistlib.dumps(src)))["AVCaptureDevices"][0]
+        self.assertEqual(got["AVCaptureSessionPresetHigh"], preset(1280, 720, 10))
+
     def test_wifi_patch_refuses_other_code(self):
         last = max(range(len(wlan.EDITS)), key=lambda i: wlan.EDITS[i][0])
         self.assertEqual(patches.apple80211_ios6(self._wlan(spoil=last)[0]).status, "located")

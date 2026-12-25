@@ -68,6 +68,7 @@ BT_SCRIPTS = {
     "deepsleep": ["device -D -S", "wake on", "hci reset", _BT_SLEEP, "wake off", "quit"],
 }
 CAMERA_PLUGIN = "System/Library/MediaCapture/H6ISP.mediacapture"
+VIDEO_ENCODER = "System/Library/VideoEncoders/H264H2.videoencoder"
 CAMERA_DIR = "System/Library/MediaCapture/H6ISP"
 CAMERA_FIRMWARE = "System/Library/PrivateFrameworks/H6ISPServices.framework/adc-athena.bin.gz"
 # Sensor calibration inside iOS 10.2.1's own plug-in: name, offset, size, truncated SHA-256.
@@ -330,13 +331,24 @@ def _add_bluetooth(out: str, bluetool: str) -> list[str]:
 
 
 def capture_settings(iphone5: bytes) -> bytes:
-    """AVCaptureSession.plist without HDR and stabilisation, which need the iPhone 5's own camera driver."""
+    """AVCaptureSession.plist without HDR and stabilisation, which need the iPhone 5's own camera driver.
+
+    Video recordings (the High preset) become 720p: the software encoder manages about 40 frames a second
+    at 1080p with nothing else running, which leaves no room for the rest of the camera's work.
+    """
     def strip(obj):
         if isinstance(obj, dict):
             return {k: False if k in ("HDR", "hdrSupported", "stabilizationSupported") else strip(v)
                     for k, v in obj.items() if k != "SupportedStabilizationMethod"}
         return [strip(v) for v in obj] if isinstance(obj, list) else obj
-    return plistlib.dumps(strip(plistlib.loads(iphone5)), fmt=plistlib.FMT_BINARY)
+    settings = strip(plistlib.loads(iphone5))
+    for device in settings.get("AVCaptureDevices", []):
+        high, hd = (device.get(f"AVCaptureSessionPreset{n}") for n in ("High", "1280x720"))
+        if high and hd:
+            high["VideoCompressionProperties"] = hd["VideoCompressionProperties"]
+            for part in ("Capture", "Sensor"):
+                high["LiveSourceOptions"][part] = hd["LiveSourceOptions"][part]
+    return plistlib.dumps(settings, fmt=plistlib.FMT_BINARY)
 
 
 def _add_camera(rootfs: str, out: str, camera: str, helpers: str | None) -> list[str]:
@@ -360,7 +372,13 @@ def _add_camera(rootfs: str, out: str, camera: str, helpers: str | None) -> list
         _write(out, rel, data)
     with open(plugin, "rb") as f:
         _write(out, CAMERA_PLUGIN, f.read(), 0o755)
-    return [*files, CAMERA_PLUGIN]
+    encoder = os.path.join(helpers or "", os.path.basename(VIDEO_ENCODER))
+    if not os.path.isfile(encoder):
+        console.warn(f"no {encoder}: video recording will not work (tools/build_ios6_x264.sh builds it)")
+        return [*files, CAMERA_PLUGIN]
+    with open(encoder, "rb") as f:
+        _write(out, VIDEO_ENCODER, f.read(), 0o755)
+    return [*files, CAMERA_PLUGIN, VIDEO_ENCODER]
 
 
 def _add_keychain(rootfs: str, out: str, helpers: str | None) -> list[str]:

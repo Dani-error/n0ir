@@ -22,6 +22,7 @@
  * Pure 32-bit armv7s MediaCapture plugin loaded in-process by iOS 6.1.4 */
 
 #include <stdint.h>
+#include <arm_neon.h>
 #include <stddef.h>
 #include <stdbool.h>
 #include <stdarg.h>
@@ -1288,6 +1289,34 @@ static uint8_t *nv12_base(IOSurfaceRef s, uint32_t w, uint32_t h, int plane) {
     return base ? base + 64 + (plane ? nv12_stride(s, w, h, 0) * h : 0) : NULL;   /* 64-byte header */
 }
 
+/* One full-size row of the conversion below, 16 pixels at a time; reversed when the picture is turned over. */
+static void bgra_row_neon(const uint8_t *y, const uint8_t *uv, uint8_t *dst, uint32_t w, bool reversed) {
+    const int16x8_t k128 = vdupq_n_s16(128);
+    for (uint32_t x = 0; x < w; x += 16) {
+        uint8x16_t luma = vld1q_u8(y + x);
+        uint8x8x2_t c = vld2_u8(uv + x);
+        int16x8_t u = vsubq_s16(vreinterpretq_s16_u16(vmovl_u8(c.val[0])), k128);
+        int16x8_t v = vsubq_s16(vreinterpretq_s16_u16(vmovl_u8(c.val[1])), k128);
+        int16x8_t r = vaddq_s16(v, vshrq_n_s16(vmulq_n_s16(v, 103), 8));                    /* 359/256 */
+        int16x8_t g = vshrq_n_s16(vqaddq_s16(vmulq_n_s16(u, -88), vmulq_n_s16(v, -183)), 8);
+        int16x8_t b = vaddq_s16(u, vshrq_n_s16(vmulq_n_s16(u, 198), 8));                    /* 454/256 */
+        int16x8x2_t r2 = vzipq_s16(r, r), g2 = vzipq_s16(g, g), b2 = vzipq_s16(b, b);
+        int16x8_t lo = vreinterpretq_s16_u16(vmovl_u8(vget_low_u8(luma)));
+        int16x8_t hi = vreinterpretq_s16_u16(vmovl_u8(vget_high_u8(luma)));
+        uint8x16x4_t o;
+        o.val[0] = vcombine_u8(vqmovun_s16(vaddq_s16(lo, b2.val[0])), vqmovun_s16(vaddq_s16(hi, b2.val[1])));
+        o.val[1] = vcombine_u8(vqmovun_s16(vaddq_s16(lo, g2.val[0])), vqmovun_s16(vaddq_s16(hi, g2.val[1])));
+        o.val[2] = vcombine_u8(vqmovun_s16(vaddq_s16(lo, r2.val[0])), vqmovun_s16(vaddq_s16(hi, r2.val[1])));
+        o.val[3] = vdupq_n_u8(255);
+        if (reversed)
+            for (int i = 0; i < 3; i++) {
+                uint8x16_t t = vrev64q_u8(o.val[i]);
+                o.val[i] = vcombine_u8(vget_high_u8(t), vget_low_u8(t));
+            }
+        vst4q_u8(dst + 4 * (reversed ? w - 16 - x : x), o);
+    }
+}
+
 static void convert_nv12_to_bgra(IOSurfaceRef src_nv12, IOSurfaceRef dst_bgra,
                                  uint32_t w, uint32_t h, uint32_t sw, uint32_t sh, int rotate180) {
     if (!src_nv12 || !dst_bgra) return;
@@ -1300,7 +1329,11 @@ static void convert_nv12_to_bgra(IOSurfaceRef src_nv12, IOSurfaceRef dst_bgra,
     uint8_t *dst_base = (uint8_t *)p_IOSurfaceGetBaseAddress(dst_bgra);
     size_t dst_bpr = p_IOSurfaceGetBytesPerRow(dst_bgra);
 
-    if (y_base && uv_base && dst_base) {
+    if (y_base && uv_base && dst_base && w == sw && h == sh && !(w & 15)) {
+        for (uint32_t row = 0; row < h; row++)
+            bgra_row_neon(y_base + row * y_bpr, uv_base + (row >> 1) * uv_bpr,
+                          dst_base + (rotate180 ? h - 1u - row : row) * dst_bpr, w, rotate180);
+    } else if (y_base && uv_base && dst_base) {
         /* Match the iOS 6 still crop coordinate space. Both axes scale
          * by 21/17. Map pixel centers, preserving the entire sensor view. */
         bool still = false;
@@ -1508,8 +1541,12 @@ static void on_frame_done(void *refcon, kern_return_t result, void **args, uint3
         }
         CVPixelBufferRef out_pb = preview ? slot->pb : NULL;
         if (preview && preview->bgra_pb && preview->bgra_surf) {
+            uint64_t t0 = mach_absolute_time();
             convert_nv12_to_bgra(slot->surf, preview->bgra_surf, st->preview_w, st->preview_h,
                                  st->out_w, st->out_h, camera_needs_rotate180(st->channel));
+            if (st->frame_count % 100 == 50)
+                h6log("[h6isp] ch=%u preview conversion took %d us\n", st->channel,
+                      (int)((uint32_t)(p_FigHostTimeToNanoseconds(mach_absolute_time()) - p_FigHostTimeToNanoseconds(t0)) / 1000));
             out_pb = preview->bgra_pb;
         }
         int64_t ns = p_FigHostTimeToNanoseconds(mach_absolute_time());
