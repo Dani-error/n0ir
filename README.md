@@ -14,11 +14,22 @@ It is **tethered**. Whenever the iPod has been off, it needs a computer to start
 
 ## Install
 
-You need a Mac with Xcode, or a Linux computer, with Python 3.9 or later. You also need an iPod touch 6G on any iOS version and a USB-A
-cable. A USB-C hub is fine.
+n0ir runs on macOS and Linux. You need an iPod touch 6G on any iOS version, a USB-A cable (a USB-C hub or adapter is fine) and Python 3.9
+or later.
 
-**Linux is new and experimental:** it builds the same files as a Mac, but nobody has installed from it yet. It needs
-[a few packages](docs/install.md#linux) first.
+**macOS**, with Xcode and [Homebrew](https://brew.sh):
+
+```bash
+brew install libirecovery libusb libusbmuxd libimobiledevice
+```
+
+**Linux**, on Debian or Ubuntu ([where to put it, and what was tested](docs/install.md#linux)):
+
+```bash
+sudo apt install git python3-venv clang make xxd libusb-1.0-0-dev libssl-dev usbmuxd irecovery libusbmuxd-tools libimobiledevice-utils openssh-client
+```
+
+Then, on both:
 
 ```bash
 git clone --recurse-submodules https://github.com/Dani-error/n0ir.git
@@ -32,13 +43,15 @@ n0ir install
 
 **This erases the iPod.** n0ir asks before it does. Installing takes two trips through DFU mode, and n0ir shows which buttons to hold.
 
-To start iOS 6 later, enter DFU mode and run:
+To start iOS 6 later, open a terminal in the `n0ir` folder and run this. It tells you when to enter DFU mode.
 
 ```bash
+source .venv/bin/activate
 n0ir boot
 ```
 
-`n0ir` without a command opens a menu. The details, and the way back to iOS 12, are in [docs/install.md](docs/install.md).
+`n0ir` without a command opens a menu. The details, common problems and the way back to iOS 12 are in
+[docs/install.md](docs/install.md).
 
 ## What works
 

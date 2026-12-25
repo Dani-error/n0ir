@@ -3,7 +3,7 @@
 The patched kernel already runs unsigned code. The jailbreak adds Cydia 1.1.30, Cydia Substrate 0.9.6301 and the 30 packages they need, all
 from Saurik's server, with their hashes in `n0ir/data/jailbreak.txt`.
 
-The packages are unpacked on the Mac and entered in dpkg's database as installed. None of their setup programs run: they would move folders
+The packages are unpacked on the computer and entered in dpkg's database as installed. None of their setup programs run: they would move folders
 to `/var/stash`, where this kernel maps no code, and put Substrate into launchd. What gets replaced is kept in
 `/var/root/n0ir_jailbreak/old.tar`. After removal, 53,614 entries were compared, and only folder dates differed.
 
@@ -65,7 +65,7 @@ A package's `preinst` runs before the conversion, so one with an arm64 part is s
 
 ## Certificates
 
-iOS 6's list is from 2013. The Mac's current roots are added to `/var/Keychains/TrustStore.sqlite3`. cydia.saurik.com, github.com and
+iOS 6's list is from 2013. The computer's current roots are added to `/var/Keychains/TrustStore.sqlite3`. cydia.saurik.com, github.com and
 www.apple.com then open; expired and self-signed test sites are still refused.
 
 ## Tested

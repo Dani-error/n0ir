@@ -38,18 +38,18 @@ at the top of `tools/installer/installer.c`.
 A Mac with Xcode builds everything in `tools/` from source, and builds it again when you change something. Edit, run `n0ir prepare`, and
 the change is in the next install.
 
-Computers without Xcode use the same programs from `n0ir/data/ipod_tools.tar.xz`. After a change in `tools/` or `vendor/x264`, make that
-file again on a Mac and commit it with the change:
+Linux, and a Mac without Xcode, use the same programs from `n0ir/data/ipod_tools.tar.xz`. After a change in `tools/` or
+`vendor/x264`, make that file again on a Mac and commit it with the change:
 
 ```bash
 n0ir tools
 ```
 
-The file holds a fingerprint of the sources. If they do not match, Linux refuses to use it and `tests/test_portable.py` fails.
+The file holds a fingerprint of the sources. If they do not match, n0ir refuses to use it and `tests/test_portable.py` fails.
 
-## Linux
+## macOS and Linux
 
-| On a Mac | On Linux |
+| On macOS | On Linux |
 |---|---|
 | `hdiutil` mounts Apple's disk images | `hfs.py` copies the files out |
 | Xcode builds the programs for the iPod | they come ready-built |
@@ -59,7 +59,7 @@ The file holds a fingerprint of the sources. If they do not match, Linux refuses
 Both use `sign.py` to sign the GPU libraries and `hfs.py` to put the installer in the ramdisk. `N0IR_PORTABLE=1` takes the Linux way on a
 Mac. Everything it makes should be identical to the normal build.
 
-`tools/host/checksums.py list.txt`, after `n0ir prepare --jailbreak`, prints checksums of all of it. To compare with real Linux, run the
+`tools/host/checksums.py list.txt`, after `n0ir prepare --jailbreak`, prints checksums of all of it. To compare a Mac with Linux, run the
 `linux` workflow on GitHub by hand, or put `[full build]` in a commit message. Use the same `--keychain` and `--ssh` choices on both sides.
 
 Linux's usbmuxd hides an iPod that does not say what it is, so the installer answers its question on port 62078.
@@ -120,4 +120,4 @@ them. n0ir's programs log only to files that exist, so for a single one it is en
 
 `ui_starts` is not a log. n0ir_ui counts crashes in it, and its second line says whether the GPU or software draws.
 
-`idevicesyslog` on the Mac shows the system log.
+`idevicesyslog` on the computer shows the system log.
