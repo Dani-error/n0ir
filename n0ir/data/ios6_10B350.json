@@ -29,6 +29,7 @@
     { "off": "0xfe100a", "new": "001f", "old": [ "5da0221ea0e74ce2" ] },
     { "off": "0x1518edc", "new": "7047", "old": [ "a78826e774b92f92" ] },
     { "off": "0x162c140", "new": "1420", "old": [ "e371f77ab979b838" ] },
+    { "off": "0x165cc5b", "new": "3130", "old": [ "349c41201b62db85" ], "note": "CoreLocation: N102AP is an iPod touch, Wi-Fi positioning without GPS (N78 -> N10, compared as a prefix)" },
     { "off": "0x165cc5e", "new": "4e363900", "old": [ "881f3687089abe10" ] },
     { "off": "0x1715778", "new": "1420", "old": [ "e371f77ab979b838" ] },
     { "off": "0x17770de", "new": "3130", "old": [ "349c41201b62db85" ], "note": "CoreMotion: N10(2AP) uses the iPod touch 5G (N78) entry, for the gyroscope and device motion" },
@@ -130,6 +131,12 @@
     { "off": "0xcb76", "new": "002000bf", "old": [ "66216de8e38ddfd4" ] },
     { "off": "0xcc8a", "new": "002000bf", "old": [ "1debb8978646d814" ] },
     { "off": "0xdbc4", "new": "052d", "old": [ "2ee788372518190a" ] }
+   ]
+  },
+  "usr/libexec/locationd": {
+   "size": 4505248,
+   "edits": [
+    { "off": "0x38a07a", "new": "3130", "old": [ "349c41201b62db85" ], "note": "as in CoreLocation: a model it does not know gets no source of location" }
    ]
   },
   "usr/libexec/lockdownd": {

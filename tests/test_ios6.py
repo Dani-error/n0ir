@@ -447,6 +447,20 @@ class TestMisc(unittest.TestCase):
         self.assertNotIn("-restore", images.ios6_boot_args().split())
         self.assertIn("-restore", images.installer_boot_args().split())
 
+    def test_location_knows_this_ipod(self):
+        """locationd and CoreLocation look for their model names at the start of "N102AP"."""
+        edits = ios6.load_edits()
+        for rel, off in ((ios6.CACHE, 0x165CC5B), ("usr/libexec/locationd", 0x38A07A)):
+            e = next(e for e in edits[rel][1] if e.off == off)
+            self.assertEqual((e.new, e.state(b"78"), e.state(b"41")), (b"10", "todo", "unknown"))
+        self.assertTrue("N102AP".startswith("N10"))
+
+    def test_services_get_tweaks_for_any_framework_they_use(self):
+        with open(os.path.join(os.path.dirname(images.__file__), "../tools/n0ir_tweaks.c")) as f:
+            src = f.read()
+        self.assertIn("|| uses(text)", src)
+        self.assertNotIn("com.apple.CFNetwork", src)        # no fixed list: MapsX asks for GeoServices
+
     def test_booting_without_tweaks_only_adds_a_word(self):
         with open(os.path.join(os.path.dirname(images.__file__), "../tools/n0ir_tweaks.c")) as f:
             self.assertIn(f'#define NO_TWEAKS "{images.NO_TWEAKS}"', f.read())

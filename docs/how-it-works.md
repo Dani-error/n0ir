@@ -26,6 +26,7 @@ Below is what stood between the two. Details and evidence are in [journal.md](jo
 | GPU start | a broken GPU stack would mean no screen at all | `n0ir_ui` tests it at each start and falls back to software drawing |
 | Speed | the kernel waits for hints only newer apps give and keeps the CPU slow while the screen moves | `n0ir_clpc` turns that mode off |
 | Start of the screen | Wi-Fi, name lookup and hotspot services can wait for each other in a circle, and the home screen waits for the last one | The hotspot service's FTP proxy listens on `127.0.0.1`, which needs no lookup |
+| Location | The location service has a list of models, and one it does not know gets no Wi-Fi positioning | Its iPod touch entry matches this iPod. Apple's server is alive but wants newer encryption than iOS 6 has, which a tweak such as TLS Fix adds |
 | Torch | iOS 6 keeps the light off until something reports the temperature, and flashlight apps never start the camera | `n0ir_thermal` reports the battery's temperature; the camera plug-in powers the sensor, which feeds the LED, and lights it on its own |
 | Protected files | the data volume is not encrypted, so the kernel refuses the protection classes apps ask for | the request is accepted; nothing is encrypted |
 | USB | iOS 6 has no settings for this model, so USB never starts | an entry copied from the plain one |

@@ -19,10 +19,22 @@
 #define NO_TWEAKS "n0ir_no_tweaks=1"        /* also in n0ir/images.py */
 #endif
 
-/* Whether a tweak asks for this service: its filter names the program, or a framework that services use, too. */
+/* Whether this program uses a framework that the filter names: com.apple.GeoServices is GeoServices.framework/GeoServices.
+ * Substrate itself decides exactly; this only has to notice every program it could matter to. */
+static int uses(const char *text) {
+    for (uint32_t i = 0, n = _dyld_image_count(); i < n; i++) {
+        char id[128];
+        const char *image = _dyld_get_image_name(i), *name = image ? strrchr(image, '/') : 0;
+        if (!name || !strstr(image, ".framework/")) continue;
+        snprintf(id, sizeof id, "com.apple.%s", name + 1);
+        if (strcasestr(text, id)) return 1;
+    }
+    return 0;
+}
+
+/* Whether a tweak asks for this service: its filter names the program, or a framework that it uses. */
 static int wanted(const char *program) {
     static const char folder[] = "/Library/MobileSubstrate/DynamicLibraries";
-    static const char *any[] = {"com.apple.Foundation", "com.apple.CoreFoundation", "com.apple.CFNetwork", "com.apple.security"};
     static char text[16384];
     DIR *d = opendir(folder);
     struct dirent *e;
@@ -37,8 +49,7 @@ static int wanted(const char *program) {
         for (int i = 0; i < n; i++) if (!text[i]) text[i] = 1;      /* binary plists contain zeros */
         if (n < 0) continue;
         text[n] = 0;
-        found = strstr(text, program) != 0;
-        for (int i = 0; i < 4; i++) found |= strstr(text, any[i]) != 0;
+        found = strstr(text, program) != 0 || uses(text);
     }
     if (d) closedir(d);
     return found;

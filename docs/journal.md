@@ -1206,3 +1206,12 @@ User-confirmed: the light works in video and from Activator.
 
 DFU boot with all of it (13:29): home screen up and idle, GPU drawing, no new crash, tweaks loaded. The thermal job had
 restarted itself once (pid 194, its neighbours are 16 to 21) and the table was valid, so the bad values are probably there at every boot.
+
+**Location and MapsX (2026-12-25).** Two gaps:
+- `n0ir_tweaks` gave a service tweaks only if a filter named the program or one of four frameworks. MapsX filters on GeoServices, so `geod`,
+  which fetches the tiles, ran without it. It now compares the filters with every framework that the program has loaded.
+- `locationd` logs "unknown hardware N102AP" and "unknown hardware type 0" and starts no provider: a request got neither a position nor an
+  error. `CLPlatformInfo::getSystemHardware()` compares `hw.model` with prefixes, in locationd and again in CoreLocation; N78 is now
+  N10 in both. With only locationd edited a request failed with kCLErrorDomain 0; with both, a position accurate to 65 m came at once.
+  gs-loc.apple.com is alive and wants TLS 1.2 with ECDHE, so TLS Fix (installed by the user) has to be loaded in locationd, too.
+WeeLoader itself works: `/Library/WeeLoader/Plugins` is empty, so only the stock widgets show. User-confirmed: Action Menu, Activator, AppStoreFix.
