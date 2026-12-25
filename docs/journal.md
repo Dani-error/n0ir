@@ -1247,6 +1247,11 @@ recorder that logged CPU load, CPU speed and the time to create and delete one f
   The hooked function itself always goes through a file (0x12d88 -> 0x12760). The next start was no faster.
 - **Fix:** `n0ir_tweakfix` replaces the start of the file routine (armv7 part, 0x12760, 114 bytes) by one that uses `vm_remap`, which
   Substrate already imports. It swaps the page in one step, as the file did. 30 hooks: 105 ms before, 2.5 ms after.
+- **Measured in a start:** a file on `/` takes 2 to 40 ms throughout, instead of 100 to 900 ms; SpringBoard is up for good 17 s after the
+  kernel instead of about 30 s.
+- **The rest of the black screen:** a service asks for SpringBoard while `n0ir_ui` still tests the GPU, so launchd starts it too early.
+  `backboardd` stops it ("Found running system app") and may start it only 5.5 s later: `ThrottleInterval` 5 in its job. Now 1.
+  Not yet measured in a start.
 - Not the cause: HFS also trims all free space at every mount while it holds the bitmap lock. A kernel patch that skips that
   changed nothing and was taken out again.
 - `n0ir_tweaks` also remembers which bundles are loaded. Substrate asks for every one a filter names, and CoreFoundation looks

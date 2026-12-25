@@ -99,6 +99,7 @@ class TestPackages(unittest.TestCase):
         self.assertEqual(files[jailbreak.LAUNCHD_CONF][1], b"setenv DYLD_INSERT_LIBRARIES /usr/lib/libgmalloc.dylib\n")
         job = plistlib.loads(files[ios6.SPRINGBOARD_PLIST][1])
         self.assertEqual(job["EnvironmentVariables"]["DYLD_INSERT_LIBRARIES"], "/" + jailbreak.APPS_LIBRARY)
+        self.assertEqual(job["ThrottleInterval"], 1)
         out = os.path.join(self.dir, "out.tar")
         tree.write(out)
         with tarfile.open(out) as tar:

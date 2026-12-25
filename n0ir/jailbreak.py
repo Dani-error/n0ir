@@ -212,7 +212,7 @@ class Tree:
 
 def springboard_job(stock: bytes) -> bytes:
     """SpringBoard's launchd job, with Substrate."""
-    job = plistlib.loads(stock)
+    job = plistlib.loads(ios6.springboard_job(stock))
     job.setdefault("EnvironmentVariables", {})["DYLD_INSERT_LIBRARIES"] = "/" + APPS_LIBRARY
     return plistlib.dumps(job, fmt=plistlib.FMT_BINARY)
 

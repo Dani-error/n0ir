@@ -335,9 +335,11 @@ def build_tree(rootfs: str, out: str, *, helpers: str, ios10: str | None = None,
     _write(out, UI_LAUNCHER, _helper(helpers, os.path.basename(UI_LAUNCHER)), 0o755)
     _write(out, USB_PLIST, usb_settings(_read(rootfs, USB_PLIST)))
     _write(out, FTP_PROXY_JOB, ftp_proxy_job(_read(rootfs, FTP_PROXY_JOB)))
+    _write(out, SPRINGBOARD_PLIST, springboard_job(_read(rootfs, SPRINGBOARD_PLIST)))
     _write(out, FSTAB, FSTAB_DATA)
     _write(out, SETUP_PREFS, plistlib.dumps(SETUP_DONE, fmt=plistlib.FMT_BINARY))
-    done += [f"{SPRINGBOARD}/N102AP.plist", BACKBOARDD_PLIST, UI_LAUNCHER, USB_PLIST, FTP_PROXY_JOB, FSTAB, SETUP_PREFS]
+    done += [f"{SPRINGBOARD}/N102AP.plist", BACKBOARDD_PLIST, UI_LAUNCHER, USB_PLIST, FTP_PROXY_JOB, SPRINGBOARD_PLIST,
+             FSTAB, SETUP_PREFS]
     if ios10:
         _write(out, MTPROPS, touch_settings(_read(ios10, MTPROPS)))
         done.append(MTPROPS)
@@ -369,6 +371,17 @@ def usb_settings(stock: bytes) -> bytes:
     """
     pl = plistlib.loads(stock)
     pl["configurations"][USB_CONFIG] = pl["configurations"]["standardMuxOnly"]
+    return plistlib.dumps(pl, fmt=plistlib.FMT_BINARY)
+
+
+def springboard_job(stock: bytes) -> bytes:
+    """SpringBoard's job, allowed to start again after 1 second instead of 5.
+
+    n0ir_ui tests the GPU before it becomes backboardd. Meanwhile some service asks for SpringBoard, so launchd starts it
+    too early. backboardd stops it to start it itself, and launchd then sat out the 5 seconds with a black screen.
+    """
+    pl = plistlib.loads(stock)
+    pl["ThrottleInterval"] = 1
     return plistlib.dumps(pl, fmt=plistlib.FMT_BINARY)
 
 

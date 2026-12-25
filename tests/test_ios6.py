@@ -186,6 +186,7 @@ class TestBuildTree(Tmp):
         self.file(root + sb + "/N41AP.plist", plistlib.dumps(IPHONE5_CAPS))
         self.file(root + ios6.BACKBOARDD_PLIST, plistlib.dumps(
             {"Label": "com.apple.backboardd", "ProgramArguments": ["/usr/libexec/backboardd"]}))
+        self.file(root + ios6.SPRINGBOARD_PLIST, plistlib.dumps({"Label": "sb", "ThrottleInterval": 5}))
         self.file(root + ios6.USB_PLIST, plistlib.dumps({"configurations": {"standardMuxOnly": {"x": 1}}}))
         self.file(root + ios6.FTP_PROXY_JOB, plistlib.dumps({"Sockets": {"Listeners": {"SockNodeName": "localhost"}}}))
         for rel in ios6.realign_list():
@@ -218,6 +219,8 @@ class TestBuildTree(Tmp):
         job = plistlib.loads(self.read("out/" + ios6.BACKBOARDD_PLIST))
         self.assertEqual(job["ProgramArguments"], ["/usr/libexec/n0ir_ui"])
         self.assertTrue(os.access(os.path.join(self.dir, "out", ios6.UI_LAUNCHER), os.X_OK))
+        job = plistlib.loads(self.read("out/" + ios6.SPRINGBOARD_PLIST))
+        self.assertEqual(job, {"Label": "sb", "ThrottleInterval": 1}, "no 5 s of black screen while iOS starts")
         usb = plistlib.loads(self.read("out/" + ios6.USB_PLIST))["configurations"]
         self.assertEqual(usb, {"standardMuxOnly": {"x": 1}, "stdMuxPTPEthValIDA": {"x": 1}})
 
