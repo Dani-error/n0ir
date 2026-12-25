@@ -13,7 +13,8 @@ trap 'rm -rf "$TMP"' EXIT
 cp -R "$VENDOR"/{gaster,img4lib,iBoot64Patcher,libgeneral,libinsn,libpatchfinder} "$TMP"
 cd "$TMP"
 
-quiet() { "$@" > log 2>&1 || { grep -iE 'error|undefined|referenced from|^  "' log | head -30; exit 1; }; }
+quiet() { "$@" > log 2>&1 || { grep -iE 'error|undefined|referenced from|^  "' log | head -30 | grep . || tail -30 log; exit 1; }; }
+change() { sed "$1" "$2" > changed; mv changed "$2"; }
 
 if [ "$(uname)" = Darwin ] && [ -z "${N0IR_PORTABLE:-}" ]; then
     cxx=(xcrun clang++ -mmacosx-version-min=11.0)
@@ -25,8 +26,7 @@ else
     cxx=(clang++ -pthread)
     quiet make -C gaster libusb CC=clang
     # OpenSSL 4 no longer has this call. Every version since 1.1 cleans up by itself.
-    sed '/ERR_remove_state(0);/d' img4lib/libvfs/vfs_img4.c > vfs_img4.c
-    mv vfs_img4.c img4lib/libvfs/vfs_img4.c
+    change '/ERR_remove_state(0);/d' img4lib/libvfs/vfs_img4.c
     quiet make -C img4lib/lzfse CC=clang
     quiet make -C img4lib CC=clang LD=clang img4
     quiet clang -Os -Wall -Wno-deprecated-declarations -DN0IR_OPENSSL -o tweakfix_host "$TOOLS/tweaks/n0ir_tweakfix.c" -lcrypto
@@ -38,6 +38,10 @@ sed 's/@LIBGENERAL_CLEANUP_IS_DISABLED@/0/' $headers/macros.h.in > $headers/macr
 # The headers after -include are missing in places.
 flags=(-O2 -std=gnu++20 -w -include cstdint -include cstring -include cstdlib -include unistd.h -DHAVE_MEMMEM -DVERSION_COMMIT_COUNT='"n0ir"' -DVERSION_COMMIT_SHA='"vendor"'
        -I"$TMP/libgeneral/include" -I"$TMP/libinsn/include" -I"$TMP/libpatchfinder/include")
+# These tables are assigned to, which C++ forbids with a const member. Only some compilers let it pass.
+for f in arm thumb; do
+    change 's/const insn_type_test_func next_stage_decoder;/insn_type_test_func next_stage_decoder;/' libinsn/libinsn/arm32_${f}_decode.cpp
+done
 mkdir obj
 # n0ir patches the kernel itself, and that part of libpatchfinder needs Apple's headers.
 cat > nokernel.cpp <<'END'
@@ -55,9 +59,9 @@ build() {
         i=$((i + 1))
         "${cxx[@]}" "${flags[@]}" -c "$f" -o obj/$i.o &
         pids+=($!)
-        if [ ${#pids[@]} -ge "$(getconf _NPROCESSORS_ONLN)" ]; then wait "${pids[0]}"; pids=("${pids[@]:1}"); fi
+        if [ ${#pids[@]} -ge "$(getconf _NPROCESSORS_ONLN)" ]; then wait "${pids[0]}" || return 1; pids=("${pids[@]:1}"); fi
     done
-    for f in ${pids[@]+"${pids[@]}"}; do wait "$f"; done
+    for f in ${pids[@]+"${pids[@]}"}; do wait "$f" || return 1; done
     "${cxx[@]}" obj/*.o -o iBoot64Patcher/iBoot64Patcher
 }
 quiet build
