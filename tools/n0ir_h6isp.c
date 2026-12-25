@@ -866,6 +866,16 @@ static kern_return_t led_set_locked(H6Stream *st, float level) {
     return isp_send_cmd(dev->conn, on, sizeof(on), "LEDOn");
 }
 
+/* The LED hangs on the rear sensor's power: without a stream the ISP accepts LEDOn, and it stays dark.
+ * iOS 10's plug-in switches the same power around the light. Caller holds isp_lock. */
+static kern_return_t torch_power_locked(H6Device *dev, int on) {
+    uint64_t in[3] = {0, on, on};
+    if (!dev->isp_opened || !dev->conn) return -1;
+    kern_return_t kr = p_IOConnectCallScalarMethod(dev->conn, 21, in, 3, NULL, NULL);
+    h6log("[h6isp] sel 21 (sensor power %d for the torch): kr=0x%08x\n", on, (uint32_t)kr);
+    return kr;
+}
+
 /* Average brightness of a sparse grid of luma samples, 0..255. */
 static unsigned mean_luma(const uint8_t *y, size_t stride, uint32_t w, uint32_t h) {
     uint32_t sum = 0, n = 0;
@@ -2305,13 +2315,14 @@ static OSStatus h6_stream_set_property(CMBaseObjectRef obj, CFStringRef key, CFT
         pthread_mutex_lock(&st->lock);
         st->torch_level = level > 0 ? level : 0;
         if (!st->flash_wait) {
-            /* Flashlight apps never start the stream: power the ISP for the LED alone, and off again after it. */
+            /* Flashlight apps never start the stream: power the ISP and the sensor for the LED alone, and off again after it. */
             H6Device *dev = st->dev;
             pthread_mutex_lock(&dev->isp_lock);
             if (!st->running && st->torch_level > 0
-                && (isp_ensure_powered_locked(dev) || isp_ensure_setfile_locked(st))) err = -1;
+                && (isp_ensure_powered_locked(dev) || isp_ensure_setfile_locked(st) || torch_power_locked(dev, 1))) err = -1;
             if (!err && dev->isp_opened) err = led_set_locked(st, st->torch_level) ? -1 : 0;
             if (err) st->torch_level = 0;
+            if (!st->running && !st->torch_level && dev->isp_opened) torch_power_locked(dev, 0);
             if (!st->torch_level && dev->active_stream_count == 0) isp_close_locked(dev);
             pthread_mutex_unlock(&dev->isp_lock);
         }

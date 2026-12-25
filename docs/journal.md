@@ -1198,4 +1198,6 @@ hangs and `getaddrinfo("127.0.0.1")` answers, so n0ir now writes the address int
 
 **The light again.** After the same boot every thermal state but the first read 16, the "ready" one too (it must be 11), so the
 torch level was 0 again. What wrote 16 is not known. `n0ir_thermal` now reads its states back and starts afresh if they are
-wrong; breaking the marker by hand was repaired within seconds. Turned on through Flipswitch, the camera chip accepts LEDOn at 100 %.
+wrong; breaking the marker by hand was repaired within seconds. Turned on through Flipswitch, the camera chip accepts LEDOn at 100 %. It
+stayed dark all the same (user), while the light in a video worked: iOS 10's plug-in calls `ISP_EnableSensorPower(ch, 1, 1)` before
+`EnableTorch` when no stream runs, and `(ch, 0, 0)` after `DisableTorch`. Ours does now.
