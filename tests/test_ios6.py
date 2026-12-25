@@ -310,11 +310,11 @@ class TestLauncher(Tmp):
         src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "n0ir_ui.c")
         subprocess.run([cc, "-w", src, "-o", os.path.join(cls.bin, "ui")], check=True)
 
-    def launch(self, last_exit="11", **files):
+    def launch(self, **files):
         for name, data in files.items():
             self.file(name, data)
         env = {"PATH": os.environ["PATH"], "N0IR_LOGS": self.dir, "N0IR_BACKBOARDD": "/usr/bin/env",
-               "N0IR_GLTEST": os.path.join(self.dir, "missing"), "N0IR_LAST_EXIT": last_exit}
+               "N0IR_GLTEST": os.path.join(self.dir, "missing")}
         subprocess.run([os.path.join(self.bin, "ui")], env=env, check=True)
         return self.read("bb.log").decode()
 
@@ -324,18 +324,27 @@ class TestLauncher(Tmp):
         self.assertIn("CA_NO_ACCEL=1\n", log)
         self.assertNotIn("DYLD_FRAMEWORK_PATH", log)
 
-    def test_repeated_quick_starts_mean_software(self):
+    def crash_report(self, when):
+        self.file("CrashReporter/LatestCrash-backboardd.plist", b"")
+        os.utime(os.path.join(self.dir, "CrashReporter/LatestCrash-backboardd.plist"), (when, when))
+
+    def test_repeated_crashes_mean_software(self):
         now = int(time.time())
-        self.assertIn("started 4 times in a row", self.launch(ui_starts=b"%d 3\n" % now))
-        self.assertIn("no GL stack", self.launch(ui_starts=b"%d 3\n" % (now - 500)))
+        self.crash_report(now)
+        self.assertIn("crashed 3 times in a row", self.launch(ui_starts=b"%d 2 1\n" % (now - 30)))
+        self.assertIn("no GL stack", self.launch(ui_starts=b"%d 1 1\n" % (now - 30)))
+        self.assertIn("no GL stack", self.launch(ui_starts=b"%d 2 1\n" % (now - 500)))
         self.assertIn("no GL stack", self.launch(ui_starts=b"garbage"))
+        self.assertIn("no GL stack", self.launch(ui_starts=b"%d 7\n" % now), "the file as earlier versions wrote it")
 
     def test_resprings_are_not_crashes(self):
         now = int(time.time())
-        self.assertIn("no GL stack", self.launch(last_exit="15", ui_starts=b"%d 3\n" % now))
-        self.assertTrue(self.read("ui_starts").endswith(b" 1\n"), "the count starts again")
-        for crash in ("9", "0"):
-            self.assertIn("started 4 times in a row", self.launch(last_exit=crash, ui_starts=b"%d 3\n" % now))
+        self.crash_report(now - 100)
+        for _ in range(6):
+            self.assertIn("no GL stack", self.launch())
+
+    def test_a_loop_without_crash_reports_ends_too(self):
+        self.assertIn("started 10 times in a row", self.launch(ui_starts=b"%d 0 9\n" % int(time.time())))
 
     def test_the_user_can_force_software(self):
         self.assertIn("ui_software is set", self.launch(ui_software=b""))

@@ -1,7 +1,7 @@
 /* n0ir_ui: launchd runs this as the backboardd job. It proves the A8 GPU can draw, sets the drawing
  * mode, then becomes backboardd (exec keeps the pid, so the job's ports still work).
- * Software drawing is used when the GL stack is missing, its test fails or takes over 20 s, the job
- * crashed 3 times within a minute of each other (resprings do not count), or ui_software exists in the logs folder.
+ * Software drawing is used when the GL stack is missing, its test fails or takes over 20 s, backboardd
+ * keeps crashing (see keeps_crashing), or ui_software exists in the logs folder.
  * A program and not a script, because stock iOS 6 has no shell.
  * Build: tools/build_ios6_helpers.sh.  SPDX-License-Identifier: GPL-2.0-or-later */
 #include <fcntl.h>
@@ -45,38 +45,31 @@ static long digits(const char **p) {                /* -1: not a number */
     *p = s;
     return ok ? v : -1;
 }
-/* True when backboardd was asked to stop (SIGTERM): that is a respring. Crashes and hangs end with another signal. */
-extern void *launch_data_alloc(int type), *launch_data_new_string(const char *), *launch_msg(void *),
-    *launch_data_dict_lookup(void *, const char *);
-extern char launch_data_dict_insert(void *, void *, const char *);
-extern int launch_data_get_type(void *);
-extern long long launch_data_get_integer(void *);
-static int was_respring(void) {
-    const char *fake = getenv("N0IR_LAST_EXIT");
-    if (fake) return digits(&fake) == SIGTERM;
-    void *ask = launch_data_alloc(1 /* dictionary */), *job, *status;
-    if (!ask) return 0;
-    launch_data_dict_insert(ask, launch_data_new_string("com.apple.backboardd"), "GetJob");
-    job = launch_msg(ask);
-    if (!job || launch_data_get_type(job) != 1) return 0;
-    status = launch_data_dict_lookup(job, "LastExitStatus");
-    return status && launch_data_get_type(status) == 4 /* integer */ && launch_data_get_integer(status) == SIGTERM;
-}
-/* How many times in a row the job has started without a respring, each less than a minute after the last. */
-static int quick_starts(void) {
+/* Whether the interface keeps crashing. Resprings are quick starts, too, so a start counts as a crash only when iOS
+ * wrote a crash report for backboardd since the start before. In case no reports get written, 10 starts within 30 s of
+ * each other are enough as well. (Do not ask launchd how the last run ended: launch_msg takes the connection that
+ * backboardd needs to start apps.) */
+static int keeps_crashing(char *why, size_t size) {
     char b[64];
-    long now = (long)time(NULL), n = 1;
+    struct stat st;
+    long now = (long)time(NULL), crashes = 0, starts = 1;
     read_file(in_logs("ui_starts"), b, sizeof b);
     const char *p = b;
-    long last = digits(&p), count = *p == ' ' ? (p++, digits(&p)) : -1;
-    if (last >= 0 && count >= 0 && now >= last && now - last < 60 && !was_respring()) n = count + 1;
+    long last = digits(&p), c = *p == ' ' ? (p++, digits(&p)) : -1, s = *p == ' ' ? (p++, digits(&p)) : -1;
+    if (last >= 0 && c >= 0 && s >= 0 && now >= last) {
+        if (now - last < 30) starts = s + 1;
+        if (now - last < 60) crashes = c;           /* a respring in between does not count and does not reset */
+        if (now - last < 60 && !stat(in_logs("CrashReporter/LatestCrash-backboardd.plist"), &st) && st.st_mtime >= last) crashes++;
+    }
     int fd = open(in_logs("ui_starts"), O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd >= 0) {
-        int k = snprintf(b, sizeof b, "%ld %ld\n", now, n);
+        int k = snprintf(b, sizeof b, "%ld %ld %ld\n", now, crashes, starts);
         write(fd, b, (size_t)k);
         close(fd);
     }
-    return (int)n;
+    if (crashes >= 3) snprintf(why, size, "crashed %ld times in a row", crashes);
+    else if (starts >= 10) snprintf(why, size, "started %ld times in a row", starts);
+    return crashes >= 3 || starts >= 10;
 }
 /* Run the GL test until its shader step reads back the right pixel; the compiler may still be starting. */
 static int gpu_works(const char *test) {
@@ -112,9 +105,9 @@ int main(int argc, char **argv) {
     mkdir(logs, 0755);                              /* a fresh system does not have it */
     int fd = open(in_logs("bb.log"), O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd >= 0) { dup2(fd, 1); dup2(fd, 2); if (fd > 2) close(fd); }
-    int n = quick_starts();
+    int crashing = keeps_crashing(why, sizeof why);
     if (!access(in_logs("ui_software"), F_OK)) snprintf(why, sizeof why, "ui_software is set");
-    else if (n > 3) snprintf(why, sizeof why, "started %d times in a row", n);
+    else if (crashing) ;                            /* why is set */
     else if (access(test, X_OK) || access("/usr/lib/n0irgl/OpenGLES.framework/OpenGLES", F_OK)) snprintf(why, sizeof why, "no GL stack");
     else if (!gpu_works(test)) snprintf(why, sizeof why, "GPU test failed");
     if (!why[0]) {

@@ -1151,7 +1151,12 @@ installing inside Cydia works. A normal DFU boot with tweaks works, too (checked
 Found by it: `n0ir ios6 check` and everything else that flushes failed over SSH with exit 127, because a fresh install has no
 `/var/root/n0ir_poke`. `Live` now copies the helpers over when they are missing.
 
-**Laggy after resprings.** `n0ir_ui` falls back to software drawing when backboardd starts more than 3 times within a minute of each
-other. It counted resprings as crashes, so trying WinterBoard themes switched the GPU off ("started 5 times in a row"). It now asks launchd
-how the last run ended: SIGTERM (15) is a respring and resets the count; anything else counts as before. On the iPod: five resprings in a
-row stay on the GPU, three forced crashes (SIGSEGV) still switch to software, and the next respring brings the GPU back.
+**Laggy after resprings.** `n0ir_ui` fell back to software drawing when backboardd started more than 3 times within a minute of each
+other. It counted resprings as crashes, so trying WinterBoard themes switched the GPU off ("started 5 times in a row"). A start now counts
+as a crash only when `CrashReporter/LatestCrash-backboardd.plist` is newer than the start before; 3 of those switch to software. ReportCrash
+itself can crash (SIGSYS, seen with WinterBoard), so 10 starts within 30 s of each other do, too.
+
+Do not ask launchd for `LastExitStatus` instead. `launch_msg` takes over the job's `LAUNCHD_TRUSTED_FD`, and backboardd then cannot start any
+app ("Unable to create job ... Operation not permitted"). From a child process it learns nothing. With a dup of the descriptor the iPod
+stopped answering during the test (SSH and lockdownd both dead, no panic log; cause not proven), and `n0ir_ui` came back without its
+execute bit. Flush after installing files by hand.
