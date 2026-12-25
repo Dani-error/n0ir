@@ -919,8 +919,10 @@ user recording is a valid 720p H.264 + AAC file, but at 17 fps.
 **Video playback.** `VTDecompressionSessionCreate` returned -12906 for H.264: the stock decoder needs `AppleVXD375` and
 the A8 has `AppleVXD393`. `tools/n0ir_h264dec.c` is Skeuse's decoder plug-in on FFmpeg's libavcodec, built by
 `tools/build_ios6_h264dec.sh`. On the iPod it decodes 160 of 160 test pictures with exact colours, 1.7 ms each at 720p.
-Not yet confirmed in Photos.
+In Photos the log shows clips playing, 599 of 600 frames, 13 ms each.
 
-**Recording speed, still open.** With the conversion fixed, the second user clip was 15 fps: 45 ms a frame in x264,
-although the same pictures take 12 ms with the camera closed. The recorder asks for thread priority 14; x264's threads now get 47. Not yet
-measured in the Camera app.
+**Slow CPU while the screen moves (fixed, Dec 25).** Recordings ran at 15 fps: 49 ms a frame in x264 against 12 ms with the
+camera closed, with nothing else using the CPU. Above 25 fps on screen the kernel's speed controller, `AppleT7000CLPC`,
+stops following the CPU load and goes by frame rate and quality-of-service hints, which iOS 6 does not give. Changing its properties during one
+recording: stock 49 ms, `UIRunningThresholdFPS` at 1000 fps 16 ms (30 fps in the file), `QoSWeightTier0` raised 49 ms,
+stock again 50 ms. `n0ir_ui` now sets the first with `n0ir_clpc` at boot. It lasts until reboot; the effect on battery life is not measured.

@@ -40,6 +40,7 @@ exe n0ir_prof
 exe n0ir_gltest
 exe n0ir_catest
 exe n0ir_ioreg
+exe n0ir_clpc
 exe n0ir_chroot
 dylib n0ir_frametrace
 dylib n0ir_crashlog

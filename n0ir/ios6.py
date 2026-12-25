@@ -36,6 +36,7 @@ UI_SCRIPT = os.path.join(_HERE, "n0ir_ui.sh")
 CACHE = "System/Library/Caches/com.apple.dyld/dyld_shared_cache_armv7s"
 BACKBOARDD_PLIST = "System/Library/LaunchDaemons/com.apple.backboardd.plist"
 UI_LAUNCHER = "usr/libexec/n0ir_ui"
+CPU_SPEED_TOOL = "usr/libexec/n0ir_clpc"             # run by the launcher
 SPRINGBOARD_PLIST = "System/Library/LaunchDaemons/com.apple.SpringBoard.plist"
 MTPROPS = "usr/share/firmware/multitouch/N102.mtprops"
 SPRINGBOARD = "System/Library/CoreServices/SpringBoard.app"
@@ -289,6 +290,13 @@ def build_tree(rootfs: str, out: str, mtprops: str | None = None,
     else:
         console.warn("no --camera: the cameras need files from a mounted iPod7,1 iOS 10.2.1 root filesystem")
     done += _add_video(out, helpers)
+    tool = os.path.join(helpers or "", os.path.basename(CPU_SPEED_TOOL))
+    if os.path.isfile(tool):
+        with open(tool, "rb") as f:
+            _write(out, CPU_SPEED_TOOL, f.read(), 0o755)
+        done.append(CPU_SPEED_TOOL)
+    else:
+        console.warn(f"no {tool}: the CPU stays slow while the screen moves (tools/build_ios6_helpers.sh builds it)")
     if keychain:
         done += _add_keychain(rootfs, out, helpers)
     else:

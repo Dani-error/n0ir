@@ -36,6 +36,9 @@ else
     echo "n0ir_ui: software drawing ($why)"
     export CA_NO_ACCEL=1 CA_ENABLE_OGL=0
 fi
+# Let the CPU speed follow the load while the screen moves too (tools/n0ir_clpc.c).
+C=${N0IR_CLPC:-/usr/libexec/n0ir_clpc}
+[ -x "$C" ] && "$C" UIRunningThresholdFPS 65536000
 # `n0ir ios6 debug` creates ui_trace: log every frame handed to the display.
 T=/usr/lib/n0ir_frametrace.dylib            # a missing library would stop backboardd from starting
 [ -e "$L/ui_trace" ] && [ -f $T ] && export DYLD_INSERT_LIBRARIES=$T
