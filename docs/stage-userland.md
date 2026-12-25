@@ -926,3 +926,5 @@ camera closed, with nothing else using the CPU. Above 25 fps on screen the kerne
 stops following the CPU load and goes by frame rate and quality-of-service hints, which iOS 6 does not give. Changing its properties during one
 recording: stock 49 ms, `UIRunningThresholdFPS` at 1000 fps 16 ms (30 fps in the file), `QoSWeightTier0` raised 49 ms,
 stock again 50 ms. The `com.n0ir.clpc` job now sets the first with `n0ir_clpc` at boot, as root (`n0ir_ui` runs as mobile). It lasts until reboot; the effect on battery life is not measured.
+
+Recording, playback, quick mode and camera switches and Auto flash are user-confirmed (Dec 25, before a reboot).
