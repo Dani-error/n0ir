@@ -844,6 +844,8 @@ even with A2DP connected, so the microphone and headphone jack are probably affe
 not in the table, and it falls back to "UnknownProduct". Fixed: the iPod touch 5G entry
 `N78` is now `N10` (file offset 0x20d3e2), so its rules apply. The AirPods Max show up and are picked,
 and a muted file plays, pauses and resumes on `BluetoothA2DPOutput`; recording and ringtones now have a route
-too. Not yet heard by the user; microphone and headphone jack not tested. Here nothing hung, but a similar change made
+too. The user heard the
+Harp ringtone twice, clean, with a short silence between. The built-in microphone delivers
+a live signal (level meter moving between -74 and -38 dB); recording in an app and the headphone jack are not tested. Here nothing hung, but a similar change made
 mediaserverd hang and SpringBoard restart in Skeuse until codec calls were patched as well
 (`tools/patch_standalone_r6.py`).
