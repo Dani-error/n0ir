@@ -557,14 +557,13 @@ static void *introduce(void *arg) {
         setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
         uint32_t n;
         char ask[4096];
-        if (recv(c, &n, 4, MSG_WAITALL) == 4 && (n = ntohl(n)) < sizeof ask && recv(c, ask, n, MSG_WAITALL) == (ssize_t)n) {
+        /* It can ask more than once before it hangs up. */
+        while (recv(c, &n, 4, MSG_WAITALL) == 4 && (n = ntohl(n)) < sizeof ask && recv(c, ask, n, MSG_WAITALL) == (ssize_t)n) {
             ask[n] = 0;
-            if (strstr(ask, "QueryType") && strstr(ask, "<string>usbmuxd</string>")) {
-                n = htonl(sizeof reply - 1);
-                write(c, &n, 4);
-                write(c, reply, sizeof reply - 1);
-                recv(c, ask, 1, 0);                     /* until it hangs up */
-            }
+            if (!strstr(ask, "QueryType") || !strstr(ask, "<string>usbmuxd</string>")) break;
+            n = htonl(sizeof reply - 1);
+            write(c, &n, 4);
+            write(c, reply, sizeof reply - 1);
         }
         close(c);
     }
