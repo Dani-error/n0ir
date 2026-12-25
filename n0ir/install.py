@@ -204,9 +204,12 @@ def boot_ios6() -> None:
 
 
 def start_installer() -> tuple[agent.Installer, agent.Hello]:
-    boot.boot_images(boot.BootImages.from_dir(path(INSTALLER)))
-    console.info("Waiting for the installer to start on the iPod")
-    link, hello = agent.find()
+    try:
+        link, hello = agent.find(1)         # still running from `n0ir install --test`
+    except DeviceError:
+        boot.boot_images(boot.BootImages.from_dir(path(INSTALLER)))
+        console.info("Waiting for the installer to start on the iPod")
+        link, hello = agent.find()
     if (hello.model, hello.board.upper()) != (IPOD_TOUCH_6.product_type, "N102AP"):
         link.close()
         raise N0irError(f"this is a {hello.model} ({hello.board}), not an iPod touch 6G; nothing was changed")
@@ -359,8 +362,9 @@ def try_installer(opt: Options) -> None:
         for pc in range(0, 101, 4):
             link.screen(pc, "Testing the screen", "Nothing is erased")
             time.sleep(0.15)
-        link.screen(-1, "Test finished", "Nothing was changed", "Hold Home and Power to leave")
-        console.ok("The installer works. Nothing on the iPod was changed; enter DFU and run `n0ir boot`.")
+        link.screen(100, "Test finished", "Nothing was changed", "Hold Home and Power to leave")
+        console.ok("The installer works. Nothing on the iPod was changed.")
+        console.info("Go on with `n0ir install`, or enter DFU and run `n0ir boot`.")
         console.field("screen", link.hello().display)
     finally:
         link.close()
