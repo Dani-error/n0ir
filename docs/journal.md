@@ -1169,3 +1169,7 @@ were only loaded into SpringBoard and apps. `/etc/launchd.conf` (`setenv DYLD_IN
 security), and otherwise removes the variable, so that nothing started from there inherits it: the 64-bit shader compiler could not start with
 a 32-bit library. securityd keeps its own variable (n0ir_keywrap) and gets no tweaks. Checked by comparing cached icons with the theme's.
 `n0ir jailbreak --remove` takes the variable back before it deletes the library, or no service could start any more.
+
+Theme "Flat For iOS": its lock screen looks wrong because of its own images (screenshot matches them; keypad 639x536 for 640x432, knob
+142x94 for 120x94). "Black and White" has its icons in `IconBundles`, which WinterBoard 0.9.3919 does not read; the package
+com.codethemed.iconbundles does, but the theme does not depend on it.
