@@ -7,6 +7,7 @@ import os
 import plistlib
 import shutil
 import sqlite3
+import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -54,6 +55,7 @@ class TestPackages(unittest.TestCase):
     def test_the_whole_set(self):
         cydia = deb("cydia", [("usr", None, 0o755), ("usr/libexec/cydia/cydo", b"root program", 0o6755),
                               (jailbreak.MOVE, b"moves", 0o755), ("bin/uname", b"uname", 0o755),
+                              ("usr/bin/dpkg", b"dpkg", 0o755), ("bin/bash", b"bash", 0o755),
                               ("etc/apt/x", b"1", 0o644), ("var/lib/cydia", None, 0o755)],
                     [("postinst", b"#!/bin/sh\n", 0o755)])
         substrate = deb("mobilesubstrate", [("Library/MobileSubstrate/MobileSubstrate.dylib", "->/x", 0o755)])
@@ -64,7 +66,9 @@ class TestPackages(unittest.TestCase):
         self.write("helpers/n0ir_tweakfix", b"program")
         self.write("helpers/n0ir_tweaks.dylib", b"loader")
         with mock.patch.object(jailbreak.console, "ok"):
-            tree = jailbreak.build(paths, os.path.join(self.dir, "root"), os.path.join(self.dir, "helpers"), "true")
+            tree = jailbreak.build(paths, os.path.join(self.dir, "root"), os.path.join(self.dir, "helpers"), "true",
+                                   ["usr/sbin/sshd", "bin/bash", "private/etc/ssh/sshd_config",
+                                    "private/var/mobile/Library/Preferences/x.plist"])
         files = tree.files
         self.assertNotIn("usr", files, "a folder of iOS keeps its permissions")
         self.assertNotIn("sbin/mount", files, "Apple's own stays")
@@ -73,11 +77,17 @@ class TestPackages(unittest.TestCase):
         self.assertEqual(files[jailbreak.MOVE][1], jailbreak.MOVE_SH)
         self.assertEqual(files[jailbreak.MOVE + ".cydia"][1], b"moves")
         self.assertIn(f"/bin/uname\n/bin/uname.cydia\n:\n".encode(), files[jailbreak.DPKG + "/diversions"][1])
+        diverted = files[jailbreak.DPKG + "/diversions"][1].decode().split("\n")[::3]
+        for path in ("/usr/sbin/sshd", "/etc/ssh/sshd_config", "/private/etc/ssh/sshd_config", "/usr/bin/dpkg",
+                     "/.cydia_no_stash", "/" + jailbreak.APPS_LIBRARY, "/" + ios6.SPRINGBOARD_PLIST, "/" + ios6.TWEAKFIX_TOOL):
+            self.assertIn(path, diverted)
+        self.assertFalse([p for p in diverted if "mobile" in p or p.endswith(("/bash", "/User", "cydo"))], "not n0ir's")
+        self.assertEqual(files["usr/bin/dpkg.cydia"][1], b"dpkg")
         self.assertIn(hashlib.md5(b"uname").hexdigest() + "  bin/uname\n",
                       files[jailbreak.DPKG + "/info/cydia.md5sums"][1].decode())
         self.assertEqual(files[jailbreak.DPKG + "/info/cydia.postinst"][0].mode, 0o755)
         status = files[jailbreak.DPKG + "/status"][1].decode()
-        self.assertIn("Package: cydia\nStatus: install ok installed\n", status)
+        self.assertIn("Package: cydia\nStatus: hold ok installed\n", status)
         self.assertIn("Package: mobilesubstrate\nStatus: hold ok installed\n", status)
         self.assertEqual(files[jailbreak.APPS_LIBRARY][1], b"loader")
         self.assertIn(".cydia_no_stash", files)
@@ -88,6 +98,35 @@ class TestPackages(unittest.TestCase):
         with tarfile.open(out) as tar:
             self.assertEqual({m.name for m in tar}, set(files))
             self.assertEqual(tar.getmember("private/var/mobile/Library/Cydia").uid, 501)
+
+    def guard(self, *args):
+        """Run the guard with stand-ins; returns (exit code, what was called)."""
+        log = os.path.join(self.dir, "log")
+        open(log, "w").close()
+        with open(jailbreak.GUARD) as f:
+            text = f.read()
+        for name, tool in (("/usr/bin/dpkg.cydia", "dpkg"), ("/usr/libexec/n0ir_tweakfix", "convert"), ("dpkg-deb ", "name")):
+            path = self.write(tool, f"#!/bin/bash\necho {tool} \"$@\" >> {log}\n".encode())
+            if tool == "name":
+                self.write(tool, b'#!/bin/bash\nn=${2##*/}; echo "${n%%_*}"\n')
+            os.chmod(path, 0o755)
+            self.assertIn(name, text)
+            text = text.replace(name, path + (" " if name[-1] == " " else ""))
+        r = subprocess.run(["bash", self.write("guard", text.encode()), *args], capture_output=True, text=True)
+        with open(log) as f:
+            return r.returncode, f.read().splitlines()
+
+    def test_the_guard(self):
+        for bad in (["--unpack", "/a/x_1.deb", "/a/cydia_1.deb"], ["-i", "mobilesubstrate_2.deb"],
+                    ["--force-depends", "--remove", "cydia:iphoneos-arm"], ["-P", "mobilesubstrate"]):
+            self.assertEqual(self.guard(*bad), (2, []), bad)
+        self.assertEqual(self.guard("--status-fd", "5", "--unpack", "a b_1.deb"),
+                         (0, ["dpkg --status-fd 5 --unpack a b_1.deb", "convert"]))
+        self.assertEqual(self.guard("--configure", "cydia-lproj"), (0, ["convert", "dpkg --configure cydia-lproj", "convert"]))
+        self.assertEqual(self.guard("--force-all", "-i", "x_1.deb", "y_1.deb"),
+                         (0, ["dpkg --force-all --unpack x_1.deb y_1.deb", "convert", "dpkg --force-all --configure x y"]))
+        self.assertEqual(self.guard("-l", "cydia"), (0, ["dpkg -l cydia"]))
+        self.assertEqual(self.guard("--remove", "x"), (0, ["dpkg --remove x"]))
 
     def test_odd_paths_are_refused(self):
         path = self.write("bad.deb", deb("bad", [("../../etc/passwd", b"x", 0o644)]))

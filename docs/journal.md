@@ -1108,3 +1108,21 @@ does not switch off: launch daemons a package brings along.
 iPod entered DFU (stack: `darwin_exit` -> `pthread_cond_wait`). Now there is one context per process, never closed.
 
 A USB-C hub is fine for checkm8 and the whole boot (all boots here went through one). The old advice against hubs came from PongoOS.
+
+### Protecting n0ir's files from packages (Dec 25)
+
+- **dpkg diversions** for every file n0ir made or changed in iOS 6 (280): a package's own copy goes to `<name>.cydia`, and
+  removing the package deletes only that. dpkg compares paths as written, so `/etc/x` and `/private/etc/x` are both listed.
+  Left out: files below `/var/mobile` (the user's settings) and the shell tools of `--ssh`, which are the packages' own files.
+- **A guard in front of dpkg** (`n0ir/data/dpkg_guard.sh`, itself diverted; the real one is `dpkg.cydia`). It refuses to install or
+  remove `cydia` and `mobilesubstrate`: their setup programs would stash `/Applications` and inject into launchd. It also
+  converts between unpacking and configuring, as root, so a 32-bit + arm64 setup program (postinst) runs instead of being killed.
+  This replaces the hook in apt's settings. A `preinst` of that kind is still killed; none is known.
+- Tested on the iPod with the real `cydia` and `mobilesubstrate` packages (refused) and with one that brings its own sshd, libcrypto,
+  sshd_config and libgmalloc and has a mixed postinst: installed, removed and installed again, n0ir's files unchanged. Removing
+  the jailbreak with it installed: no system file differs from before. Not tried: the same from inside Cydia.
+- With `--ssh`, OpenSSH from Cydia therefore does not replace n0ir's: login stays by key only.
+
+**iOS updates itself:** on Wi-Fi, iOS 6 downloaded iOS 12.5.8 (16H88, 2 GB) and has it "suspended", ready to install
+(`/var/MobileSoftwareUpdate`, `Library/Assets/com_apple_MobileAsset_SoftwareUpdate`). Not blocked yet. What installing it would do
+to this setup is unknown; do not try.

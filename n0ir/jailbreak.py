@@ -25,8 +25,9 @@ from .errors import N0irError
 
 LIST = os.path.join(os.path.dirname(__file__), "data", "jailbreak.txt")
 REPO = "http://apt.saurik.com/"
-# SpringBoard gets our library, which loads Substrate if it is there, from its launchd job. Apps are started by backboardd, which has a debugging switch of
-# Apple's: with it every app is given the library "guard malloc", which iOS 6 does not contain. Ours is there instead.
+# SpringBoard gets our library, which loads Substrate if it is there, from its launchd job. Apps are started by
+# backboardd, which has a debugging switch of Apple's: with it every app is given the library "guard malloc", which
+# iOS 6 does not contain. Ours is there instead.
 APPS_LIBRARY = "usr/lib/libgmalloc.dylib"
 APPS_SWITCH = "BKGuardMallocAlways"
 BACKBOARDD_PREFS = "private/var/mobile/Library/Preferences/com.apple.backboardd.plist"
@@ -43,14 +44,15 @@ UNAME_SH = b"""#!/bin/bash
 # Cydia registers the iOS version only for "arm".
 [[ $# == 1 && $1 == -p ]] && echo arm || exec /bin/uname.cydia "$@"
 """
-APT_HOOK = b'// n0ir: convert what a package installed before anything loads it.\nDPkg::Post-Invoke { "/usr/libexec/n0ir_tweakfix || true"; };\n'
+DPKG_TOOL = "usr/bin/dpkg"
+GUARD = os.path.join(os.path.dirname(__file__), "data", "dpkg_guard.sh")
 # Cydia adds Saurik's repo by itself. Its other defaults are gone (ModMyi, ZodTTD, ultrasn0w; checked 2026-12-25) and
 # would only give errors. This is where it keeps its list; it writes apt's from it.
 CYDIA_PREFS = {"CydiaVersion": 1, "CydiaSources": {"deb:http://apt.thebigboss.org/repofiles/cydia/:stable": {
     "Type": "deb", "URI": "http://apt.thebigboss.org/repofiles/cydia/", "Distribution": "stable", "Sections": ["main"]}}}
 # Its files are empty: a script swaps Apple's /sbin/mount and others in and out around the unpacking.
 NO_FILES = {"firmware-sbin"}
-HOLD = {"mobilesubstrate"}              # its setup program must not run: see above
+HOLD = {"cydia", "mobilesubstrate"}     # their setup programs must not run: see data/dpkg_guard.sh
 STATE = "/private/var/root/n0ir_jailbreak"
 
 
@@ -230,21 +232,33 @@ def _settings(live: ios6.Live, on: bool) -> None:
     live.run("killall securityd; true")         # it starts again when needed and reads the new list
 
 
-def build(debs: list[str], rootfs: str, helpers: str, tool: str) -> Tree:
-    """`rootfs` is stock iOS 6, `helpers` as for ios6.build_tree and `tool` the converter for this computer."""
+def diversions(rels) -> bytes:
+    """dpkg's list of files that belong to nobody: a package's own version goes to <name>.cydia, and stays the only
+    one that is replaced or deleted with the package. dpkg compares names as written, so both spellings are given."""
+    out = []
+    for rel in sorted(set(rels)):
+        names = ["/" + rel]
+        if rel.startswith("private/"):
+            names.append(rel[len("private"):])
+        out += [f"{name}\n{name}.cydia\n:\n" for name in names]
+    return "".join(out).encode()
+
+
+def build(debs: list[str], rootfs: str, helpers: str, tool: str, protect: list[str] = ()) -> Tree:
+    """`rootfs` is stock iOS 6, `helpers` as for ios6.build_tree and `tool` the converter for this computer.
+
+    `protect`: the files n0ir made or changed in iOS 6, which no package may replace or delete."""
     tree = Tree()
     status = [tree.package(path) for path in debs]
     tree.add(f"{DPKG}/status", "\n".join(status).encode())
     for name in ("available", "lock"):
         tree.add(f"{DPKG}/{name}")
     # Ours in place of the packages' own; dpkg knows, and puts the file of a newer package beside ours, too.
-    diverted = {MOVE: MOVE_SH, UNAME: UNAME_SH}
+    diverted = {MOVE: MOVE_SH, UNAME: UNAME_SH, DPKG_TOOL: _file(GUARD)}
     for rel, script in diverted.items():
         ti, data = tree.files.pop(rel)
         tree.add(rel + ".cydia", data, ti.mode, (ti.uid, ti.gid))
         tree.add(rel, script, 0o755)
-    tree.add(f"{DPKG}/diversions", "".join(f"/{rel}\n/{rel}.cydia\n:\n" for rel in diverted).encode())
-    tree.add("private/etc/apt/apt.conf.d/90n0ir", APT_HOOK)
     tree.add("private/var/mobile/Library/Preferences/com.saurik.Cydia.plist",
              plistlib.dumps(CYDIA_PREFS, fmt=plistlib.FMT_BINARY), 0o600, (501, 501))
     tree.add("User", mode=0o755, kind=tarfile.SYMTYPE, link="/var/mobile")
@@ -257,11 +271,17 @@ def build(debs: list[str], rootfs: str, helpers: str, tool: str) -> Tree:
                   if not (ti.isdir() and os.path.lexists(os.path.join(rootfs, rel)))}
     changed = tree.convert(tool)
     tree.checksums()
+    # The shell tools of `--ssh` are the same files as in the packages, which own them from here on.
+    protected = {rel for rel in protect if rel not in tree.files and not rel.startswith("private/var/mobile/")}
+    packaged = set(tree.files) - {".cydia_no_stash"}
     tree.add(APPS_LIBRARY, ios6._helper(helpers, "n0ir_tweaks.dylib"), 0o755)
     with tempfile.TemporaryDirectory() as tmp:
         for rel in ios6._add_tweakfix(tmp, helpers):
             tree.add(rel, _file(os.path.join(tmp, rel)), os.stat(os.path.join(tmp, rel)).st_mode & 0o7777)
     tree.add(ios6.SPRINGBOARD_PLIST, springboard_job(ios6._read(rootfs, ios6.SPRINGBOARD_PLIST)))
+    protected |= set(diverted) | (set(tree.files) - packaged)
+    tree.add(f"{DPKG}/diversions", diversions(protected))
+    console.ok(f"{len(protected)} files of n0ir protected from packages")
     console.ok(f"{len(debs)} packages, {len(tree.files)} files and folders, {changed} converted")
     return tree
 

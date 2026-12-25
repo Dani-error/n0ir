@@ -368,7 +368,8 @@ def jailbreak(live: ios6.Live, add: bool) -> None:
     console.step("Adding the jailbreak")
     debs = jb.fetch(path("jailbreak/debs"))
     with sources.mounted(path("ios6_root.dmg")) as root6:
-        tree = jb.build(debs, root6, path(HELPERS), path(f"{HELPERS}/tweakfix_host"))
+        tree = jb.build(debs, root6, path(HELPERS), path(f"{HELPERS}/tweakfix_host"),
+                        [*live.tree_files(), ios6.CACHE])
     jb.install(live, tree)
     console.ok("Cydia is on the home screen; the iPod's screen restarts once now")
 
