@@ -284,7 +284,7 @@ def partition(link: agent.Installer, *, wait: float = 10) -> bool:
     return False
 
 
-VOLUMES = (("disk0s2", "/mnt1", ("-s", "-v", "System"), "Copying iOS 6"),
+VOLUMES = (("disk0s2", "/mnt1", ("-s", "-v", "n0ir_Root"), "Copying iOS 6"),
            ("disk0s1", "/mnt2", ("-s", "-J", "-v", "Data"), "Copying your data folders"))
 
 

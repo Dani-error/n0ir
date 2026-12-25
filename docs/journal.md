@@ -1223,3 +1223,12 @@ and apsd without a crash. Open:
   boot before; what asks for SpringBoard so early is not known.
 - `kbd` crashed once at 13:45:51, before the reboot, in libobjc on its main thread (Substrate, Activator and WinterBoard loaded). Not repeated.
 - `ReportCrash.SimulateCrash` still dies with SIGSYS in `syscall()`, twice in this boot.
+
+### Mac connections, crash reports, disk name (Dec 25)
+
+- **lockbot** starts the services a computer asks for. It switches to `mobile` with `setreuid(501, 501)` and back to root; the
+  iOS 10 kernel does not give root back after that, so only the first few connections worked and `installation_proxy` never
+  answered. It now uses `setreuid(501, 0)`, which keeps the way back. `ideviceinstaller list --system` answers.
+- **ReportCrash** died with SIGSYS: `stack_snapshot` (system call 365) is gone from the iOS 10 kernel. Its two calls now report
+  failure, which it handles. A simulated report is saved and the service ends with status 0.
+- **Disk name:** the system volume is called `n0ir_Root` (new installs: `newfs_hfs -v`; the live one: `setattrlist`).

@@ -139,6 +139,19 @@
     { "off": "0x38a07a", "new": "3130", "old": [ "349c41201b62db85" ], "note": "as in CoreLocation: a model it does not know gets no source of location" }
    ]
   },
+  "usr/libexec/lockbot": {
+   "size": 33680,
+   "edits": [
+    { "off": "0x14cc", "new": "0021", "old": [ "95f85ca7e31768f1" ], "note": "setreuid(user, 0): the iOS 10 kernel does not give root back after setreuid(user, user), and every later connection from a computer fails" }
+   ]
+  },
+  "System/Library/CoreServices/ReportCrash": {
+   "size": 129392,
+   "edits": [
+    { "off": "0xc01e", "new": "4ff0ff30", "old": [ "09505746452caef7" ], "note": "stack_snapshot is gone from the iOS 10 kernel and would kill ReportCrash (SIGSYS): report failure instead" },
+    { "off": "0xe32c", "new": "4ff0ff30", "old": [ "1ab31eba19276568" ], "note": "stack_snapshot is gone from the iOS 10 kernel and would kill ReportCrash (SIGSYS): report failure instead" }
+   ]
+  },
   "usr/libexec/lockdownd": {
    "size": 583088,
    "edits": [

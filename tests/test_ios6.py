@@ -455,6 +455,14 @@ class TestMisc(unittest.TestCase):
             self.assertEqual((e.new, e.state(b"78"), e.state(b"41")), (b"10", "todo", "unknown"))
         self.assertTrue("N102AP".startswith("N10"))
 
+    def test_connections_from_a_computer_and_crash_reports(self):
+        """lockbot must be able to return to root, and ReportCrash must not make a system call that is gone."""
+        edits = ios6.load_edits()
+        (e,) = edits["usr/libexec/lockbot"][1]
+        self.assertEqual((e.new.hex(), e.state(bytes.fromhex("2146"))), ("0021", "todo"))      # mov r1, r4 -> movs r1, #0
+        crash = edits["System/Library/CoreServices/ReportCrash"][1]
+        self.assertEqual([x.new.hex() for x in crash], ["4ff0ff30"] * 2)                       # mov.w r0, #-1
+
     def test_services_get_tweaks_for_any_framework_they_use(self):
         with open(os.path.join(os.path.dirname(images.__file__), "../tools/n0ir_tweaks.c")) as f:
             src = f.read()
