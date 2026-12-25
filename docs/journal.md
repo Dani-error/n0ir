@@ -1203,3 +1203,6 @@ stayed dark all the same (user), while the light in a video worked: iOS 10's plu
 `EnableTorch` when no stream runs, and `(ch, 0, 0)` after `DisableTorch`. Ours does now.
 
 User-confirmed: the light works in video and from Activator.
+
+DFU boot with all of it (13:29): home screen up and idle, GPU drawing, no new crash, tweaks loaded. The thermal job had
+restarted itself once (pid 194, its neighbours are 16 to 21) and the table was valid, so the bad values are probably there at every boot.
