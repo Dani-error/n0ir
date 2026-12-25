@@ -14,6 +14,8 @@ It is **tethered**. Whenever the iPod has been off, it needs a Mac to start agai
 You need a Mac with Xcode and Python 3.9 or later, an iPod touch 6G on any iOS version, and a USB-A cable. A USB-C hub is fine.
 
 ```bash
+git clone --recurse-submodules <address of this repository>
+cd n0ir
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e .
 n0ir doctor      # lists the tools that are still missing
@@ -74,6 +76,8 @@ This is an old system with its protections reduced. Do not keep anything importa
 - checkm8 by axi0mX, and [gaster](https://github.com/0x7ff/gaster) by 0x7ff
 - [Legacy iOS Kit](https://github.com/LukeZGD/Legacy-iOS-Kit) by LukeZGD, for the boot ticket
 - [PongoOS](https://github.com/checkra1n/PongoOS), for the look of the install screen
+- [img4lib](https://github.com/xerub/img4lib) by xerub, and iBoot64Patcher by tihmstar, Cryptiiiic and
+  [LukeZGD](https://github.com/LukeZGD/iBoot64Patcher), for the boot images
 - x264 and FFmpeg, for video
 
 ## License

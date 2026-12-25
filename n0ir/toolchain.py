@@ -7,7 +7,7 @@ n0ir does not reimplement checkm8 or the IMG4 stack; it orchestrates the
 proven community tools. This module finds them, in order:
 
   1. the N0IR_<TOOL> environment variable, if set and executable;
-  2. a bundled copy under ``vendor/<platform>/`` next to the package;
+  2. the one `n0ir prepare` built from vendor/, in ``work/tools/``;
   3. the tool on PATH.
 
 Keeping discovery in one place means the rest of the code just asks for a tool
@@ -17,18 +17,16 @@ install it.
 from __future__ import annotations
 
 import os
-import platform
 import shutil
 import subprocess
 from dataclasses import dataclass
 
+from . import sources
 from .errors import ToolMissing
 
-_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-
-def _platform_dir() -> str:
-    return {"Darwin": "macos", "Linux": "linux"}.get(platform.system(), "unknown")
+BUILT = "tools"
+OURS = "`n0ir prepare` builds it"
 
 
 @dataclass(frozen=True)
@@ -43,7 +41,7 @@ TOOLS = {
     "gaster": Tool(
         "gaster", "N0IR_GASTER",
         "runs the checkm8 bootrom exploit and decrypts IMG4 payloads",
-        "build from https://github.com/0x7ff/gaster (make), or set N0IR_GASTER",
+        OURS,
     ),
     "irecovery": Tool(
         "irecovery", "N0IR_IRECOVERY",
@@ -53,12 +51,12 @@ TOOLS = {
     "img4": Tool(
         "img4", "N0IR_IMG4",
         "stitches IMG4 files from a payload and an APTicket",
-        "build from https://github.com/xerub/img4lib, or set N0IR_IMG4",
+        OURS,
     ),
     "iBoot64Patcher": Tool(
         "iBoot64Patcher", "N0IR_IBOOT64PATCHER",
         "patches iBSS/iBEC to accept custom boot-args and skip signature checks",
-        "build from https://github.com/edghethian/iBoot64Patcher, or set N0IR_IBOOT64PATCHER",
+        OURS,
     ),
     # Note: the APTicket IM4M is read in pure Python (n0ir.apticket) and the
     # kernelcache is patched in pure Python (n0ir.kernel), so neither img4tool
@@ -87,7 +85,7 @@ def find(name: str, *, required: bool = True) -> str | None:
         if required:
             raise ToolMissing(f"{tool.env}={override} is not an executable file")
 
-    bundled = os.path.join(_ROOT, "vendor", _platform_dir(), name)
+    bundled = os.path.join(sources.home(), BUILT, name)
     if os.path.isfile(bundled) and os.access(bundled, os.X_OK):
         return bundled
 

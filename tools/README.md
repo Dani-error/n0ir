@@ -1,6 +1,6 @@
 # tools
 
-Code that runs on the iPod. `n0ir prepare` builds it; to build by hand, run `tools/build.sh <folder>`.
+Code that runs on the iPod, except for `host/`. `n0ir prepare` builds it; to build by hand, run `tools/build.sh <folder>`.
 
 | Folder | |
 |---|---|
@@ -10,6 +10,7 @@ Code that runs on the iPod. `n0ir prepare` builds it; to build by hand, run `too
 | `tweaks/` | loads and converts tweaks; only with the jailbreak |
 | `installer/` | the program that installs iOS 6 |
 | `debug/` | for use over SSH |
+| `host/` | builds gaster, img4 and iBoot64Patcher for the Mac, from `vendor/` |
 | `common/` | compiler wrapper, iOS 6's libSystem symbols, entitlements |
 
 ## system

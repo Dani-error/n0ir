@@ -16,11 +16,13 @@ import lzma
 import os
 import plistlib
 import shlex
+import shutil
 import subprocess
 import tarfile
 import tempfile
+from collections.abc import Iterable
 
-from . import console, flash, ios6, roots
+from . import console, flash, ios6, roots, sources
 from .errors import N0irError
 
 LIST = os.path.join(os.path.dirname(__file__), "data", "jailbreak.txt")
@@ -58,6 +60,9 @@ CYDIA_PREFS = {"CydiaVersion": 1, "CydiaSources": {"deb:http://apt.thebigboss.or
 NO_FILES = {"firmware-sbin"}
 NOTIFY = (b"\0/etc/notify.conf\0", b"\0/etc/notify.n0ir\0")
 CYDIA = "Applications/Cydia.app/Cydia"
+SSH_DEBS = os.path.join(sources.VENDOR, "ssh")     # OpenSSH and OpenSSL
+SSH_PACKAGES = {"bash", "coreutils", "coreutils-bin", "findutils", "grep", "ncurses", "readline", "shell-cmds", "system-cmds",
+                "tar"}
 HOLD = {"cydia", "mobilesubstrate"}     # their setup programs must not run: see data/dpkg_guard.sh
 STATE = "/private/var/root/n0ir_jailbreak"
 
@@ -68,13 +73,15 @@ def packages(path: str = LIST) -> list[tuple[str, str]]:
         return [tuple(line.split()) for line in f if line.strip() and line[0] != "#"]
 
 
-def fetch(folder: str) -> list[str]:
-    """Download what is missing; returns the files. Each must have the known SHA-256."""
+def fetch(folder: str, names: Iterable[str] = ()) -> list[str]:
+    """Download what is missing; returns the files. Each must have the known SHA-256. `names`: only these packages."""
     import urllib.request
     os.makedirs(folder, exist_ok=True)
     out = []
     for digest, rel in packages():
         path = os.path.join(folder, os.path.basename(rel))
+        if names and os.path.basename(rel).split("_")[0] not in names:
+            continue
         out.append(path)
         if os.path.isfile(path) and hashlib.sha256(_file(path)).hexdigest() == digest:
             continue
@@ -125,6 +132,26 @@ def place(name: str) -> str:
     if name.startswith(".."):
         raise N0irError(f"package with an odd path: {name}")
     return f"private/{name}" if name.split("/")[0] in ("etc", "var", "tmp") else name
+
+
+def ssh_root(debs: str, out: str) -> str:
+    """The files SSH needs (ios6.SSH_FILES), unpacked from Cydia's packages into `out`."""
+    own = [os.path.join(SSH_DEBS, n) for n in sorted(os.listdir(SSH_DEBS)) if n.endswith(".deb")]
+    shutil.rmtree(out, ignore_errors=True)
+    for deb in [*own, *fetch(debs, SSH_PACKAGES)]:
+        for m, data in _tar(_members(_file(deb)), "data"):
+            rel = place(m.name)
+            if rel not in ios6.SSH_FILES:
+                continue
+            to = os.path.join(out, rel)
+            os.makedirs(os.path.dirname(to), exist_ok=True)
+            if m.issym():
+                os.symlink(m.linkname, to)
+                continue
+            with open(to, "wb") as f:
+                f.write(data)
+            os.chmod(to, m.mode & 0o777)
+    return out
 
 
 class Tree:

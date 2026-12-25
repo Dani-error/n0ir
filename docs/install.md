@@ -3,8 +3,9 @@
 ## Before you start
 
 - About 6 GB of free space on the Mac, plus 3.3 GB if the firmware still has to be downloaded.
-- `gaster`, `irecovery`, `img4`, `iBoot64Patcher` and `libusb`. `n0ir doctor` says where to get each one. n0ir looks in
-  `N0IR_<NAME>`, `vendor/macos/` and `PATH`.
+- `brew install libirecovery libusb libusbmuxd libimobiledevice`. `n0ir doctor` says what is missing.
+- The submodules in `vendor/`. If you cloned without them, n0ir offers to fetch them. It builds `gaster`, `img4` and
+  `iBoot64Patcher` from there; to use another copy, set `N0IR_GASTER`, `N0IR_IMG4` or `N0IR_IBOOT64PATCHER`.
 - A backup of the iPod, if you want to keep anything on it.
 
 ## Installing
@@ -22,7 +23,7 @@ n0ir install
    | iOS 10.2.1 for the iPod touch 6G (2.2 GB) | kernel, drivers, GPU code |
    | iOS 6.1.4 for the iPhone 5 (1.0 GB) | the system |
    | `IM4M8` from Legacy iOS Kit | boot ticket |
-   | x264 and FFmpeg sources | video |
+   | FFmpeg source | playing video |
 
 3. It builds everything into `work/`. This takes a few minutes the first time.
 4. You type `erase` and put the iPod in DFU mode. The iPod shows its progress.
@@ -38,7 +39,7 @@ If something goes wrong halfway, run `n0ir install` again. DFU mode is in read-o
 |---|---|
 | `--keychain`, `--no-keychain` | Let iOS 6 save passwords. Without it, only open Wi-Fi networks work. |
 | `--jailbreak`, `--no-jailbreak` | Add Cydia and tweaks. |
-| `--ssh FOLDER`, `--no-ssh` | Add SSH, see [below](#ssh). |
+| `--ssh`, `--no-ssh` | Add SSH, see [below](#ssh). |
 | `--files PATH` | Another place to look for the firmware. |
 | `--verbose` | Show the boot console on the iPod. It covers iOS 6's screen, so use it only to look into a boot problem. |
 | `--yes`, `--erase` | Do not ask before downloading, or before erasing. |
@@ -85,8 +86,8 @@ Good to know:
 
 ## SSH
 
-Stock iOS 6 has no shell. `--ssh FOLDER` copies OpenSSH, bash and a few commands from an unpacked armv7 Cydia bootstrap. Login works
-with a key only, which n0ir creates in `work/ssh/`.
+Stock iOS 6 has no shell. `--ssh` adds OpenSSH, bash and a few commands from Cydia's packages. Login works with a key only, which n0ir
+creates in `work/ssh/`.
 
 ```bash
 n0ir ssh

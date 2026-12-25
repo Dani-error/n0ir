@@ -33,12 +33,10 @@ def _options(args) -> install.Options:
         console.info("so that more websites open. Without it iOS 6 stays as Apple made it. It can be added later with")
         console.info("`n0ir jailbreak`, which erases nothing. The packages (6 MB) come from Cydia's own server.")
         jailbreak = console.ask("Add the jailbreak (Cydia and tweaks)?", default=False)
-    ssh = args.ssh or kept.get("ssh")
-    if args.no_ssh:
-        ssh = None
+    ssh = bool(args.ssh if args.ssh is not None else kept.get("ssh"))
     kept.set("keychain", keychain)
     kept.set("jailbreak", jailbreak)
-    kept.set("ssh", os.path.abspath(ssh) if ssh else None)
+    kept.set("ssh", ssh)
     return install.Options(keychain=keychain, jailbreak=jailbreak, ssh=ssh, verbose=args.verbose,
                            folders=tuple(args.files or ()), yes=args.yes)
 
@@ -90,6 +88,8 @@ def cmd_doctor(_args) -> int:
         found = toolchain.find(name, required=False)
         if found:
             console.ok(f"{name:<15} {console.GREY}{found}{console.RESET}")
+        elif tool.install is toolchain.OURS:
+            console.info(f"  {name:<15} {console.GREY}not built yet: {tool.install}{console.RESET}")
         else:
             ok = False
             console.warn(f"{name:<15} missing: {tool.install}")
@@ -243,8 +243,7 @@ def build_parser() -> argparse.ArgumentParser:
                        help="let iOS 6 save passwords under a key stored on the iPod (asked the first time)")
         c.add_argument("--jailbreak", action=argparse.BooleanOptionalAction, default=None,
                        help="add Cydia and tweaks (asked the first time)")
-        c.add_argument("--ssh", metavar="ROOT", help="add SSH, from a folder with armv7 OpenSSH and bash")
-        c.add_argument("--no-ssh", action="store_true", help="leave SSH out again")
+        c.add_argument("--ssh", action=argparse.BooleanOptionalAction, default=None, help="add SSH, with a key only")
         c.add_argument("--verbose", action="store_true", help="show the boot console on the iPod instead of iOS 6")
         c.add_argument("--yes", action="store_true", help="download missing files without asking")
 

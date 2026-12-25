@@ -1,12 +1,12 @@
 #!/bin/bash
 # Build H264H2.videodecoder, iOS 6's H.264 decoder plug-in on libavcodec (n0ir_h264dec.c).
-# Usage: tools/media/build_decoder.sh <ffmpeg-6.1.6.tar.xz> <x264 tarball> <out dir>      (needs Xcode)
+# Usage: tools/media/build_decoder.sh <ffmpeg-6.1.6.tar.xz> <x264 source dir> <out dir>      (needs Xcode)
 # x264 is only needed for its gas-preprocessor.pl. FFmpeg: https://ffmpeg.org/releases/ffmpeg-6.1.6.tar.xz
 # (LGPL-2.1-or-later as configured here; sha256 d4fcb164028dd3beee5d92c0ac72e46aac6973c75ea12dc14de07bf8f407370a)
 set -euo pipefail
 [ $# -eq 3 ] || { sed -n 2,5p "$0"; exit 2; }
 FF=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
-X264=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
+X264=$(cd "$2" && pwd)
 cd "$(dirname "$0")"
 TOOLS=$PWD
 OUT=$3
@@ -14,14 +14,13 @@ mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
-mkdir "$TMP/src" "$TMP/x264" "$TMP/build"
+mkdir "$TMP/src" "$TMP/build"
 tar xf "$FF" -C "$TMP/src" --strip-components 1
-tar xf "$X264" -C "$TMP/x264" --strip-components 1
 export N0IR_SDK
 N0IR_SDK=$(xcrun --sdk iphoneos --show-sdk-path)
 cd "$TMP/build"
 "$TMP/src/configure" --enable-cross-compile --target-os=darwin --arch=arm --cpu=swift --cc="$TOOLS/../common/cc.sh" \
-    --as="$TMP/x264/tools/gas-preprocessor.pl -arch arm -as-type apple-clang -- $TOOLS/../common/cc.sh" \
+    --as="$X264/tools/gas-preprocessor.pl -arch arm -as-type apple-clang -- $TOOLS/../common/cc.sh" \
     --disable-everything --disable-autodetect --disable-iconv --disable-programs --disable-doc --disable-avdevice --disable-avformat \
     --disable-avfilter --disable-swscale --disable-swresample --disable-postproc --disable-network --disable-debug \
     --enable-decoder=h264 --enable-pic > configure.out 2>&1 || { tail -20 configure.out; exit 1; }

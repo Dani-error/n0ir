@@ -35,7 +35,7 @@ SPARE = 512 << 20           # free space iOS 6 keeps on its system partition
 class Options:
     keychain: bool = False
     jailbreak: bool = False         # with Cydia
-    ssh: str | None = None          # a root with armv7 OpenSSH and bash
+    ssh: bool = False
     verbose: bool = False
     folders: tuple[str, ...] = ()   # where to look for the IPSWs
     yes: bool = False               # download without asking
@@ -53,8 +53,7 @@ HELPERS, GPU, KEYS, DEBS = "ios6_helpers", "ios6_gpu", "ssh", "jailbreak/debs"
 def check_computer() -> None:
     if platform.system() != "Darwin":
         raise N0irError("preparing iOS 6 needs macOS with Xcode (to mount Apple's images and build for the iPod)")
-    for name in ("gaster", "irecovery", "img4", "iBoot64Patcher"):
-        toolchain.find(name)
+    toolchain.find("irecovery")
     try:
         import lzss  # noqa: F401
         import pyimg4  # noqa: F401
@@ -114,10 +113,11 @@ def prepare(opt: Options) -> dict[str, str]:
     check_computer()
     os.makedirs(sources.home(), exist_ok=True)
     memory = sources.Memory(path("prepared.json"))
+    sources.vendored(yes=opt.yes)
     found = sources.collect(memory, list(opt.folders), yes=opt.yes)
     ipsw10, ipsw6 = found[sources.IOS10.name], found[sources.IOS6.name]
-    ticket = found[sources.TICKET.name]
-    x264, ffmpeg = found[sources.X264.name], found[sources.FFMPEG.name]
+    ticket, ffmpeg = found[sources.TICKET.name], found[sources.FFMPEG.name]
+    x264 = os.path.join(sources.VENDOR, "x264")
 
     def todo(name: str, output: str, *inputs: object) -> str | None:
         """The new fingerprint when `output` has to be made, else None."""
@@ -125,6 +125,10 @@ def prepare(opt: Options) -> dict[str, str]:
         return None if os.path.exists(path(output)) and memory.get(name) == now else now
 
     console.step("Building the iPod's files (only what changed)")
+    ours = [os.path.join(sources.VENDOR, m) for m in sources.MODULES if "/" not in m and m != "x264"]
+    if new := todo("tools", toolchain.BUILT, *_tool("host"), *ours):
+        _script("gaster, img4 and iBoot64Patcher", *_tool("host/build.sh"), path(toolchain.BUILT))
+        memory.set("tools", new)
     if new := todo("helpers", HELPERS, *_tool("build.sh", "common", "system", "tweaks", "debug", "gpu/n0ir_chroot.c",
                                               "gpu/n0ir_gltest.c", "media/n0ir_h6isp.c")):
         _script("helper programs", *_tool("build.sh"), path(HELPERS))
@@ -132,13 +136,13 @@ def prepare(opt: Options) -> dict[str, str]:
     for name, plugin, script, tars in (("encoder", "H264H2.videoencoder", "media/build_encoder.sh", [x264]),
                                        ("decoder", "H264H2.videodecoder", "media/build_decoder.sh", [ffmpeg, x264])):
         if new := todo(name, f"{HELPERS}/{plugin}", *_tool(script, f"media/n0ir_h264{name[:3]}.c", f"media/{name}.tbd", "common/cc.sh"),
-                       sources.X264.sha256, sources.FFMPEG.sha256):
+                       x264, sources.FFMPEG.sha256):
             _script(f"video {name} (takes a minute or two)", *_tool(script), *tars, path(HELPERS))
             memory.set(name, new)
 
     gpu = todo("gpu", GPU, *_tool("gpu"), path(f"{HELPERS}/n0ir_chroot"))
     package = [os.path.join(_ROOT, "n0ir", n) for n in ("ios6.py", "data")]
-    ssh = (os.path.abspath(opt.ssh), path(KEYS)) if opt.ssh else None
+    ssh = (jb.ssh_root(path(DEBS), path("ssh_root")), path(KEYS)) if opt.ssh else None
     with_ssh = [os.path.join(ssh[0], f) for f in ios6.SSH_FILES] + [ssh[1]] if ssh else []
     tree = todo("tree", TREE, *package, path(HELPERS), gpu or memory.get("gpu"), opt.keychain, *with_ssh)
     if gpu or tree:
@@ -161,7 +165,7 @@ def prepare(opt: Options) -> dict[str, str]:
             _replace(path(TREE + ".new"), path(TREE))
             memory.set("tree", fingerprint("tree", *package, path(HELPERS), memory.get("gpu"), opt.keychain, *with_ssh))
 
-    chain = [os.path.join(_ROOT, "n0ir", n) for n in ("images.py", "bootlogo.py", "keys.py", "kernel")]
+    chain = [os.path.join(_ROOT, "n0ir", n) for n in ("images.py", "bootlogo.py", "keys.py", "kernel")] + [memory.get("tools")]
     fw = firmware.Firmware(ipsw10)
     if new := todo("boot", BOOT, *chain, opt.verbose):
         console.info("· boot images for iOS 6")

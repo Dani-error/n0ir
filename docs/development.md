@@ -8,6 +8,7 @@
 | `n0ir/kernel/` | finds and patches the places in the kernel |
 | `n0ir/data/` | edits to iOS 6's files, and the jailbreak's package list |
 | `tools/` | C code that runs on the iPod, and its build scripts ([list](../tools/README.md)) |
+| `vendor/` | sources of other projects, as submodules, and the two packages for SSH |
 | `tests/` | need neither Apple's files nor an iPod |
 | `work/` | everything downloaded or built; not in git |
 
@@ -17,6 +18,8 @@
 
 | Folder | Made by | Contents |
 |---|---|---|
+| `tools` | `tools/host/build.sh` | gaster, img4 and iBoot64Patcher, for the Mac |
+| `ssh_root` | `jailbreak.py` | OpenSSH and bash, with `--ssh` |
 | `ios6_helpers` | `tools/build.sh`, `tools/media/` | our programs and plug-ins |
 | `ios6_gpu` | `tools/gpu/` | iOS 10's OpenGL ES, changed to load in iOS 6 |
 | `ios6_adapted` | `ios6.py` | every file that differs from stock iOS 6 |
@@ -36,6 +39,8 @@ at the top of `tools/installer/installer.c`.
 - Never write over bytes that are not the expected ones. A kernel patch finds its place by the surrounding instructions and checks
   every word it replaces.
 - Stock iOS 6 has no shell, so everything installed has to be a program.
+- Submodules stay on their pinned commit. After changing one, compare the boot images with the ones from before: `gaster` and
+  `iBoot64Patcher` decide whether the iPod starts at all.
 - Say what was tested on an iPod and what was not. See [AI_POLICY.md](../AI_POLICY.md) for AI-assisted work.
 
 ## Tests

@@ -22,6 +22,8 @@ from . import console, vfdecrypt
 from .errors import N0irError
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+VENDOR = os.path.join(_ROOT, "vendor")
+MODULES = ("gaster", "img4lib", "img4lib/lzfse", "iBoot64Patcher", "libgeneral", "libinsn", "libpatchfinder", "x264")
 
 
 @dataclass(frozen=True)
@@ -46,15 +48,11 @@ TICKET = Source(
     "IM4M8", "a generic ticket for A8 devices, from Legacy iOS Kit",
     "https://github.com/LukeZGD/Legacy-iOS-Kit/raw/20b96068dcc08731016e2494522b78bd87a059ed/resources/sshrd/IM4M8",
     5792, "bc798a6f127d645f7b8d9ac1ddd725e901a9342b1663c11b6ceb60f1ff36f1c5")
-X264 = Source(
-    "x264-stable.tar.bz2", "x264, to record video",
-    "https://code.videolan.org/videolan/x264/-/archive/stable/x264-stable.tar.bz2",
-    0, "740126cb48549ca4e2f09b4ae13beed592d5b54744044e38f28662fd96d0ba56")
 FFMPEG = Source(
     "ffmpeg-6.1.6.tar.xz", "FFmpeg's H.264 decoder, to play video",
     "https://ffmpeg.org/releases/ffmpeg-6.1.6.tar.xz",
     0, "d4fcb164028dd3beee5d92c0ac72e46aac6973c75ea12dc14de07bf8f407370a")
-ALL = (IOS10, IOS6, TICKET, X264, FFMPEG)
+ALL = (IOS10, IOS6, TICKET, FFMPEG)
 
 IOS10_ROOT = "058-66382-028.dmg"
 IOS6_ROOT = "048-2939-001.dmg"
@@ -145,6 +143,22 @@ def download(src: Source, memory: Memory) -> str:
     if not verify(src, path, memory):
         raise N0irError(f"{src.name} changed while it was being checked")
     return path
+
+
+def vendored(*, yes: bool = False) -> None:
+    """Fetch the submodules in vendor/ if this copy of n0ir was cloned without them."""
+    missing = [m for m in MODULES if not os.path.isdir(os.path.join(VENDOR, m)) or not os.listdir(os.path.join(VENDOR, m))]
+    if not missing:
+        return
+    how = "git submodule update --init --recursive"
+    if not os.path.exists(os.path.join(_ROOT, ".git")):
+        raise N0irError(f"vendor/ has no {', '.join(missing)}. Get n0ir with: git clone --recurse-submodules")
+    console.info(f"The sources of some tools are missing: {', '.join(missing)}")
+    if not yes and not console.ask("Fetch them with git now?", default=False):
+        raise N0irError(f"the tools' sources are missing; run: {how}")
+    r = subprocess.run(how.split(), cwd=_ROOT, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    if r.returncode:
+        raise N0irError(f"{how} failed: {r.stderr.strip()[-400:]}")
 
 
 def collect(memory: Memory, folders: list[str], *, yes: bool = False) -> dict[str, str]:

@@ -1,0 +1,35 @@
+[submodule "vendor/gaster"]
+	path = vendor/gaster
+	url = https://github.com/0x7ff/gaster
+	shallow = true
+	ignore = untracked
+[submodule "vendor/img4lib"]
+	path = vendor/img4lib
+	url = https://github.com/xerub/img4lib
+	shallow = true
+	ignore = untracked
+[submodule "vendor/iBoot64Patcher"]
+	path = vendor/iBoot64Patcher
+	url = https://github.com/LukeZGD/iBoot64Patcher
+	shallow = true
+	ignore = untracked
+[submodule "vendor/libgeneral"]
+	path = vendor/libgeneral
+	url = https://github.com/tihmstar/libgeneral
+	shallow = true
+	ignore = untracked
+[submodule "vendor/libinsn"]
+	path = vendor/libinsn
+	url = https://github.com/tihmstar/libinsn
+	shallow = true
+	ignore = untracked
+[submodule "vendor/libpatchfinder"]
+	path = vendor/libpatchfinder
+	url = https://github.com/tihmstar/libpatchfinder
+	shallow = true
+	ignore = untracked
+[submodule "vendor/x264"]
+	path = vendor/x264
+	url = https://code.videolan.org/videolan/x264.git
+	shallow = true
+	ignore = untracked

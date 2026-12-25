@@ -13,7 +13,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from n0ir import ios6, jailbreak, roots
+from n0ir import ios6, jailbreak, roots, sources
 from n0ir.errors import N0irError
 
 
@@ -51,6 +51,34 @@ class TestPackages(unittest.TestCase):
         with open(path, "wb") as f:
             f.write(data)
         return path
+
+    def test_ssh_files_come_out_of_the_packages(self):
+        own = [r for r in ios6.SSH_FILES if "ssh" in r or "crypto" in r]
+        rest = [r for r in ios6.SSH_FILES if r not in own]
+        self.write("own/openssh.deb", deb("openssh", [(r, b"ssh", 0o755) for r in own] + [("etc/moduli", b"no", 0o644)]))
+        bash = self.write("bash.deb", deb("bash", [(r, "->bash" if r == "bin/sh" else b"tool", 0o555) for r in rest]))
+        out = os.path.join(self.dir, "out")
+        with mock.patch.object(jailbreak, "SSH_DEBS", os.path.join(self.dir, "own")), \
+             mock.patch.object(jailbreak, "fetch", return_value=[bash]):
+            jailbreak.ssh_root("debs", out)
+            jailbreak.ssh_root("debs", out)     # again, over the read-only files
+        found = {os.path.relpath(os.path.join(d, f), out) for d, _, fs in os.walk(out) for f in fs}
+        self.assertEqual(found, set(ios6.SSH_FILES))
+        self.assertEqual(os.readlink(os.path.join(out, "bin/sh")), "bash")
+        self.assertEqual(os.stat(os.path.join(out, "bin/cat")).st_mode & 0o777, 0o555)
+
+    def test_ssh_packages_are_known(self):
+        names = {os.path.basename(rel).split("_")[0] for _, rel in jailbreak.packages()}
+        self.assertLessEqual(jailbreak.SSH_PACKAGES, names)
+        with open(os.path.join(jailbreak.SSH_DEBS, "SHA256SUMS")) as f:
+            for digest, name in (line.split() for line in f):
+                with open(os.path.join(jailbreak.SSH_DEBS, name), "rb") as d:
+                    self.assertEqual(hashlib.sha256(d.read()).hexdigest(), digest)
+
+    def test_a_copy_without_submodules_is_noticed(self):
+        with mock.patch.object(sources, "VENDOR", self.dir), mock.patch.object(sources, "_ROOT", self.dir), \
+             self.assertRaisesRegex(N0irError, "recurse-submodules"):
+            sources.vendored(yes=True)
 
     def test_the_whole_set(self):
         cydia = deb("cydia", [("usr", None, 0o755), ("usr/libexec/cydia/cydo", b"root program", 0o6755),

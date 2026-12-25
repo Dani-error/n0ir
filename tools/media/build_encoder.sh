@@ -1,14 +1,13 @@
 #!/bin/bash
 # Build H264H2.videoencoder, iOS 6's H.264 encoder plug-in on x264 (n0ir_h264enc.c).
-# Usage: tools/media/build_encoder.sh <x264 source dir or tarball> <out dir>      (needs Xcode)
-# Source: https://code.videolan.org/videolan/x264/-/archive/stable/x264-stable.tar.bz2 (GPL-2.0-or-later;
-# built and tested with the one of sha256 740126cb48549ca4e2f09b4ae13beed592d5b54744044e38f28662fd96d0ba56)
+# Usage: tools/media/build_encoder.sh <x264 source dir> <out dir>      (needs Xcode)
+# Source: vendor/x264 (GPL-2.0-or-later).
 #
 # The SDK has no 32-bit libSystem, so configure only compiles its probes and the one real link is against
 # encoder.tbd, which lists only symbols iOS 6.1.4 exports.
 set -euo pipefail
 [ $# -eq 2 ] || { sed -n 2,4p "$0"; exit 2; }
-SRC=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+SRC=$(cd "$1" && pwd)
 cd "$(dirname "$0")"
 TOOLS=$PWD
 OUT=$2
@@ -16,11 +15,9 @@ mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
-if [ -f "$SRC" ]; then
-    mkdir "$TMP/src"
-    tar xf "$SRC" -C "$TMP/src" --strip-components 1
-    SRC=$TMP/src
-fi
+cp -R "$SRC" "$TMP/src"
+rm -rf "$TMP/src/.git"              # x264 would put git's state into its version
+SRC=$TMP/src
 export N0IR_SDK
 N0IR_SDK=$(xcrun --sdk iphoneos --show-sdk-path)
 mkdir "$TMP/build"
