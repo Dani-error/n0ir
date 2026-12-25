@@ -989,3 +989,10 @@ That fresh system drew in software: the GL test got no context and no error. `li
 was overlooked. The overlay now writes it (and the driver's and `IOAccelerat10`'s), and `GPU_NEEDS` makes the build
 stop when a GPU file is missing. With the file in place the test passes on the iPod, shaders included.
 After restarting backboardd, `bb.log` says "GPU drawing" and SpringBoard stays up. The fresh install is user-confirmed (Dec 25).
+
+### Passcode (Dec 25, open)
+
+A passcode cannot be set. Settings -> `profiled` (`MKBKeyBagChangeSystemSecret`) -> `keybagd` (`ChangePasscode`) -> AppleKeyStore,
+which `applekeystore_sepless` replaces: selector 17 always answers 3, "no passcode". There is no `/var/keybags`
+either (`KBLoadKeyBag: Unable to load keybag`), so the change is refused and nothing is stored. It needs a software passcode
+(a screen lock that encrypts nothing) or a running SEP.
