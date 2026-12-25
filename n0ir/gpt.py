@@ -61,7 +61,7 @@ def layout(disk: Disk) -> list[Partition]:
     system = SYSTEM_BYTES // disk.block
     if disk.block != 4096 or (last - first + 1 - system) * disk.block < MIN_DATA_BYTES:
         raise N0irError(f"unexpected storage: {disk.count} blocks of {disk.block} bytes")
-    return [Partition(HFS, first + system, last, "Data"), Partition(HFS, first, first + system - 1, "System")]
+    return [Partition(HFS, first + system, last, "Data"), Partition(HFS, first, first + system - 1, "n0ir_Root")]
 
 
 def _header(disk: Disk, at: int, other: int, entries_at: int, guid: bytes, entries: bytes) -> bytes:
@@ -107,4 +107,5 @@ def parse(disk: Disk, table: bytes) -> list[Partition]:
 
 
 def is_ios6(disk: Disk, parts: list[Partition]) -> bool:
+    """Whether the partitions are where iOS 6 needs them, whatever they are called."""
     return [(p.kind, p.first, p.last) for p in parts] == [(p.kind, p.first, p.last) for p in layout(disk)]

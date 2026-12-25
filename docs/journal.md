@@ -1272,3 +1272,11 @@ Without that file SpringBoard opens Setup.app by itself. Tried on the iPod by mo
 Wi-Fi and the rest, then the home screen, and Setup wrote the file itself. User-confirmed; signing in with an Apple ID was skipped. Activation does not come up,
 because `lockdownd` already reports "Activated". Setup can also go on without Wi-Fi, according to its texts; not tried.
 The iPod had a Wi-Fi network and an account from before. A start right after an install is not tried yet.
+
+### Second full install (Dec 25)
+
+Erased and installed with the current `n0ir`, jailbreak and keychain included. The first start draws with the GPU, reports "Activated"
+and opens Setup by itself, about 10 s after SpringBoard. No crash reports.
+- The installer still showed `SkeuSE_Root`. That is the name in the partition table, not the volume's (`n0ir_Root`), and the table is kept when
+  the layout already fits. Now it is also written when only a name differs, without letting a failure there stop the install.
+  Not tried on the iPod: it shows at the next install. This iPod's table has never been written by `n0ir`.

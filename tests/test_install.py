@@ -221,6 +221,30 @@ class TestInstall(Trees):
         self.assertEqual([r[-1] for r in ran], ["/dev/rdisk0s2", "/dev/rdisk0s1"] * 2)
         self.assertEqual(self.state["mounted"], set())
 
+    def named_by_another_tool(self):
+        parts = [gpt.Partition(p.kind, p.first, p.last, name) for p, name in zip(gpt.layout(DISK), ("Data", "SkeuSE_Root"))]
+        table = gpt.build(DISK, parts)[1]
+        self.state["blocks"] = {1 + i: table[i * 4096:(i + 1) * 4096] for i in range(5)}
+        self.state["shown"] = parts
+
+    @quiet
+    def test_partition_names_of_another_tool_are_replaced(self):
+        self.named_by_another_tool()
+        link = self.link()
+        self.assertTrue(install.partition(link))
+        self.assertEqual(install.read_table(link)[1], gpt.layout(DISK))
+        self.assertEqual([p.name for p in gpt.layout(DISK)], ["Data", "n0ir_Root"])
+
+    @quiet
+    def test_a_name_that_cannot_change_does_not_stop_the_install(self):
+        self.named_by_another_tool()
+        link = self.link()
+        with mock.patch.object(link, "write", side_effect=N0irError("read-only")):
+            self.assertTrue(install.partition(link))
+        self.state["blocks"][1] = bytes(4096)               # but no table at all does
+        with mock.patch.object(link, "write", side_effect=N0irError("read-only")), self.assertRaises(N0irError):
+            install.partition(link)
+
     @quiet
     def test_needs_a_second_start_then_resumes(self):
         self.state["probe_works"] = False

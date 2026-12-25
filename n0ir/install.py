@@ -258,20 +258,34 @@ def visible(link: agent.Installer, disk: gpt.Disk) -> bool:
     return True
 
 
+def write_table(link: agent.Installer, disk: gpt.Disk) -> None:
+    link.screen(-1, "Preparing storage", "Partitioning")
+    mbr, primary, backup = gpt.build(disk, gpt.layout(disk))
+    if link.read("disk0", 0, disk.block)[510:512] != b"\x55\xaa":
+        link.write("disk0", 0, mbr)
+    for at, data in ((disk.backup, backup), (1, primary)):
+        link.write("disk0", at * disk.block, data)
+        if link.read("disk0", at * disk.block, len(data)) != data:
+            raise N0irError("the iPod did not keep the new partition table")
+    link.ask("sync")
+    console.ok("Partition table written")
+
+
 def partition(link: agent.Installer, *, wait: float = 10) -> bool:
     """Write the iOS 6 partition table. False: it is written, but only the next start will show it."""
     disk, parts = read_table(link)
     if parts is None or not gpt.is_ios6(disk, parts):
-        link.screen(-1, "Preparing storage", "Partitioning")
-        mbr, primary, backup = gpt.build(disk, gpt.layout(disk))
-        if link.read("disk0", 0, disk.block)[510:512] != b"\x55\xaa":
-            link.write("disk0", 0, mbr)
-        for at, data in ((disk.backup, backup), (1, primary)):
-            link.write("disk0", at * disk.block, data)
-            if link.read("disk0", at * disk.block, len(data)) != data:
-                raise N0irError("the iPod did not keep the new partition table")
-        link.ask("sync")
-        console.ok("Partition table written")
+        write_table(link, disk)
+    elif parts != gpt.layout(disk):                 # only the names differ, given by another tool
+        try:
+            write_table(link, disk)
+        except DeviceError:
+            raise
+        except N0irError as e:
+            _, parts = read_table(link)
+            if parts is None or not gpt.is_ios6(disk, parts):
+                raise
+            console.warn(f"the partitions keep their old names: {e}")
     if visible(link, disk):
         return True
     with contextlib.suppress(N0irError):
