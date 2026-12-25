@@ -76,6 +76,17 @@ class TestRecipeFile(unittest.TestCase):
             self.assertLessEqual(end, size, rel)
 
 
+class TestPasscode(Tmp):
+    """tools/n0ir_passcoded.c: setting, checking, changing, removing, and a damaged file."""
+
+    def test_rules(self):
+        here = os.path.dirname(os.path.abspath(__file__))
+        exe, note = os.path.join(self.dir, "check"), os.path.join(self.dir, "code")
+        subprocess.run(["cc", f"-I{here}/../tools", f'-DPC_FILE="{note}"', os.path.join(here, "passcode_check.c"), "-o", exe],
+                       check=True, capture_output=True)
+        subprocess.run([exe], check=True, capture_output=True)
+
+
 class TestPatchFile(Tmp):
     def test_applies_then_is_idempotent(self):
         p = self.file("f", b"AAAABBBBCCCC")
@@ -174,7 +185,7 @@ class TestBuildTree(Tmp):
         self.file(root + ios6.USB_PLIST, plistlib.dumps({"configurations": {"standardMuxOnly": {"x": 1}}}))
         for rel in ios6.realign_list():
             self.file(root + rel, macho32(0x3000))
-        for name in ("n0ir_ui", "n0ir_gltest"):
+        for name in ("n0ir_ui", "n0ir_gltest", "n0ir_passcoded", "n0ir_passcode.dylib"):
             self.file("helpers/" + name, b"program")
         self.helpers = os.path.join(self.dir, "helpers")
         patcher = mock.patch.object(ios6, "load_edits", return_value={})

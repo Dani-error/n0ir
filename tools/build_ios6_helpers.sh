@@ -30,7 +30,7 @@ _IOServiceGetMatchingService, _IOServiceOpen, _IOServiceClose, _IOObjectRelease,
 _IOConnectCallStructMethod, _IOConnectCallMethod, _IORegistryEntryCreateCFProperty"
 fw CF /System/Library/Frameworks/CoreFoundation.framework/CoreFoundation "_CFStringCreateWithCString, _CFStringGetCString, \
 _CFArrayGetCount, _CFArrayGetValueAtIndex, _CFDictionaryGetValue, _CFGetTypeID, _CFStringGetTypeID, _CFArrayGetTypeID, \
-_CFBooleanGetTypeID, _CFBooleanGetValue, _CFRelease"
+_CFBooleanGetTypeID, _CFBooleanGetValue, _CFRelease, _CFDataCreate, _CFDataGetBytePtr, _CFDataGetLength"
 xcrun clang "${CFLAGS[@]}" -c n0ir_wifiloader.c -o "$OBJ/wl.o"
 "${LD[@]}" -e _main -o "$OUT/n0ir_wifiloader" "$OBJ/wl.o" "$OBJ/IOKit.tbd" "$OBJ/CF.tbd" ios6_libSystem.tbd
 codesign -f -s - --entitlements n0ir_wifiloader.ent.plist "$OUT/n0ir_wifiloader"
@@ -47,6 +47,12 @@ exe n0ir_battery
 xcrun --sdk iphoneos clang -target armv7-apple-ios6.0 -marm -Os -fno-stack-protector -D_FORTIFY_SOURCE=0 -Wall -c n0ir_ui.c -o "$OBJ/ui.o"
 "${LD[@]}" -e _main -o "$OUT/n0ir_ui" "$OBJ/ui.o" ios6_libSystem.tbd
 codesign -f -s - "$OUT/n0ir_ui"
+xcrun --sdk iphoneos clang -target armv7-apple-ios6.0 -marm -Os -fno-stack-protector -D_FORTIFY_SOURCE=0 -Wall -c n0ir_passcoded.c -o "$OBJ/pcd.o"
+"${LD[@]}" -e _main -o "$OUT/n0ir_passcoded" "$OBJ/pcd.o" ios6_libSystem.tbd
+codesign -f -s - "$OUT/n0ir_passcoded"
+xcrun --sdk iphoneos clang -target armv7-apple-ios6.0 -marm -Os -fno-stack-protector -D_FORTIFY_SOURCE=0 -Wall -c n0ir_passcode.c -o "$OBJ/pc.o"
+"${LD[@]}" -dylib -install_name /usr/lib/n0ir_passcode.dylib -o "$OUT/n0ir_passcode.dylib" "$OBJ/pc.o" "$OBJ/CF.tbd" ios6_libSystem.tbd
+codesign -f -s - "$OUT/n0ir_passcode.dylib"
 exe n0ir_chroot
 dylib n0ir_frametrace
 dylib n0ir_crashlog

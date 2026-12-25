@@ -63,6 +63,7 @@ Run `n0ir` alone for a menu. The full walkthrough, including the way back to iOS
 | Hotspot login pages opening by themselves | turned off |
 | HDR photos and video stabilisation | not in the camera plug-in |
 
+The passcode is a screen lock only: it does not encrypt the iPod. `n0ir clear-passcode` removes a forgotten one.
 Location, calls over FaceTime, iMessage and the App Store are untested. Some Apple services no
 longer answer iOS 6 at all; n0ir leaves the system as Apple shipped it and does not imitate them.
 

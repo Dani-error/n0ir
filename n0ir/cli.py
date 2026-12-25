@@ -133,6 +133,16 @@ def cmd_ios6(args) -> int:
         return 1 if live.sync(write=args.action == "update") else 0
 
 
+def cmd_clear_passcode(_args) -> int:
+    if sources.Memory(install.path("choices.json")).get("ssh") and device.detect().mode is Mode.NORMAL:
+        with _live() as live:
+            live.clear_passcode()
+        console.ok("The passcode is gone.")
+    else:
+        install.clear_passcode()
+    return 0
+
+
 def cmd_ssh(args) -> int:
     with _live() as live:
         return live.shell(args.command_line)
@@ -218,6 +228,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--test", action="store_true", help="only start the installer and show its screen; changes nothing")
     add("boot", cmd_boot, "start the installed iOS 6 (from DFU)")
     building(add("prepare", cmd_prepare, "download and build everything, without an iPod"))
+    add("clear-passcode", cmd_clear_passcode, "remove a forgotten iOS 6 passcode; erases nothing")
     add("info", cmd_info, "show the connected iPod")
     add("doctor", cmd_doctor, "check this computer's tools")
 

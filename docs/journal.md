@@ -990,9 +990,15 @@ was overlooked. The overlay now writes it (and the driver's and `IOAccelerat10`'
 stop when a GPU file is missing. With the file in place the test passes on the iPod, shaders included.
 After restarting backboardd, `bb.log` says "GPU drawing" and SpringBoard stays up. The fresh install is user-confirmed (Dec 25).
 
-### Passcode (Dec 25, open)
+### Passcode (Dec 25)
 
-A passcode cannot be set. Settings -> `profiled` (`MKBKeyBagChangeSystemSecret`) -> `keybagd` (`ChangePasscode`) -> AppleKeyStore,
-which `applekeystore_sepless` replaces: selector 17 always answers 3, "no passcode". There is no `/var/keybags`
-either (`KBLoadKeyBag: Unable to load keybag`), so the change is refused and nothing is stored. It needs a software passcode
-(a screen lock that encrypts nothing) or a running SEP.
+A passcode could not be set: Settings -> `profiled` (`MKBKeyBagChangeSystemSecret`) -> `keybagd` -> AppleKeyStore, which
+`applekeystore_sepless` replaces and which always answers "no passcode". There is no system keybag either. Every program learns the
+state from `MKBGetDeviceLockState`, so five functions of MobileKeyBag are enough: get state, lock, unlock, change, and the
+note with the keyboard type. `tools/passcode_stub.s` replaces them in the shared cache with a jump into `n0ir_passcode.dylib`,
+which asks `n0ir_passcoded` (root). That keeps a salted PBKDF2 hash in `/private/var/db/n0ir_passcode` and
+publishes the state under a notify name only root can change (checked on the iPod: setting it as mobile has no effect).
+
+**It is a screen lock. It encrypts nothing**, and short codes can be guessed from a copy of the file. If the library cannot
+load, the answer is "no passcode", never a lock nobody can open. `n0ir clear-passcode` empties the file, over SSH or from DFU.
+Shared-cache edits need a restart: before one, the running system kept the old code.

@@ -92,6 +92,10 @@ MEDIATOOLBOX = "System/Library/Frameworks/MediaToolbox.framework"
 CAMERA_PLISTS = ("AVCaptureSession.plist", "CameraRollValidator.plist", "CameraSetup.plist",
                  "MediaValidator.plist", "PassthroughTrimValidator.plist")
 KEYWRAP_LIB = "usr/lib/n0ir_keywrap.dylib"
+PASSCODE_LIB = "usr/lib/n0ir_passcode.dylib"
+PASSCODE_TOOL = "usr/libexec/n0ir_passcoded"
+PASSCODE_JOB = "System/Library/LaunchDaemons/com.n0ir.passcoded.plist"
+PASSCODE_FILE = "db/n0ir_passcode"      # below /private/var; an empty file means no passcode
 SECURITYD_JOB = "System/Library/LaunchDaemons/com.apple.securityd.plist"
 # Stock files that are left out, as in Skeuse:
 REMOVED = (
@@ -331,7 +335,7 @@ def build_tree(rootfs: str, out: str, *, helpers: str, ios10: str | None = None,
         done += _add_motion(out, os.path.join(ios10, "usr/standalone/firmware/oscar"), helpers)
     else:
         console.warn("no iOS 10.2.1 root: touch, Wi-Fi, Bluetooth, the cameras and rotation will not work")
-    done += _add_video(out, helpers) + _add_cpu_speed(out, helpers)
+    done += _add_video(out, helpers) + _add_cpu_speed(out, helpers) + _add_passcode(out, helpers)
     if keychain:
         done += _add_keychain(rootfs, out, helpers)
     if gpu:
@@ -513,6 +517,16 @@ def _add_cpu_speed(out: str, helpers: str | None) -> list[str]:
     return [CPU_SPEED_TOOL, CPU_SPEED_JOB]
 
 
+def _add_passcode(out: str, helpers: str | None) -> list[str]:
+    """The service and library that the shared-cache edits for MobileKeyBag call (see tools/n0ir_passcoded.c)."""
+    _write(out, PASSCODE_LIB, _helper(helpers, os.path.basename(PASSCODE_LIB)), 0o755)
+    _write(out, PASSCODE_TOOL, _helper(helpers, os.path.basename(PASSCODE_TOOL)), 0o755)
+    job = {"Label": "com.n0ir.passcoded", "ProgramArguments": ["/" + PASSCODE_TOOL], "RunAtLoad": True, "KeepAlive": True,
+           "MachServices": {"com.n0ir.passcoded": True}}
+    _write(out, PASSCODE_JOB, plistlib.dumps(job, fmt=plistlib.FMT_BINARY))
+    return [PASSCODE_LIB, PASSCODE_TOOL, PASSCODE_JOB]
+
+
 def _add_keychain(rootfs: str, out: str, helpers: str | None) -> list[str]:
     path = os.path.join(helpers or "", os.path.basename(KEYWRAP_LIB))
     if not os.path.isfile(path):
@@ -647,6 +661,9 @@ class Live:
             f"[ ! -f {dst} ] || [ -e {dst}.stock ] || cp -p {dst} {dst}.stock; ")
         self.run(f"{keep}"
                  f"chmod {mode:o} {dst}.n0ir-new{owner} && mv {dst}.n0ir-new {dst}")
+
+    def clear_passcode(self) -> None:
+        self.run(f"rm -f /private/var/{PASSCODE_FILE} && killall {os.path.basename(PASSCODE_TOOL)}")
 
     # The shared cache is 244 MB and in use, so it is edited in place.
     def cache_state(self) -> dict[str, list[tuple[ByteEdit, bytes]]]:

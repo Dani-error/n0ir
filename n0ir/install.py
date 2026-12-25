@@ -16,6 +16,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import tarfile
 import time
 from dataclasses import dataclass
 
@@ -349,6 +350,35 @@ def install(opt: Options, *, erase: bool = False) -> None:
     console.info("Enter DFU once more to start it. From now on, starting the iPod is always: DFU, then `n0ir boot`.")
     dfu.guide()
     boot_ios6()
+
+
+def clear_passcode() -> None:
+    """Remove a forgotten iOS 6 passcode from DFU; everything else stays."""
+    if not ready(INSTALLER):
+        raise N0irError("the installer is not built yet; run `n0ir prepare` first")
+    link, _ = start_installer()
+    dev, folder, _, _ = VOLUMES[1]
+    try:
+        link.screen(-1, "Clearing the passcode", "Nothing is erased")
+        link.run("/sbin/fsck_hfs", "-fy", f"/dev/r{dev}")       # the iPod was probably not shut down
+        link.ask("mount", dev, folder)
+        empty = tarfile.TarInfo("./" + ios6.PASSCODE_FILE)
+        empty.mode = 0o600
+        try:
+            link.untar(folder, len(empty.tobuf()), lambda out: _tar(out, empty))
+            link.ask("sync")
+        finally:
+            link.ask("umount", folder)
+        link.screen(100, "Passcode cleared", "Now enter DFU to start iOS 6", "Hold Home and Power")
+    finally:
+        link.close()
+    console.ok("The passcode is gone. Enter DFU and run `n0ir boot`.")
+
+
+def _tar(out, *what: tarfile.TarInfo) -> None:
+    with tarfile.open(fileobj=out, mode="w|", format=tarfile.GNU_FORMAT) as tar:
+        for ti in what:
+            tar.addfile(ti)
 
 
 def try_installer(opt: Options) -> None:

@@ -252,6 +252,17 @@ class TestInstall(Trees):
         self.assertLessEqual({e[0] for e in self.state["log"]}, {"hello", "blocks", "read", "screen"})
 
     @quiet
+    def test_clearing_the_passcode_touches_only_that_file(self):
+        link = self.link()
+        with mock.patch.object(install, "ready", return_value=True), \
+                mock.patch.object(install, "start_installer", return_value=(link, link.hello())):
+            install.clear_passcode()
+        self.assertEqual(list(self.state["files"].values()), [["./db/n0ir_passcode"]])
+        self.assertFalse({"write"} & {e[0] for e in self.state["log"]})
+        self.assertFalse([e for e in self.state["log"] if e[0] == "run" and "newfs" in e[1]])
+        self.assertFalse(self.state["mounted"])
+
+    @quiet
     def test_erasing_needs_the_word(self):
         with mock.patch.object(install.sys.stdin, "isatty", return_value=True, create=True):
             for typed, stops in (("y", True), ("", True), ("erase", False)):
