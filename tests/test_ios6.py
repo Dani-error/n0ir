@@ -202,7 +202,8 @@ class TestBuildTree(Tmp):
 
     def test_nothing_needs_a_shell(self):
         """Stock iOS 6 has none, so a script would not start on a fresh install."""
-        self.file("gpu/" + ios6.GPU_MARKER, b"gl")
+        for rel in ios6.GPU_NEEDS:
+            self.file("gpu/" + rel, b"gl")
         for rel in self.build(gpu=os.path.join(self.dir, "gpu")):
             self.assertNotEqual(self.read("out/" + rel)[:2], b"#!", rel)
 
@@ -218,9 +219,10 @@ class TestBuildTree(Tmp):
     def test_gpu_overlay_is_merged_and_checked(self):
         with self.assertRaises(N0irError):
             self.build(gpu=os.path.join(self.dir, "root"))
-        self.file("gpu/" + ios6.GPU_MARKER, b"gl")
-        self.assertIn(ios6.GPU_MARKER, self.build(gpu=os.path.join(self.dir, "gpu")))
-        self.assertEqual(self.read("out/" + ios6.GPU_MARKER), b"gl")
+        for rel in ios6.GPU_NEEDS:
+            self.file("gpu/" + rel, b"gl")
+        self.assertIn(ios6.GPU_NEEDS[0], self.build(gpu=os.path.join(self.dir, "gpu")))
+        self.assertEqual(self.read("out/" + ios6.GPU_NEEDS[0]), b"gl")
 
 
     def test_wifi_files_and_jobs(self):

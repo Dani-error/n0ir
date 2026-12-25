@@ -977,5 +977,14 @@ working iPod turned up what the recipe had been missing:
 - `installd` and `lsd` on that iPod are wrappers left from debugging; a new install keeps Apple's.
 
 The kernel, iBSS, device tree and logo built this way are byte-identical to the ones in use. All 53,579 files and
-folders of an install were streamed once and read back in order. **Not yet done on hardware:** starting the
-installer, its screen, rescanning the new partitions without a restart, and a full install.
+folders of an install were streamed once and read back in order. 
+
+First run on the iPod (Dec 25): the installer started, read the colour and storage, formatted both volumes, copied
+everything, and iOS 6 booted. The iPod already had iOS 6-style partitions, so **converting an iPod that still has
+iOS 12's APFS layout, and rescanning the new partitions without a restart, are untested.**
+
+That fresh system drew in software: the GL test got no context and no error. `libGFXShar10` finds the GL engine with
+`CFBundleGetBundleWithIdentifier("com.apple.opengles")`, and `build_overlay.py` had left out the `Info.plist` of
+`OpenGLE1.framework`; the old iPod had a copy put there by hand. The comparison had listed it as an extra file, and it
+was overlooked. The overlay now writes it (and the driver's and `IOAccelerat10`'s), and `GPU_NEEDS` makes the build
+stop when a GPU file is missing. With the file in place the test passes on the iPod, shaders included.

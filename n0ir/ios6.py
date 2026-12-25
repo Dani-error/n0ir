@@ -123,7 +123,16 @@ UseDNS no
 SSHD_JOB = {"Label": "com.openssh.sshd", "ProgramArguments": ["/usr/sbin/sshd", "-i"], "SessionCreate": True,
             "Sockets": {"Listeners": {"SockServiceName": "ssh"}}, "inetdCompatibility": {"Wait": False},
             "StandardErrorPath": "/dev/null"}
-GPU_MARKER = "usr/lib/n0irgl/OpenGLES.framework/OpenGLES"
+GPU_NEEDS = (
+    "usr/lib/n0irgl/OpenGLES.framework/OpenGLES",
+    "usr/lib/libn0irGPUCompat.dylib",
+    "System/Library/Frameworks/OpenGLE1.framework/Info.plist",          # without it: no GL context, no message
+    "System/Library/Frameworks/OpenGLE1.framework/GLEngin1.bundle/GLEngin1",
+    "System/Library/Extensions/AGXGLDriver.bundle/AGXGLDriver",
+    "System/Library/LaunchDaemons/com.n0ir.agxcompilerd.plist",
+    "private/var/n0ir64/usr/lib/dyld",
+    "private/var/n0ir64/usr/libexec/agx_compilerd",
+)
 BIG = 64 << 20               # compared by size only: reading one back takes minutes
 
 
@@ -540,8 +549,9 @@ def _add_wifi(rootfs: str, out: str, wifi: str, helpers: str | None) -> list[str
 
 
 def _add_gpu(gpu: str, out: str) -> list[str]:
-    if not os.path.isfile(os.path.join(gpu, GPU_MARKER)):
-        raise N0irError(f"{gpu} has no /{GPU_MARKER}; make it with tools/a8gpu/build_overlay.py")
+    for rel in GPU_NEEDS:
+        if not os.path.isfile(os.path.join(gpu, rel)):
+            raise N0irError(f"{gpu} has no /{rel}; make it with tools/a8gpu/build_overlay.py")
     added = []
     for base, _dirs, names in os.walk(gpu):
         for n in names:

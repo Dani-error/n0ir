@@ -8,7 +8,7 @@ usage: build_overlay.py <mounted iOS 10.2.1 (14D27) iPod7,1 root filesystem> <he
 The helpers directory is the output of tools/build_ios6_helpers.sh. Needs Xcode. The
 output holds Apple files: keep it under work/, never commit it.
 """
-import os, shutil, subprocess, sys
+import os, plistlib, shutil, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CACHES = "System/Library/Caches/com.apple.dyld"
@@ -41,6 +41,16 @@ def main():
     put(f"{out}/shim/libn0irGPUCompat.dylib", out, "usr/lib/libn0irGPUCompat.dylib")
     put(f"{out}/shim/agx_compilerd", out, f"{ARM64}/usr/libexec/agx_compilerd")
     shutil.rmtree(f"{out}/shim")
+    # libGFXShar10 looks for the framework by its identifier to find the GL engine inside it. Without
+    # this file there is no error, just no GL context.
+    for src, dst in (("Frameworks/OpenGLES.framework", "Frameworks/OpenGLE1.framework"),
+                     ("Extensions/AGXGLDriver.bundle", "Extensions/AGXGLDriver.bundle"),
+                     ("PrivateFrameworks/IOAccelerator.framework", "PrivateFrameworks/IOAccelerat10.framework")):
+        with open(f"{root}/System/Library/{src}/Info.plist", "rb") as f:
+            info = plistlib.load(f)
+        info["CFBundleExecutable"] = os.path.splitext(os.path.basename(dst))[0]
+        with open(f"{out}/System/Library/{dst}/Info.plist", "wb") as f:
+            plistlib.dump(info, f)
     # The arm64 side: iOS 10's dyld, shared cache and shader compiler, run in a chroot.
     # The kernel is patched to prefer 32-bit code in a file that holds both, so dyld goes in as arm64 only.
     os.makedirs(f"{out}/{ARM64}/usr/lib", exist_ok=True)

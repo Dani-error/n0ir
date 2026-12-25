@@ -14,8 +14,8 @@ n0ir ssh -c "dmesg"
 renames it over the old one, because iOS remembers code signatures per file, and ends by flushing to
 storage: entering DFU right after a plain copy has lost changes.
 
-Logs are in `/var/mobile/Library/Logs`: `ui.log` (which drawing was picked and why), `bb.log`,
-`sb.log` and `sb.crash` (with debug on), `h6isp.log`, `h264enc.log`, `h264dec.log`.
+Logs are in `/var/mobile/Library/Logs`: `bb.log` (which drawing was picked and why), `ui_gltest` (the
+GPU test), `sb.log` and `sb.crash` (with debug on), `h6isp.log`, `h264enc.log`, `h264dec.log`.
 
 Never delete `/var/Keychains/n0ir_keywrap.key`, and never ask the AES driver for key `0x7d2`: that
 one crashes the iPod.
