@@ -1,6 +1,8 @@
-# Builds the computer's tools on Linux and runs the tests there. Nothing here downloads Apple's files.
+# Builds the computer's tools on Linux and runs the tests there.
+# "Run workflow", or [full build] in a commit message, also downloads the firmware from Apple, prepares iOS 6 and prints
+# checksums, to compare with a Mac's. Only the checksums are kept.
 name: linux
-on: [push, pull_request]
+on: [push, pull_request, workflow_dispatch]
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -22,3 +24,28 @@ jobs:
           printf '::error::%s\n' "$(grep -v '^\.*$' tests.log | tail -c 3500 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
           exit 1
         shell: bash
+
+  full:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[full build]')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+          fetch-depth: 0
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y clang make xxd libusb-1.0-0-dev libssl-dev usbmuxd irecovery libusbmuxd-tools libimobiledevice-utils openssh-client
+      - run: python3 -m venv .venv && .venv/bin/pip install -e .
+      - run: .venv/bin/n0ir prepare --keychain --jailbreak --no-ssh --yes 2>&1 | tee prepare.log
+        shell: bash
+      - run: .venv/bin/python tools/host/checksums.py checksums.txt | tee sums.txt
+        shell: bash
+      - if: always()
+        run: |
+          show() { printf '::notice title=%s::%s\n' "$1" "$(tail -c 3500 "$1" | tr '\r' '\n' | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"; }
+          df -h . ; [ -f sums.txt ] && show sums.txt || show prepare.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: checksums
+          path: checksums.txt

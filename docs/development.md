@@ -59,6 +59,9 @@ The file holds a fingerprint of the sources. If they do not match, Linux refuses
 Both use `sign.py` to sign the GPU libraries and `hfs.py` to put the installer in the ramdisk. `N0IR_PORTABLE=1` takes the Linux way on a
 Mac. Everything it makes should be identical to the normal build.
 
+`tools/host/checksums.py list.txt`, after `n0ir prepare --jailbreak`, prints checksums of all of it. To compare with real Linux, run the
+`linux` workflow on GitHub by hand, or put `[full build]` in a commit message. Use the same `--keychain` and `--ssh` choices on both sides.
+
 Linux's usbmuxd hides an iPod that does not say what it is, so the installer answers its question on port 62078.
 
 ## Rules
