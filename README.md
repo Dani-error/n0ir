@@ -52,8 +52,6 @@ What does not:
   tweak that brings it back; n0ir does not include one.
 - **Other Apple services that no longer answer iOS 6.** n0ir does not imitate them.
 
-Installing has been tested on an iPod touch 6G running iOS 12 and on one that already had iOS 6.
-
 ## Security
 
 This is an old system with its protections reduced. Do not keep anything important on it.
