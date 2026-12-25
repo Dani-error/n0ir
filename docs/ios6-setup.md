@@ -38,7 +38,7 @@ Output goes to `work/ios6_adapted`:
 |---|---|
 | shared cache (112 edits), `dyld` (3), `lockdownd` (1) | 16 KB pages, iOS 10 kernel ABI, IOSurface lock size, activation |
 | 107 plug-ins (`n0ir/data/ios6_realign16k.txt`) | `__LINKEDIT` moved to a 16 KB boundary; without it they kill the service that loads them (audio, mDNSResponder, ...) |
-| `N102AP.plist` | SpringBoard needs a capability file for this model |
+| `N102AP.plist` | SpringBoard needs a capability file for this model; made from the iPhone 5's, without its phone features, so iOS 6 behaves as on an iPod touch |
 | `com.apple.backboardd.plist`, `/usr/libexec/n0ir_ui` | tests the GPU at each start, then runs backboardd with GPU or software drawing |
 | GPU overlay | iOS 10 GL stack, arm64 shader compiler (`tools/a8gpu/README.md`) |
 | Wi-Fi firmware, `n0ir_wifiloader` and its job, `CaptiveNetworkSupport` off | the iPhone 5 loader cannot load this chip; hotspot login pages no longer open by themselves |

@@ -26,6 +26,27 @@ def edit(off, old, new):
     return ios6.ByteEdit(off, new, (ios6.digest(old),))
 
 
+IPHONE5_CAPS = {
+    "capabilities": {"device-name": "iPhone", "marketing-name": "iPhone 5", "telephony": True, "sms": True,
+                     "any-telephony": True, "wifi": True, "gas-gauge-battery": True},
+    "iconState": {"buttonBar": ["com.apple.mobilephone", "com.apple.mobilemail"],
+                  "iconLists": [["com.apple.MobileSMS", "com.apple.camera"],
+                                [{"defaultDisplayName": "Utilities",
+                                  "iconLists": [["com.apple.compass", "com.apple.calculator"]]}, "com.apple.nike"]]}}
+
+
+class IpodCapabilities(unittest.TestCase):
+    def test_phone_features_go_and_the_rest_stays(self):
+        pl = plistlib.loads(ios6.ipod_capabilities(plistlib.dumps(IPHONE5_CAPS)))
+        self.assertEqual(pl["capabilities"], {
+            "device-name": "iPod", "marketing-name": "iPod touch", "piezo-clicker": False,
+            "any-telephony": True, "wifi": True, "gas-gauge-battery": True})
+        self.assertEqual(pl["iconState"]["buttonBar"], ["com.apple.MobileSMS", "com.apple.mobilemail"])
+        self.assertEqual(pl["iconState"]["iconLists"], [
+            ["com.apple.mobilephone", "com.apple.camera"],
+            [{"defaultDisplayName": "Utilities", "iconLists": [["com.apple.calculator"]]}]])
+
+
 class Tmp(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
@@ -136,7 +157,7 @@ class TestBuildTree(Tmp):
     def setUp(self):
         super().setUp()
         root, sb = "root/", ios6.SPRINGBOARD
-        self.file(root + sb + "/N41AP.plist", b"caps")
+        self.file(root + sb + "/N41AP.plist", plistlib.dumps(IPHONE5_CAPS))
         self.file(root + ios6.BACKBOARDD_PLIST, plistlib.dumps(
             {"Label": "com.apple.backboardd", "ProgramArguments": ["/usr/libexec/backboardd"]}))
         for rel in ios6.realign_list():

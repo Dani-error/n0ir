@@ -850,3 +850,10 @@ a live signal (level meter moving between -74 and -38 dB). Voice Memos and the h
 jack work too (user-confirmed). Here nothing hung, but a similar change made
 mediaserverd hang and SpringBoard restart in Skeuse until codec calls were patched as well
 (`tools/patch_standalone_r6.py`).
+
+**iPhone features on an iPod.** MobileGestalt already says `iPod7,1`, "iPod touch", and launchd already picks the
+modem-less `CommCenterLite`. "Searching...", Settings > Phone and the FaceTime dialer came only from
+`N102AP.plist`, which was a plain copy of the iPhone 5's `N41AP.plist` (telephony, sms, ...). `ipod_capabilities()`
+now converts it; the result equals the iPod touch 5G's `N78AP.plist` (6.1.3) except for `gas-gauge-battery`, kept
+for the battery percentage. SpringBoard shares the capabilities with every app, so it must restart to apply them.
+Installed on the iPod; not seen on screen yet.

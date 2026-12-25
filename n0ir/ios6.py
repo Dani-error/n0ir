@@ -72,6 +72,15 @@ GPU_MARKER = "usr/lib/n0irgl/OpenGLES.framework/OpenGLES"
 BIG = 64 << 20               # compared by size only: reading one back takes minutes
 
 
+# Capabilities the iPhone 5 has and an iPod touch does not (N41AP.plist against N78AP.plist).
+IPHONE_ONLY = (
+    "3Gvenice", "delay-sleep-for-headset-click", "gps", "hearingaid-audio-equalization",
+    "hearingaid-low-energy-audio", "hearingaid-power-reduction", "hiccough-interval",
+    "location-reminders", "magnetometer", "mms", "personal-hotspot", "proximity-sensor",
+    "ringer-switch", "siri-gesture", "sms", "telephony", "telephony-maximum-generation",
+    "unified-ipod", "video-stills")
+
+
 # ---------------------------------------------------------------- byte edits
 @dataclass(frozen=True)
 class ByteEdit:
@@ -166,6 +175,39 @@ def _write(root: str, rel: str, data: bytes, mode: int = 0o644) -> None:
     os.chmod(path, mode)
 
 
+def ipod_capabilities(iphone5: bytes) -> bytes:
+    """Turn the iPhone 5's capability plist (N41AP) into one for the iPod touch 6G.
+
+    iOS 6 shows or hides phone features by these keys. The result matches the iPod touch 5G's
+    own N78AP.plist (6.1.3), except that gas-gauge-battery stays, for the battery percentage.
+    The panel is the iPhone 5's (640x1136), so everything about the screen fits as it is.
+    """
+    pl = plistlib.loads(iphone5)
+    caps = pl["capabilities"]
+    for key in IPHONE_ONLY:
+        caps.pop(key, None)
+    caps.update({"device-name": "iPod", "marketing-name": "iPod touch", "piezo-clicker": False})
+    # Default home screen: Messages in the dock, FaceTime (MobilePhone's name on an iPod) first
+    # on the page, no Compass or Nike. Only used until the user has a layout of their own.
+    phone, sms = "com.apple.mobilephone", "com.apple.MobileSMS"
+    swap = {phone: sms, sms: phone}
+    icons = pl["iconState"]
+
+    def convert(items: list) -> list:
+        res = []
+        for it in items:
+            if isinstance(it, dict):
+                it = {**it, "iconLists": [convert(page) for page in it["iconLists"]]}
+            elif it in ("com.apple.compass", "com.apple.nike"):
+                continue
+            res.append(it if isinstance(it, dict) else swap.get(it, it))
+        return res
+
+    icons["buttonBar"] = convert(icons["buttonBar"])
+    icons["iconLists"] = [convert(page) for page in icons["iconLists"]]
+    return plistlib.dumps(pl, fmt=plistlib.FMT_BINARY)
+
+
 def build_tree(rootfs: str, out: str, mtprops: str | None = None,
                gpu: str | None = None, wifi: str | None = None,
                helpers: str | None = None, keychain: bool = False,
@@ -200,8 +242,8 @@ def build_tree(rootfs: str, out: str, mtprops: str | None = None,
     plugins = realign_list()
     for rel in plugins:
         _write(out, rel, realign_linkedit_16k(_read(rootfs, rel)), 0o755)
-    # The iPod has the iPhone 5's 640x1136 panel, so its capability plist fits.
-    _write(out, f"{SPRINGBOARD}/N102AP.plist", _read(rootfs, f"{SPRINGBOARD}/N41AP.plist"))
+    _write(out, f"{SPRINGBOARD}/N102AP.plist",
+           ipod_capabilities(_read(rootfs, f"{SPRINGBOARD}/N41AP.plist")))
     pl = plistlib.loads(_read(rootfs, BACKBOARDD_PLIST))
     pl["ProgramArguments"] = ["/" + UI_LAUNCHER]        # picks GPU or software drawing
     _write(out, BACKBOARDD_PLIST, plistlib.dumps(pl, fmt=plistlib.FMT_BINARY))
