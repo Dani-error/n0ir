@@ -35,7 +35,7 @@ Then, on both:
 git clone --recurse-submodules https://github.com/Dani-error/n0ir.git
 cd n0ir
 python3 -m venv .venv && source .venv/bin/activate
-pip install --upgrade pip      # the one that comes with Xcode is too old
+pip install --upgrade pip
 pip install -e .
 n0ir doctor      # lists the tools that are still missing
 n0ir install
