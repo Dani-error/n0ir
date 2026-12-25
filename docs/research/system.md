@@ -96,6 +96,8 @@ salted PBKDF2 hash in `/private/var/db/n0ir_passcode`. Nothing is encrypted with
 - **lockbot** uses `setreuid(501, 0)` instead of `(501, 501)`. Without that, only the first few connections from a Mac work.
 - **installd** takes the processor type from the kernel, which says arm64, and refused every 32-bit app with `IncorrectArchitecture`
   ("MobileInstallation error -1"). It now looks for armv7s and older. An app with a 32-bit and an arm64 part runs the 32-bit one.
+- **Push notifications** need a certificate from a real activation, so they do not work. SpringBoard showed "Connect to iTunes to Use Push
+  Notifications" to the app in front; some games ask again after every OK, without end. The alert is skipped, as iOS does for background apps.
 - **ReportCrash:** the two calls to `stack_snapshot` report failure instead of ending it.
 - **lockdownd** reports the iPod as activated (0x1aeae).
 - **SpringBoard's** `ThrottleInterval` is 1 instead of 5. Something starts it before backboardd is ready, backboardd stops it, and

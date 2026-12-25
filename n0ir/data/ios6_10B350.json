@@ -145,6 +145,13 @@
     { "off": "0x14cc", "new": "0021", "old": [ "95f85ca7e31768f1" ], "note": "setreuid(user, 0): the iOS 10 kernel does not give root back after setreuid(user, user), and every later connection from a computer fails" }
    ]
   },
+  "System/Library/CoreServices/SpringBoard.app/SpringBoard": {
+   "size": 2761072,
+   "edits": [
+    { "off": "0xd2334", "new": "00bf", "old": [ "236c07dc25ad4996" ], "note": "no push certificate: treat the app in front like one in the background, without the 'Connect to iTunes' alert, which came back after every OK" },
+    { "off": "0x29e9ae", "new": "53a3892588992fcda324c65dbe9049f5ca9c1a90", "old": [ "e7f1055190ae79d1" ], "note": "that page's hash in the code signature" }
+   ]
+  },
   "usr/libexec/installd": {
    "size": 488192,
    "edits": [
