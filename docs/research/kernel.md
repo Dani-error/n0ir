@@ -41,7 +41,7 @@ Drivers:
 | Patch | Effect |
 |---|---|
 | `applekeystore_sepless` | answers the keystore requests iOS 6 makes, without the Secure Enclave |
-| `hid_user_access`, `hid_event_format` | iOS 6 may open the buttons and sensors, and gets events in its own layout |
+| `hid_user_access`, `hid_event_format` | iOS 6 may open the buttons and sensors, and gets events in its own layout, without the flag that silences the lock sound |
 | `iomfb_compat`, `iomfb_scanout` | display requests in iOS 6's sizes |
 | `iosurface_smethods`, `iosurface_sendright`, `iosurface_planes`, `iosurface_scaler` | the same for picture buffers |
 | `apple80211_ios6` | the same for Wi-Fi (17 edits and 138 words of added code) |

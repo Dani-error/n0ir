@@ -193,7 +193,7 @@ _CAVE_SLOTS = {
     "iomfb_sel3":      0x520,   # 10 words -> 0x548
     "iomfb_sel9":      0x550,   #  5 words -> 0x564
     "aks_sepless":     0x570,   # 35 words -> 0x5fc (<= 0x600 reserve)
-    "hid_event_format": -0x200, # 59 words -> -0x114; the reserve is full, so this sits below it
+    "hid_event_format": -0x200, # 65 words -> -0xfc; the reserve is full, so this sits below it
     "apple80211_ios6": -0x500,  # 138 words -> -0x2d8
     "iosurface_planes": -0x560, # 16 words -> -0x520
     "iosurface_scaler": -0x6C0, # 73 words -> -0x59c
@@ -1013,13 +1013,16 @@ _HID_SER6_CAVE = [
     0xa9bc7bfd, 0x910003fd, 0xa90153f3, 0xa9025bf5, 0xa90363f7, 0xaa0003f3,
     0xaa0103f4, 0xaa0203f5, 0xf9400a76, 0xb94002d7, 0x910042f8, 0xeb15031f,
     0x54000528, 0xb9000298, 0xb94006c8, 0xb9000688, 0xf9401a68, 0xf9000688,
-    0xf94006c8, 0xf9000a88, 0xf9401e68, 0xf9000e88, 0xd2800209, 0xeb17013f,
+    0x94000029, 0xf9000a88, 0xf9401e68, 0xf9000e88, 0xd2800209, 0xeb17013f,
     0x540000c2, 0x38696aca, 0x9100412b, 0x382b6a8a, 0x91000529, 0x17fffffa,
     0xf9400e60, 0xb4000280, 0xf9400008, 0xf9404508, 0xd63f0100, 0x2a0003f6,
     0x52800017, 0x6b1602ff, 0x540001a2, 0xf9400e60, 0xf9400008, 0xf9408908,
     0x2a1703e1, 0xd63f0100, 0xb40000a0, 0x8b180281, 0xcb1802a2, 0x97ffffd1,
     0x8b000318, 0x110006f7, 0x17fffff3, 0xaa1803e0, 0x14000002, 0xd2800000,
     0xa94363f7, 0xa9425bf5, 0xa94153f3, 0xa8c47bfd, 0xd65f03c0,
+    # Called for the options. iOS 10 sets bit 0 on button events (type 3); iOS 6 takes that on the power button for a
+    # lock without the lock sound. ldr x8,[x22,#8]; ldr w9,[x22,#4]; cmp w9,#3; b.ne ret; and x8,x8,#~1; ret
+    0xf94006c8, 0xb94006c9, 0x71000d3f, 0x54000041, 0x927ff908, 0xd65f03c0,
 ]
 # IOHIDEvent::getLength from `add x20,x8,#0x1c` to `sub x20,x8,#0x1c`, and the
 # whole of IOHIDEvent::readBytes (its tail branch is rewritten, so not matched).
@@ -1033,7 +1036,8 @@ def hid_event_format(kc: KernelCache) -> PatchResult:
 
     iOS 10 queues a 28-byte header and 16-byte event bases; iOS 6 IOKit expects
     16 and 32. Without this, button presses reach backboardd but cannot be parsed.
-    getLength and readBytes must change together.
+    getLength and readBytes must change together. Button events lose option bit 0,
+    without which iOS 6 plays no lock sound (Skeuse has that bug).
     """
     name = "hid_event_format"
     desc = "IOHIDEvent getLength/readBytes: iOS 6 event layout (buttons)"

@@ -6,7 +6,7 @@ instruction patterns the real finders key on — no Apple firmware required."""
 import struct
 import unittest
 
-from n0ir.kernel import KernelPatcher
+from n0ir.kernel import KernelPatcher, patches
 from n0ir.kernel.macho import KernelCache
 from tests import _fixtures as fx
 
@@ -457,6 +457,15 @@ class TestFeaturePatches(unittest.TestCase):
                 + w(0x1A808294, 0xB40000B5, 0xF94002A8)    # HID QueueSize   @ +0xBC
                 + w(0x320003F5, 0x17FFFF92, 0xD0004BA8))   # AMFI inherit    @ +0xC8
         return fx.build_macho([("__TEXT_EXEC", self.EXEC, body)])
+
+    def test_hid_event_options(self):
+        # The button's option word goes through the filter behind the serializer, which ends inside its slot.
+        w = patches._HID_SER6_CAVE
+        at = w.index(0xf9000a88) - 1                            # just before `str x8,[x20,#0x10]`
+        self.assertEqual(w[at] >> 26, 0x25)                     # bl
+        self.assertEqual(w[at + (w[at] & 0x3ffffff):],
+                         [0xf94006c8, 0xb94006c9, 0x71000d3f, 0x54000041, 0x927ff908, 0xd65f03c0])
+        self.assertLessEqual(patches._CAVE_SLOTS["hid_event_format"] + 4 * len(w), 0)
 
     def test_hid_user_access(self):
         from n0ir.kernel.patches import _b
