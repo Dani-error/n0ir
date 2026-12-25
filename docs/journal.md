@@ -988,3 +988,4 @@ That fresh system drew in software: the GL test got no context and no error. `li
 `OpenGLE1.framework`; the old iPod had a copy put there by hand. The comparison had listed it as an extra file, and it
 was overlooked. The overlay now writes it (and the driver's and `IOAccelerat10`'s), and `GPU_NEEDS` makes the build
 stop when a GPU file is missing. With the file in place the test passes on the iPod, shaders included.
+After restarting backboardd, `bb.log` says "GPU drawing" and SpringBoard stays up.
