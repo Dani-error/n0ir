@@ -189,7 +189,7 @@ class TestBuildTree(Tmp):
         self.file(root + ios6.USB_PLIST, plistlib.dumps({"configurations": {"standardMuxOnly": {"x": 1}}}))
         for rel in ios6.realign_list():
             self.file(root + rel, macho32(0x3000))
-        for name in ("n0ir_ui", "n0ir_gltest", "n0ir_passcoded", "n0ir_passcode.dylib"):
+        for name in ("n0ir_ui", "n0ir_gltest", "n0ir_passcoded", "n0ir_passcode.dylib", "n0ir_thermal"):
             self.file("helpers/" + name, b"program")
         self.helpers = os.path.join(self.dir, "helpers")
         patcher = mock.patch.object(ios6, "load_edits", return_value={})
@@ -617,6 +617,27 @@ class TestMisc(unittest.TestCase):
             self.assertTrue(job["RunAtLoad"])
             self.assertNotIn("UserName", job)
             self.assertEqual(job["ProgramArguments"][0], "/usr/libexec/n0ir_clpc")
+
+    def _words(self, code):
+        return KernelCache(build_macho([
+            ("__TEXT_EXEC", 0xFFFFFFF007000000, bytes(0x4000)),
+            ("__PLK_TEXT_EXEC", 0xFFFFFFF006000000, struct.pack("<%dI" % len(code), *code).ljust(0x4000, b"\0"))]))
+
+    def test_thermal_limits_are_out_of_reach(self):
+        """A limit at or below the level we publish locks the screen or closes apps (tools/n0ir_thermal.c)."""
+        with open(os.path.join(os.path.dirname(__file__), "..", "tools", "n0ir_thermal.c")) as f:
+            src = f.read()
+        num = lambda name: int(re.search(rf"#define {name}\s+(\d+)", src)[1])
+        self.assertGreater(num("NEVER"), num("NO_LIGHT"))
+        self.assertIn("== 5 ? NO_LIGHT : NEVER", src)
+        self.assertIn("{1, 2, 3, 4, 5, 6, 7, 9, 8}", src)          # 8 marks the table valid: last
+
+    def test_file_protection_is_accepted_in_one_place(self):
+        words = [0xD503201F, 0xD503201F, 0x94000001, 0x37380040, 0x528005B7, 0x1400007D]   # bl; tbnz w0, #7; mov w23, #ENOTSUP; b
+        r = patches.file_protection_accept(self._words(words))
+        self.assertEqual((r.status, [e.new for e in r.edits]), ("applied", [0x52800017]))
+        self.assertEqual(patches.file_protection_accept(self._words(words * 2)).status, "located")
+        self.assertEqual(patches.file_protection_accept(self._words(words[:2] + words[3:])).status, "not_found")
 
     def test_video_plugins_are_optional(self):
         with tempfile.TemporaryDirectory() as helpers, tempfile.TemporaryDirectory() as out:

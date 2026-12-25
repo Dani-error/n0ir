@@ -1676,6 +1676,31 @@ def iosurface_scaler(kc: KernelCache) -> PatchResult:
                            Edit(table + 0x90 + 0x20, 0x20, 0xFFFFFFFF, "selector 4: any input size")])
 
 
+def file_protection_accept(kc: KernelCache) -> PatchResult:
+    """Stage 3: accept a file protection class on our unencrypted data volume.
+
+    iOS 6 apps ask for one (fcntl F_SETPROTECTIONCLASS, SQLITE_OPEN_FILEPROTECTION_*) and
+    give up when it fails: twitterd aborts, protected Core Data stores do not open. HFS's
+    cp_vnode_setclass refuses them all when the volume is not mounted with protection:
+
+        bl   vfs_flags
+        tbnz w0, #7, protected      ; MNT_CPROTECT
+        mov  w23, #ENOTSUP          -> mov w23, #0
+
+    The class is not stored and nothing gets encrypted, as before.
+    """
+    name = "file_protection_accept"
+    desc = "accept (and ignore) file protection classes on an unencrypted volume"
+    hits = [va for va in _find_word(kc, 0x528005B7)              # mov w23, #0x2d
+            if (_u32_or_none(kc, va - 4) or 0) & 0xFFF8001F == 0x37380000    # tbnz w0, #7
+            and (_u32_or_none(kc, va - 8) or 0) >> 26 == 0x25]               # bl
+    if len(hits) != 1:
+        return PatchResult(name, "located" if hits else "not_found", desc, stage=3,
+                           note=f"{len(hits)} matches")
+    return PatchResult(name, "applied", desc, anchor_va=hits[0], stage=3,
+                       edits=[Edit(hits[0], 0x528005B7, 0x52800017, "ENOTSUP -> 0")])
+
+
 # Order matters only for display. Stage 3 entries are gated out of the default
 # apply() by KernelPatcher.apply(max_stage=...); scan() always reports them.
 ALL_PATCHES = (amfi_get_out_of_my_way, cs_enforcement_disable, root_mount_rw,
@@ -1689,7 +1714,8 @@ ALL_PATCHES = (amfi_get_out_of_my_way, cs_enforcement_disable, root_mount_rw,
                iokit_mig_props_xml, apple0_exec_path, iosurface_smethods,
                iomfb_compat, applekeystore_sepless, iomfb_scanout,
                sandbox_seatbelt, chroot_shared_region, iosurface_sendright,
-               apple80211_ios6, iosurface_planes, iosurface_scaler)
+               apple80211_ios6, iosurface_planes, iosurface_scaler,
+               file_protection_accept)
 
 
 def scan(kc: KernelCache) -> list[PatchResult]:

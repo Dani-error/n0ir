@@ -897,6 +897,8 @@ static void post_note(H6Stream *st, CFStringRef *name) {
  * Caller holds isp_lock. The next StreamStart opens it again. */
 static void isp_close_locked(H6Device *dev) {
     if (!dev->isp_opened || !dev->conn) return;
+    H6Stream *rear = dev->streams[0] ? (H6Stream *)p_CMBaseObjectGetDerivedStorage(dev->streams[0]) : NULL;
+    if (rear && rear->torch_level > 0.0f) led_set_locked(rear, 0);
     if (dev->isp_powered) {
         kern_return_t kr = p_IOConnectCallScalarMethod(dev->conn, 11, NULL, 0, NULL, NULL);
         h6log("[h6isp] sel 11 (ISP_PowerOffCamera): kr=0x%08x\n", (uint32_t)kr);
@@ -2299,16 +2301,23 @@ static OSStatus h6_stream_set_property(CMBaseObjectRef obj, CFStringRef key, CFT
         float level = 0;
         if (!value || p_CFGetTypeID(value) != p_CFNumberGetTypeID() || !p_CFNumberGetValue(value, 12, &level))
             return kFigBaseObjectError_InvalidParameter;
+        int err = 0;
         pthread_mutex_lock(&st->lock);
         st->torch_level = level > 0 ? level : 0;
-        if (st->running && !st->flash_wait) {
-            pthread_mutex_lock(&st->dev->isp_lock);
-            led_set_locked(st, st->torch_level);
-            pthread_mutex_unlock(&st->dev->isp_lock);
+        if (!st->flash_wait) {
+            /* Flashlight apps never start the stream: power the ISP for the LED alone, and off again after it. */
+            H6Device *dev = st->dev;
+            pthread_mutex_lock(&dev->isp_lock);
+            if (!st->running && st->torch_level > 0
+                && (isp_ensure_powered_locked(dev) || isp_ensure_setfile_locked(st))) err = -1;
+            if (!err && dev->isp_opened) err = led_set_locked(st, st->torch_level) ? -1 : 0;
+            if (err) st->torch_level = 0;
+            if (!st->torch_level && dev->active_stream_count == 0) isp_close_locked(dev);
+            pthread_mutex_unlock(&dev->isp_lock);
         }
         pthread_mutex_unlock(&st->lock);
-        h6log("[h6isp] Stream[%u] SetProperty(%s) = %d%%\n", st->channel, kname, (int)(level * 100));
-        return 0;
+        h6log("[h6isp] Stream[%u] SetProperty(%s) = %d%% err=%d\n", st->channel, kname, (int)(level * 100), err);
+        return err;
     }
 
     if (key_eq(key, p_kFigCaptureStreamProperty_ColorRange)) {

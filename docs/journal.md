@@ -1173,3 +1173,18 @@ a 32-bit library. securityd keeps its own variable (n0ir_keywrap) and gets no tw
 Theme "Flat For iOS": its lock screen looks wrong because of its own images (screenshot matches them; keypad 639x536 for 640x432, knob
 142x94 for 120x94). "Black and White" has its icons in `IconBundles`, which WinterBoard 0.9.3919 does not read; the package
 com.codethemed.iconbundles does, but the theme does not depend on it.
+
+## Ten tweaks at once, and two gaps they showed (Dec 25)
+
+RocketBootstrap, AppList, libhide, SBUtils, WeeLoader, IconSupport, libstatusbar, Flipswitch, Activator and Action Menu install,
+convert and load. `activator listeners` answers 182 actions and `switch list` 13 switches.
+
+- **`twitterd` crashed once a second.** Its Core Data store asks for a file protection class; HFS's `cp_vnode_setclass` answers
+  ENOTSUP (45) on our unencrypted volume, so SQLite returns CANTOPEN and `twitterd` aborts. Any app with a protected database
+  would fail alike. New kernel patch `file_protection_accept`: one word, ENOTSUP -> 0.
+- **Activator's flashlight said "on" and stayed dark.** `setTorchMode:` without a session makes Celestial set TorchLevel on a
+  stream that never starts. It first caps the level by `OSThermalNotificationCurrentLevel()`, which is -1 until the thermal table
+  is marked ready (state 11), so the level became 0 without an error. `n0ir_thermal` publishes the battery's temperature, and
+  `H6ISP.mediacapture` now powers the ISP for the LED alone.
+- **Mistake on the way:** the states 1 to 9 are thresholds, not levels. Published as 0, they made SpringBoard show the
+  temperature warning (level 0 >= limit 0), and could have made it close busy apps. They are 100 now, 10 for "no light".

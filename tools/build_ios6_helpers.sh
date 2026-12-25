@@ -47,6 +47,9 @@ exe n0ir_battery
 xcrun --sdk iphoneos clang -target armv7-apple-ios6.0 -marm -Os -fno-stack-protector -D_FORTIFY_SOURCE=0 -Wall -c n0ir_ui.c -o "$OBJ/ui.o"
 "${LD[@]}" -e _main -o "$OUT/n0ir_ui" "$OBJ/ui.o" ios6_libSystem.tbd
 codesign -f -s - "$OUT/n0ir_ui"
+xcrun --sdk iphoneos clang -target armv7-apple-ios6.0 -marm -Os -fno-stack-protector -D_FORTIFY_SOURCE=0 -Wall -c n0ir_thermal.c -o "$OBJ/th.o"
+"${LD[@]}" -e _main -o "$OUT/n0ir_thermal" "$OBJ/th.o" ios6_libSystem.tbd
+codesign -f -s - "$OUT/n0ir_thermal"
 xcrun --sdk iphoneos clang -target armv7-apple-ios6.0 -marm -Os -fno-stack-protector -D_FORTIFY_SOURCE=0 -Wall -c n0ir_passcoded.c -o "$OBJ/pcd.o"
 "${LD[@]}" -e _main -o "$OUT/n0ir_passcoded" "$OBJ/pcd.o" ios6_libSystem.tbd
 codesign -f -s - "$OUT/n0ir_passcoded"

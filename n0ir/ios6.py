@@ -44,6 +44,8 @@ MOTION_JOB = "System/Library/LaunchDaemons/com.n0ir.oscar.plist"
 # The file the iPod7,1 driver asks for, despite its name.
 MOTION_FIRMWARE = "usr/standalone/firmware/oscar/coremotion-oscar2-iphone7.image"
 CPU_SPEED_JOB = "System/Library/LaunchDaemons/com.n0ir.clpc.plist"
+THERMAL_TOOL = "usr/libexec/n0ir_thermal"
+THERMAL_JOB = "System/Library/LaunchDaemons/com.n0ir.thermal.plist"
 SPRINGBOARD_PLIST = "System/Library/LaunchDaemons/com.apple.SpringBoard.plist"
 MTPROPS = "usr/share/firmware/multitouch/N102.mtprops"
 SPRINGBOARD = "System/Library/CoreServices/SpringBoard.app"
@@ -343,7 +345,8 @@ def build_tree(rootfs: str, out: str, *, helpers: str, ios10: str | None = None,
         done += _add_motion(out, os.path.join(ios10, "usr/standalone/firmware/oscar"), helpers)
     else:
         console.warn("no iOS 10.2.1 root: touch, Wi-Fi, Bluetooth, the cameras and rotation will not work")
-    done += _add_video(out, helpers) + _add_cpu_speed(out, helpers) + _add_passcode(out, helpers)
+    done += _add_video(out, helpers) + _add_cpu_speed(out, helpers) + _add_thermal(out, helpers) \
+        + _add_passcode(out, helpers)
     if keychain:
         done += _add_keychain(rootfs, out, helpers)
     if gpu:
@@ -523,6 +526,14 @@ def _add_cpu_speed(out: str, helpers: str | None) -> list[str]:
            "ProgramArguments": ["/" + CPU_SPEED_TOOL, "UIRunningThresholdFPS", "65536000"]}
     _write(out, CPU_SPEED_JOB, plistlib.dumps(job, fmt=plistlib.FMT_BINARY))
     return [CPU_SPEED_TOOL, CPU_SPEED_JOB]
+
+
+def _add_thermal(out: str, helpers: str | None) -> list[str]:
+    """Publish the iPod's temperature: without a level iOS 6 never lights the camera LED as a torch (tools/n0ir_thermal.c)."""
+    _write(out, THERMAL_TOOL, _helper(helpers, os.path.basename(THERMAL_TOOL)), 0o755)
+    job = {"Label": "com.n0ir.thermal", "ProgramArguments": ["/" + THERMAL_TOOL], "RunAtLoad": True, "KeepAlive": True}
+    _write(out, THERMAL_JOB, plistlib.dumps(job, fmt=plistlib.FMT_BINARY))
+    return [THERMAL_TOOL, THERMAL_JOB]
 
 
 def _add_passcode(out: str, helpers: str | None) -> list[str]:

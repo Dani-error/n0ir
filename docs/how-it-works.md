@@ -25,6 +25,8 @@ Below is what stood between the two. Details and evidence are in [journal.md](jo
 | GPU | iOS 6 has no A8 driver, and the shader compiler is 64-bit | iOS 10's GL stack inside iOS 6, and the compiler as a separate arm64 program (`tools/a8gpu`) |
 | GPU start | a broken GPU stack would mean no screen at all | `n0ir_ui` tests it at each start and falls back to software drawing |
 | Speed | the kernel waits for hints only newer apps give and keeps the CPU slow while the screen moves | `n0ir_clpc` turns that mode off |
+| Torch | iOS 6 keeps the light off until something reports the temperature, and flashlight apps never start the camera | `n0ir_thermal` reports the battery's temperature; the camera plug-in lights the LED on its own |
+| Protected files | the data volume is not encrypted, so the kernel refuses the protection classes apps ask for | the request is accepted; nothing is encrypted |
 | USB | iOS 6 has no settings for this model, so USB never starts | an entry copied from the plain one |
 | Wi-Fi, Bluetooth, touch, motion | iOS 6 lacks these chips' firmware | taken from iOS 10.2.1, loaded by our or Apple's loader |
 | Sound | unknown model, so only the speaker is offered | the iPod touch 5G entry made to match |
