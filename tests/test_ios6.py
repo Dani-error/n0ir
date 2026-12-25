@@ -419,6 +419,27 @@ class TestMisc(unittest.TestCase):
         self.assertNotIn("-restore", images.ios6_boot_args().split())
         self.assertIn("-restore", images.installer_boot_args().split())
 
+    def test_booting_without_tweaks_only_adds_a_word(self):
+        with open(os.path.join(os.path.dirname(images.__file__), "../tools/n0ir_tweaks.c")) as f:
+            self.assertIn(f'#define NO_TWEAKS "{images.NO_TWEAKS}"', f.read())
+
+        def tool(name, args, **_kw):
+            if name == "iBoot64Patcher":
+                calls.append(args[3])
+                with open(args[1], "wb") as f:
+                    f.write(b"code\0" + args[3].encode() + b"\0more")
+            else:
+                shutil.copy(args[1], args[3])
+        for verbose in (False, True):
+            calls, normal = [], images.ios6_boot_args(verbose=verbose)
+            with tempfile.TemporaryDirectory() as tmp, mock.patch.object(images.toolchain, "run", tool):
+                for name in ("iBEC.dec", "iBEC.img4", "iBEC.patched"):
+                    with open(os.path.join(tmp, name), "wb") as f:
+                        f.write(b"\1\2" + normal.encode() + b"\0rest")
+                out = images.ibec_without_tweaks(tmp)
+                self.assertEqual(images.ibec_without_tweaks(tmp), out)
+                self.assertEqual(calls, [f"{normal} {images.NO_TWEAKS}"], "made once")
+
     def _kernel(self, words):
         code = struct.pack("<%dI" % len(words), *words)
         return KernelCache(build_macho([("__TEXT_EXEC", 0xFFFFFFF006000000, code)]))

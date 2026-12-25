@@ -199,10 +199,15 @@ def ready(name: str = BOOT) -> bool:
 
 
 # ---------------------------------------------------------------- on the iPod
-def boot_ios6() -> None:
+def boot_ios6(*, tweaks: bool = True) -> None:
+    """`tweaks` False: this start only, nothing installed through Cydia is loaded into iOS 6 or its apps."""
     if not ready():
         raise N0irError("nothing to boot yet; run `n0ir install` first")
-    boot.boot_images(boot.BootImages.from_dir(path(BOOT)))
+    chain = boot.BootImages.from_dir(path(BOOT))
+    if not tweaks:
+        chain.ibec = images.ibec_without_tweaks(path(BOOT))
+        console.info("Tweaks stay off until the next `n0ir boot`. Remove the one that causes trouble in Cydia.")
+    boot.boot_images(chain)
 
 
 def start_installer() -> tuple[agent.Installer, agent.Hello]:

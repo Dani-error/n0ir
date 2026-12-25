@@ -244,6 +244,14 @@ class TestInstall(Trees):
         self.assertEqual([e[0] for e in self.state["log"]], ["hello"])
 
     @quiet
+    def test_boot_sends_the_other_ibec_only_without_tweaks(self):
+        for tweaks in (True, False):
+            with mock.patch.object(install, "ready", return_value=True), mock.patch.object(install.boot, "boot_images") as sent, \
+                    mock.patch.object(install.images, "ibec_without_tweaks", return_value="other"):
+                install.boot_ios6(tweaks=tweaks)
+            self.assertEqual(sent.call_args[0][0].ibec == "other", not tweaks)
+
+    @quiet
     def test_test_mode_writes_nothing(self):
         link = self.link()
         with mock.patch.object(install, "ready", return_value=True), mock.patch.object(install.time, "sleep"), \

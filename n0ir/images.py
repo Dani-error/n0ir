@@ -10,6 +10,7 @@ signature does not matter, but iBoot still wants to see a ticket. All of it is m
 from __future__ import annotations
 
 import os
+import re
 
 from . import apticket, console, firmware, keys, toolchain
 from .boot import BootImages
@@ -17,6 +18,7 @@ from .errors import N0irError
 from .targets import Target
 
 _COMMON = "debug=0x2014e wdt=-1 amfi_get_out_of_my_way=1 cs_enforcement_disable=1"
+NO_TWEAKS = "n0ir_no_tweaks=1"          # read on the iPod by tools/n0ir_tweaks.c
 
 
 def ios6_boot_args(*, verbose: bool = False) -> str:
@@ -98,6 +100,27 @@ class Preparer:
             kernelcache=self._kernel(max_stage))
         images.validate()
         return images
+
+
+def ibec_without_tweaks(folder: str) -> str:
+    """The prepared iBEC once more, with the same boot-args and the word that keeps tweaks off."""
+    def at(name: str) -> str:
+        return os.path.join(folder, name)
+    stock, out = at("iBEC.img4"), at("iBEC.no-tweaks.img4")
+    if os.path.isfile(out) and os.path.getmtime(out) >= os.path.getmtime(stock):
+        return out
+    with open(at("iBEC.patched"), "rb") as f:
+        args = re.search(rb"(?:-v )?" + re.escape(_COMMON.encode()) + rb"[ -~]*", f.read())
+    if not args:
+        raise N0irError("the prepared iBEC has no boot-args; run `n0ir prepare` again")
+    wanted, patched = f"{args[0].decode().strip()} {NO_TWEAKS}", at("iBEC.no-tweaks.patched")
+    toolchain.run("iBoot64Patcher", [at("iBEC.dec"), patched, "-b", wanted], timeout=60)
+    with open(patched, "rb") as f:
+        if wanted.encode() + b"\0" not in f.read():
+            raise N0irError("iBoot64Patcher did not take the boot-args")
+    toolchain.run("img4", ["-i", patched, "-o", out + ".new", "-M", at("IM4M"), "-A", "-T", "ibec"], timeout=300)
+    os.replace(out + ".new", out)
+    return out
 
 
 # ---------------------------------------------------------------- helpers

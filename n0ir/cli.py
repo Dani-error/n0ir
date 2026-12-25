@@ -49,8 +49,8 @@ def cmd_prepare(args) -> int:
     return 0
 
 
-def cmd_boot(_args) -> int:
-    install.boot_ios6()
+def cmd_boot(args) -> int:
+    install.boot_ios6(tweaks=not args.no_tweaks)
     return 0
 
 
@@ -229,7 +229,9 @@ def build_parser() -> argparse.ArgumentParser:
     building(c)
     c.add_argument("--erase", action="store_true", help="do not ask before erasing the iPod")
     c.add_argument("--test", action="store_true", help="only start the installer and show its screen; changes nothing")
-    add("boot", cmd_boot, "start the installed iOS 6 (from DFU)")
+    c = add("boot", cmd_boot, "start the installed iOS 6 (from DFU)")
+    c.add_argument("--no-tweaks", action="store_true",
+                   help="with the jailbreak: load no tweaks this time, to remove one that breaks iOS 6")
     building(add("prepare", cmd_prepare, "download and build everything, without an iPod"))
     add("clear-passcode", cmd_clear_passcode, "remove a forgotten iOS 6 passcode; erases nothing")
     add("info", cmd_info, "show the connected iPod")
