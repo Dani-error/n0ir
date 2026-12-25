@@ -1132,7 +1132,7 @@ to this setup is unknown; do not try. Since the same day blocked: `softwareupdat
 `n0ir install` asks (default no, remembered); `--jailbreak`/`--no-jailbreak` answer. A fresh install gets it in the same copy as iOS 6
 (`jailbreak.offline`), including the record `--remove` needs. Compared with the iPod where it was added over SSH: the same 1,094 new and
 27 replaced entries. `n0ir jailbreak` works over SSH, or through the installer from DFU, which can now read a file back (`cat`) so that
-settings are added to and not replaced. Both offline ways are tested with a pretend iPod only.
+settings are added to and not replaced. The fresh install was then done on the iPod, see below; adding it from DFU is tested with a pretend iPod only.
 
 Cydia report with `dead10cc`: iOS closes an app that goes to the background holding a system file. Opening another app by force while
 Cydia loads does that; not a fault of the jailbreak.
@@ -1141,3 +1141,12 @@ Cydia loads does that; not a fault of the jailbreak.
 Cydia hashes `/etc/notify.conf` before and after (0x37c98-0x37d38, armv6) and sets its finish action to 4, reboot, when it changed. When
 it cannot open the file it goes on, so the build changes that path in Cydia to one that does not exist. The package's own request
 (WinterBoard: respring) then counts. A package that itself says `finish:reboot` still gets the reboot button.
+
+### Fresh install with the jailbreak (Dec 25)
+
+`n0ir install --erase` on the iPod: 54,415 + 266 files, both volumes check out, iOS 6 started with Cydia, GPU drawing, no update services,
+`dpkg --verify` clean but for a file iOS writes. WinterBoard installed from Cydia afterwards: the interface restarted, no reboot. So
+installing inside Cydia works. A normal DFU boot with tweaks works, too (checked before the erase).
+
+Found by it: `n0ir ios6 check` and everything else that flushes failed over SSH with exit 127, because a fresh install has no
+`/var/root/n0ir_poke`. `Live` now copies the helpers over when they are missing.

@@ -684,6 +684,7 @@ class Live:
 
     # The shared cache is 244 MB and in use, so it is edited in place.
     def cache_state(self) -> dict[str, list[tuple[ByteEdit, bytes]]]:
+        self.need_helpers()
         _, edits = load_edits()[CACHE]
         spans = " ".join(f"{e.off:x}:{len(e.new):x}" for e in edits)
         lines = self.run(f"/var/root/n0ir_poke -r /{CACHE} {spans}").split()
@@ -711,6 +712,11 @@ class Live:
             with open(path, "rb") as f:
                 self.push(f"private/var/root/{name}", f.read(), 0o755)
 
+    def need_helpers(self) -> None:
+        """A fresh install does not have them: they are only for work over SSH."""
+        if self._runner("[ -x /var/root/n0ir_poke ]", b"")[0]:
+            self.push_helpers()
+
     def not_executable(self) -> set[str]:
         """Programs of the tree that the iPod has without their run permission (or not at all)."""
         progs = [r for r in self.tree_files() if os.stat(os.path.join(self.tree, r)).st_mode & 0o100]
@@ -722,6 +728,7 @@ class Live:
 
     def flush(self) -> None:
         """Write everything to storage: the DFU reset that usually follows would lose the last changes."""
+        self.need_helpers()
         self.run("/var/root/n0ir_poke -s")
 
     def sync(self, *, write: bool) -> int:

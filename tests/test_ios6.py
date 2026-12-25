@@ -129,10 +129,14 @@ class Device:
         self.files = files
         self.no_exec, self.flushed = set(), False
 
+    fresh = False           # installed a moment ago: no helper programs yet
+
     def __call__(self, cmd, stdin):
         m = re.match(r"cat (\S+)(?: 2>/dev/null)?$", cmd)
         if m:
             return (0, self.files[m[1]]) if m[1] in self.files else (1, b"")
+        if cmd == "[ -x /var/root/n0ir_poke ]":
+            return int(self.fresh and "/private/var/root/n0ir_poke" not in self.files), b""
         m = re.match(r"mkdir -p \S+ && cat > (\S+)$", cmd)
         if m:
             self.files[m[1]] = stdin
@@ -354,6 +358,13 @@ class TestLive(Tmp):
         before = dict(dev.files)
         self.assertEqual(live.sync(write=False), 3)
         self.assertEqual(dev.files, before)
+
+    def test_a_fresh_install_gets_the_helpers_first(self):
+        dev, live = self.live(b"..xx......" + b"M" * 70 + b"." * 20)
+        dev.fresh = True
+        live.flush()
+        self.assertTrue(dev.flushed)
+        self.assertIn("/private/var/root/n0ir_poke", dev.files)
 
     def test_apply_then_check_is_clean(self):
         dev, live = self.live(b"..AA......" + b"L" * 70 + b"." * 20)
