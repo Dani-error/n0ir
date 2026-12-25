@@ -100,6 +100,8 @@ salted PBKDF2 hash in `/private/var/db/n0ir_passcode`. Nothing is encrypted with
   Notifications" to the app in front; some games ask again after every OK, without end. The alert is skipped, as iOS does for background apps.
 - **New apps without an icon**: "app registered" can reach SpringBoard before notifyd has passed on that the app list changed. SpringBoard
   then reads its old copy, logs `No path in dictionary` and shows no icon until a respring. The lookup now waits 250 ms first.
+- **Deleting an app** froze the screen. After a tap on the X, SpringBoard asks `librariand` whether the app has documents in iCloud and
+  waits without a limit on its main thread. No answer comes, so it now goes straight to the usual question.
 - **lsd** runs as mobile and saves the apps' identifiers in `/private/var/db/lsd`. An install now sets the owners of Apple's image
   there too; with root as the owner nothing was saved.
 - **ReportCrash:** the two calls to `stack_snapshot` report failure instead of ending it.

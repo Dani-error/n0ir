@@ -503,11 +503,13 @@ class TestMisc(unittest.TestCase):
         edits = ios6.load_edits()
         (e,) = edits["usr/libexec/lockbot"][1]
         self.assertEqual((e.new.hex(), e.state(bytes.fromhex("2146"))), ("0021", "todo"))      # mov r1, r4 -> movs r1, #0
-        alert = edits["System/Library/CoreServices/SpringBoard.app/SpringBoard"][1][2]         # beq -> nop
+        alert = edits["System/Library/CoreServices/SpringBoard.app/SpringBoard"][1][3]         # beq -> nop
         self.assertEqual((alert.new.hex(), alert.state(bytes.fromhex("1bd0"))), ("00bf", "todo"))
-        wait, call = edits["System/Library/CoreServices/SpringBoard.app/SpringBoard"][1][:2]   # a new app's icon
+        wait, call = edits["System/Library/CoreServices/SpringBoard.app/SpringBoard"][1][:3:2] # a new app's icon
         self.assertEqual((wait.off, call.new.hex(), wait.state(bytes(24)), call.state(bytes.fromhex("4bf182e9"))),
                          (0x2720, "3bf7fdfd", "todo", "todo"))
+        cloud = edits["System/Library/CoreServices/SpringBoard.app/SpringBoard"][1][1]         # bl -> r0 = 0, "no documents"
+        self.assertEqual((cloud.new.hex(), cloud.state(bytes.fromhex("69f708ff"))), ("00200020", "todo"))
         (e,) = edits["usr/libexec/installd"][1]                                                # cputype 12, subtype 11 (armv7s)
         self.assertEqual((e.new.hex(), e.state(bytes.fromhex("2998002120f07f402990"))), ("0c2028900b2029900021", "todo"))
         crash = edits["System/Library/CoreServices/ReportCrash"][1]

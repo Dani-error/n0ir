@@ -149,9 +149,11 @@
    "size": 2761072,
    "edits": [
     { "off": "0x2720", "new": "13b500200221fa226ff03c0c80dfdde900010ff27aeb1cbd", "old": [ "9d908ecfb6b256de" ], "note": "wait 250 ms (thread_switch), then ask for the app list" },
+    { "off": "0xb9d54", "new": "00200020", "old": [ "13a4fa92451924a8" ], "note": "delete an app without first asking iCloud whether it has documents there: nothing answers, and the main thread waited for it without a limit" },
     { "off": "0xc6b22", "new": "3bf7fdfd", "old": [ "66771770e3ccc0f4" ], "note": "the lookup after an install or delete goes through that wait: 'app registered' can arrive before notifyd has passed on that the list changed; SpringBoard then read its old copy, and the new app had no icon until a respring" },
     { "off": "0xd2334", "new": "00bf", "old": [ "236c07dc25ad4996" ], "note": "no push certificate: treat the app in front like one in the background, without the 'Connect to iTunes' alert, which came back after every OK" },
     { "off": "0x29d96e", "new": "df93d25f4e116a0f4648a9a2be5152e11974b2a5", "old": [ "bf87203f531e6114" ], "note": "that page's hash in the code signature" },
+    { "off": "0x29e7ba", "new": "c3cb96fadf4c6f9b6208af77cd6ed102be0a5efc", "old": [ "afa864de2464c7a2" ], "note": "that page's hash in the code signature" },
     { "off": "0x29e8be", "new": "0bce0b9a3a1c3be810a112ed5993776ea8bf3c0e", "old": [ "a812b4911c7e2386" ], "note": "that page's hash in the code signature" },
     { "off": "0x29e9ae", "new": "53a3892588992fcda324c65dbe9049f5ca9c1a90", "old": [ "e7f1055190ae79d1" ], "note": "that page's hash in the code signature" }
    ]
