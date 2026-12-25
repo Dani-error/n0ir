@@ -124,6 +124,15 @@ class TestTweakfix(unittest.TestCase):
         data = library(0x4000, b"\0TMPDIR\0%s/x\0/tmp\0")
         self.assertEqual(self.convert("CydiaSubstrate", data), library(0x4000, b"\0N0TDIR\0%s/x\0/n0t\0"))
 
+    def test_substrate_hooks_in_memory(self):
+        """Its version check lets it use a file for every hook from Darwin 15 on; files made the start 17 s longer."""
+        names, check = b"\0TMPDIR\0%s/x\0/tmp\0", bytes.fromhex("0f2838bf0124")
+        got = self.convert("CydiaSubstrate", library(0x4000, names + check))
+        self.assertEqual(got, library(0x4000, b"\0N0TDIR\0%s/x\0/n0t\0" + b"\xff" + check[1:]))
+        self.assertEqual(self.convert("CydiaSubstrate", got), got)
+        half = library(0x4000, b"\0N0TDIR\0%s/x\0/n0t\0" + check)        # converted before this edit existed
+        self.assertEqual(self.convert("CydiaSubstrate", half), got)
+
     def test_the_64_bit_part_of_a_program_is_hidden(self):
         def label(data, cpu):
             return data[:28] + struct.pack(">I", cpu) + data[32:]

@@ -1232,3 +1232,20 @@ and apsd without a crash. Open:
 - **ReportCrash** died with SIGSYS: `stack_snapshot` (system call 365) is gone from the iOS 10 kernel. Its two calls now report
   failure, which it handles. A simulated report is saved and the service ends with status 0.
 - **Disk name:** the system volume is called `n0ir_Root` (new installs: `newfs_hfs -v`; the live one: `setattrlist`).
+
+### Slow start: tweak hooks stood in line for the disk (Dec 25)
+
+A start with the jailbreak took 25 to 37 s until the home screen's program ran, with a black screen after the logo. Measured with a
+recorder that logged CPU load, CPU speed and the time to create and delete one file, four times a second:
+
+- For about 17 s the CPU was idle (7 %) at full speed while every program crawled. One small file took 5 ms on `/var` and
+  300 to 640 ms on `/`.
+- **Cause:** `CydiaSubstrate` reads `kern.osrelease`. Below Darwin 15 it hooks a function by changing memory; from 15 on it writes
+  a library, loads it and deletes it, for every hook. Our kernel says 16. TLS Fix hooks in almost every service, so dozens
+  of them did that at once in `/n0t`.
+- **Fix:** `n0ir_tweakfix` changes that check (armv7 part, 0x12d62, `cmp r0,#15` -> `#255`). The old way works on this kernel: own
+  code and shared cache functions, as root and mobile. 30 programs with 12 tweaks starting at once: 24 s before, 5.5 s after.
+- Not the cause: HFS also trims all free space at every mount while it holds the bitmap lock. A kernel patch that skips that
+  changed nothing and was taken out again.
+- `n0ir_tweaks` also remembers which bundles are loaded. Substrate asks for every one a filter names, and CoreFoundation looks
+  at all images on disk again for each that is missing.

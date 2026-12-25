@@ -7,8 +7,10 @@
  * Cydia Substrate refuses libraries with ANY segment off a 16 KB boundary. In SubstrateLoader.dylib that check is
  * narrowed to __LINKEDIT, so a library that was not converted yet is skipped and cannot crash the program loading it.
  *
- * It also writes a library to TMPDIR, or /tmp, and loads it. This kernel maps no code from the data partition, so
- * CydiaSubstrate is pointed at /n0t instead.
+ * From Darwin 15 on it also hooks a function by writing a library to TMPDIR, or /tmp, and loading it; before that, as on a
+ * real iOS 6, it changes the memory. Our kernel says 16 but allows the old way, so CydiaSubstrate is told that every version
+ * is old. With the files, all services hooking at once while the iPod starts stood in line for the disk for 17 seconds.
+ * In case a version of it writes files anyway: this kernel maps no code from the data partition, so they go to /n0t.
  *
  * A program with a 32-bit and an arm64 part is killed: the kernel picks arm64, and iOS 6 has nothing to load it with.
  * The arm64 part is relabelled as an unknown processor, which the kernel skips.
@@ -122,6 +124,9 @@ static int thin(u8 *s, u32 size, int which) {
             if (r < 0) return -2;
             if (r) change[changes++].len = n[i];
         }
+        /* cmp r0,#15; it lo; movlo r4,#1  ->  cmp r0,#255. Only the armv7 part, which iOS 6 loads, has it in this form. */
+        static const u8 fifteen[] = { 0x0f,0x28,0x38,0xbf,0x01,0x24 }, any[] = { 0xff,0x28,0x38,0xbf,0x01,0x24 };
+        if (swap(s, code, codesize, fifteen, any, sizeof any, &change[changes].at) == 1) change[changes++].len = sizeof any;
     }
     if (!changes || !sig) return changes;
     if (sigsize < 12) return -1;

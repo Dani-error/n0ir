@@ -8,6 +8,8 @@
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <mach-o/dyld.h>
+#include <mach-o/loader.h>
+#include <mach-o/nlist.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -55,6 +57,93 @@ static int wanted(const char *program) {
     return found;
 }
 
+/* Substrate asks CoreFoundation for every bundle that a tweak's filter names. For one that is not loaded, CoreFoundation
+ * looks at all few hundred loaded images on disk again, each time: seconds in SpringBoard and lsd while the iPod starts.
+ * After the first such miss we know every loaded bundle, and only look at images that were loaded since. */
+typedef const void *Ref;
+static struct {
+    Ref (*find)(Ref), (*all)(void), (*identifier)(Ref), (*url)(Ref, const uint8_t *, long, unsigned char), (*create)(Ref, Ref);
+    long (*count)(Ref);
+    Ref (*at)(Ref, long), (*set)(Ref, long, const void *);
+    void (*add)(Ref, Ref), (*release)(Ref);
+    unsigned char (*has)(Ref, Ref);
+} cf;
+static Ref known;
+static uint32_t seen;
+
+static void remember(Ref bundle) {
+    Ref id = bundle ? cf.identifier(bundle) : 0;
+    if (id) cf.add(known, id);
+}
+
+static Ref find_bundle(Ref id) {
+    uint32_t n = _dyld_image_count();
+    if (!id) return 0;
+    if (!known) {
+        Ref bundle = cf.find(id), list = bundle ? 0 : cf.all();
+        if (!list) return bundle;
+        known = cf.set(0, 0, dlsym(RTLD_DEFAULT, "kCFTypeSetCallBacks"));
+        for (long i = 0, c = cf.count(list); i < c; i++) remember(cf.at(list, i));
+        seen = n;
+        return 0;
+    }
+    for (; seen < n; seen++) {
+        const char *image = _dyld_get_image_name(seen), *end = 0;
+        static const char *kinds[] = { ".framework/", ".bundle/", ".app/" };
+        for (int k = 0; image && !end && k < 3; k++) if ((end = strstr(image, kinds[k]))) end += strlen(kinds[k]) - 1;
+        Ref url = end ? cf.url(0, (const uint8_t *)image, end - image, 1) : 0;
+        if (!url) continue;
+        remember(cf.create(0, url));                /* kept, as CoreFoundation itself keeps them */
+        cf.release(url);
+    }
+    seen = n;
+    return cf.has(known, id) ? cf.find(id) : 0;
+}
+
+/* Called for every image after its symbols are bound and before its code runs: gives Substrate's loader our search. */
+static void loaded(const struct mach_header *mh, intptr_t slide) {
+    const char *end = "/SubstrateLoader.dylib";
+    const struct load_command *lc = (const void *)(mh + 1);
+    const struct symtab_command *st = 0;
+    const struct dysymtab_command *dt = 0;
+    Dl_info at;
+    const char *name = dladdr(mh, &at) ? at.dli_fname : 0;
+    uintptr_t link = 0;
+    if (!name || strlen(name) < strlen(end) || strcmp(name + strlen(name) - strlen(end), end)) return;
+    for (uint32_t i = 0; i < mh->ncmds; i++, lc = (const void *)((const char *)lc + lc->cmdsize)) {
+        const struct segment_command *g = (const void *)lc;
+        if (lc->cmd == LC_SYMTAB) st = (const void *)lc;
+        if (lc->cmd == LC_DYSYMTAB) dt = (const void *)lc;
+        if (lc->cmd == LC_SEGMENT && !strcmp(g->segname, "__LINKEDIT")) link = g->vmaddr + slide - g->fileoff;
+    }
+    if (!st || !dt || !link) return;
+    struct { void *to; const char *symbol; } need[] = {
+        { &cf.find, "CFBundleGetBundleWithIdentifier" }, { &cf.all, "CFBundleGetAllBundles" }, { &cf.identifier, "CFBundleGetIdentifier" },
+        { &cf.url, "CFURLCreateFromFileSystemRepresentation" }, { &cf.create, "CFBundleCreate" }, { &cf.count, "CFArrayGetCount" },
+        { &cf.at, "CFArrayGetValueAtIndex" }, { &cf.set, "CFSetCreateMutable" }, { &cf.add, "CFSetAddValue" },
+        { &cf.has, "CFSetContainsValue" }, { &cf.release, "CFRelease" } };
+    for (unsigned i = 0; i < sizeof need / sizeof *need; i++)
+        if (!(*(void **)need[i].to = dlsym(RTLD_DEFAULT, need[i].symbol))) return;
+    const struct nlist *symbols = (const void *)(link + st->symoff);
+    const uint32_t *indirect = (const void *)(link + dt->indirectsymoff);
+    lc = (const void *)(mh + 1);
+    for (uint32_t i = 0; i < mh->ncmds; i++, lc = (const void *)((const char *)lc + lc->cmdsize)) {
+        const struct segment_command *g = (const void *)lc;
+        const struct section *s = (const void *)(g + 1);
+        if (lc->cmd != LC_SEGMENT || strcmp(g->segname, "__DATA")) continue;
+        for (uint32_t k = 0; k < g->nsects; k++, s++) {
+            unsigned type = s->flags & SECTION_TYPE;
+            if (type != S_LAZY_SYMBOL_POINTERS && type != S_NON_LAZY_SYMBOL_POINTERS) continue;
+            for (uint32_t j = 0; j < s->size / 4; j++) {
+                uint32_t which = indirect[s->reserved1 + j];
+                if (which >= st->nsyms) continue;           /* local or absolute */
+                if (!strcmp((const char *)link + st->stroff + symbols[which].n_un.n_strx, "_CFBundleGetBundleWithIdentifier"))
+                    ((void **)(s->addr + slide))[j] = (void *)find_bundle;
+            }
+        }
+    }
+}
+
 __attribute__((constructor)) static void start(void) {
     static const char substrate[] = "/Library/MobileSubstrate/MobileSubstrate.dylib";
     char args[1024], path[1024] = "";
@@ -74,5 +163,7 @@ __attribute__((constructor)) static void start(void) {
         unsetenv("DYLD_INSERT_LIBRARIES");
         return;
     }
-    if (!off && !access(substrate, F_OK)) dlopen(substrate, RTLD_LAZY);
+    if (off || access(substrate, F_OK)) return;
+    _dyld_register_func_for_add_image(loaded);
+    dlopen(substrate, RTLD_LAZY);
 }
