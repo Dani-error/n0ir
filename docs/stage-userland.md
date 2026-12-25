@@ -858,3 +858,9 @@ now converts it; the result equals the iPod touch 5G's `N78AP.plist` (6.1.3) exc
 for the battery percentage. SpringBoard shares the capabilities with every app, so it must restart to apply them.
 Applied on the iPod: SpringBoard is stable and hands out "iPod" with no telephony or sms. The user confirmed it
 looks like an iPod on screen.
+
+**Weather closed at launch.** `Sandbox: hook..execve() killing com.apple.weather ... failure in upcall to
+containermanagerd when a container is required`. Two byte edits rename the entitlement and fix its hash in the
+signature; the binary then starts (same idea as Skeuse's re-sign). `WebViewService` has the same entitlement and
+is left alone on purpose: it shows web pages, so its sandbox matters, and views that need it will not open.
+Yahoo's weather service is gone, so do not expect forecasts without a replacement source (Skeuse: `skeuse_weather.c`).
