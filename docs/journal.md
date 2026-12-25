@@ -1188,3 +1188,14 @@ convert and load. `activator listeners` answers 182 actions and `switch list` 13
   `H6ISP.mediacapture` now powers the ISP for the LED alone.
 - **Mistake on the way:** the states 1 to 9 are thresholds, not levels. Published as 0, they made SpringBoard show the
   temperature warning (level 0 >= limit 0), and could have made it close busy apps. They are 100 now, 10 for "no light".
+
+**Black screen after a boot (2026-12-25).** The first DFU boot with the ten tweaks left the backlight on and the screen black.
+Stack samples showed a circle: SpringBoard's main thread asks `com.apple.MobileInternetSharing` (misd) for its state; misd
+enables `com.apple.ftp-proxy-embedded` at its start, and ServiceManagement resolves that job's `localhost` through
+mDNSResponder; mDNSResponder waits for wifid; wifid asks misd. Restarting wifid released it on the spot. It is a matter of
+timing: four forced restarts of the three did not reproduce it, so it could have hit any boot. With mDNSResponder stopped, `getaddrinfo("localhost")`
+hangs and `getaddrinfo("127.0.0.1")` answers, so n0ir now writes the address into that job.
+
+**The light again.** After the same boot every thermal state but the first read 16, the "ready" one too (it must be 11), so the
+torch level was 0 again. What wrote 16 is not known. `n0ir_thermal` now reads its states back and starts afresh if they are
+wrong; breaking the marker by hand was repaired within seconds. Turned on through Flipswitch, the camera chip accepts LEDOn at 100 %.

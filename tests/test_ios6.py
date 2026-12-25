@@ -187,6 +187,7 @@ class TestBuildTree(Tmp):
         self.file(root + ios6.BACKBOARDD_PLIST, plistlib.dumps(
             {"Label": "com.apple.backboardd", "ProgramArguments": ["/usr/libexec/backboardd"]}))
         self.file(root + ios6.USB_PLIST, plistlib.dumps({"configurations": {"standardMuxOnly": {"x": 1}}}))
+        self.file(root + ios6.FTP_PROXY_JOB, plistlib.dumps({"Sockets": {"Listeners": {"SockNodeName": "localhost"}}}))
         for rel in ios6.realign_list():
             self.file(root + rel, macho32(0x3000))
         for name in ("n0ir_ui", "n0ir_gltest", "n0ir_passcoded", "n0ir_passcode.dylib", "n0ir_thermal"):
@@ -631,6 +632,15 @@ class TestMisc(unittest.TestCase):
         self.assertGreater(num("NEVER"), num("NO_LIGHT"))
         self.assertIn("== 5 ? NO_LIGHT : NEVER", src)
         self.assertIn("{1, 2, 3, 4, 5, 6, 7, 9, 8}", src)          # 8 marks the table valid: last
+
+        self.assertEqual(num("READY"), 11)
+        self.assertIn("LevelForBehavior(10) != READY", src)        # read back, or one bad boot turns the light off for good
+
+    def test_hotspot_service_needs_no_name_lookup(self):
+        """Looking up "localhost" waits for mDNSResponder, which can wait for wifid and that for the hotspot service."""
+        stock = {"Label": "x", "Sockets": {"Listeners": {"SockNodeName": "localhost", "SockServiceName": "8021"}}}
+        job = plistlib.loads(ios6.ftp_proxy_job(plistlib.dumps(stock)))
+        self.assertEqual(job["Sockets"]["Listeners"], {"SockNodeName": "127.0.0.1", "SockServiceName": "8021"})
 
     def test_file_protection_is_accepted_in_one_place(self):
         words = [0xD503201F, 0xD503201F, 0x94000001, 0x37380040, 0x528005B7, 0x1400007D]   # bl; tbnz w0, #7; mov w23, #ENOTSUP; b

@@ -44,6 +44,7 @@ MOTION_JOB = "System/Library/LaunchDaemons/com.n0ir.oscar.plist"
 # The file the iPod7,1 driver asks for, despite its name.
 MOTION_FIRMWARE = "usr/standalone/firmware/oscar/coremotion-oscar2-iphone7.image"
 CPU_SPEED_JOB = "System/Library/LaunchDaemons/com.n0ir.clpc.plist"
+FTP_PROXY_JOB = "System/Library/LaunchDaemons/com.apple.ftp-proxy-embedded.plist"
 THERMAL_TOOL = "usr/libexec/n0ir_thermal"
 THERMAL_JOB = "System/Library/LaunchDaemons/com.n0ir.thermal.plist"
 SPRINGBOARD_PLIST = "System/Library/LaunchDaemons/com.apple.SpringBoard.plist"
@@ -333,9 +334,10 @@ def build_tree(rootfs: str, out: str, *, helpers: str, ios10: str | None = None,
     _write(out, BACKBOARDD_PLIST, plistlib.dumps(pl, fmt=plistlib.FMT_BINARY))
     _write(out, UI_LAUNCHER, _helper(helpers, os.path.basename(UI_LAUNCHER)), 0o755)
     _write(out, USB_PLIST, usb_settings(_read(rootfs, USB_PLIST)))
+    _write(out, FTP_PROXY_JOB, ftp_proxy_job(_read(rootfs, FTP_PROXY_JOB)))
     _write(out, FSTAB, FSTAB_DATA)
     _write(out, SETUP_PREFS, plistlib.dumps(SETUP_DONE, fmt=plistlib.FMT_BINARY))
-    done += [f"{SPRINGBOARD}/N102AP.plist", BACKBOARDD_PLIST, UI_LAUNCHER, USB_PLIST, FSTAB, SETUP_PREFS]
+    done += [f"{SPRINGBOARD}/N102AP.plist", BACKBOARDD_PLIST, UI_LAUNCHER, USB_PLIST, FTP_PROXY_JOB, FSTAB, SETUP_PREFS]
     if ios10:
         _write(out, MTPROPS, touch_settings(_read(ios10, MTPROPS)))
         done.append(MTPROPS)
@@ -367,6 +369,18 @@ def usb_settings(stock: bytes) -> bytes:
     """
     pl = plistlib.loads(stock)
     pl["configurations"][USB_CONFIG] = pl["configurations"]["standardMuxOnly"]
+    return plistlib.dumps(pl, fmt=plistlib.FMT_BINARY)
+
+
+def ftp_proxy_job(stock: bytes) -> bytes:
+    """The FTP proxy's job, listening on 127.0.0.1 instead of "localhost".
+
+    The hotspot service (misd) loads this job as it starts and looks the name up through mDNSResponder. That one waits
+    for wifid, and wifid for misd: when the three start at the same moment none goes on, and SpringBoard,
+    which asks misd before its first frame, leaves the screen black. An address needs no lookup.
+    """
+    pl = plistlib.loads(stock)
+    pl["Sockets"]["Listeners"]["SockNodeName"] = "127.0.0.1"
     return plistlib.dumps(pl, fmt=plistlib.FMT_BINARY)
 
 
