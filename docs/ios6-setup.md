@@ -24,6 +24,7 @@ python3 -m n0ir prepare --ios6 --quiet --root disk0s2 --ipsw <10.2.1.ipsw> --im4
 
 ```bash
 tools/build_ios6_helpers.sh
+tools/build_ios6_x264.sh <x264-stable.tar.bz2>      # video recording; optional
 python3 tools/a8gpu/build_overlay.py <mounted 10.2.1> work/ios6_helpers work/ios6_gpu
 python3 -m n0ir ios6 build --rootfs <mounted 6.1.4> --mtprops N102.mtprops \
     --wifi C-4345__s-B1 --gpu work/ios6_gpu --keychain \
