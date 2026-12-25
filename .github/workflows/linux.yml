@@ -5,7 +5,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           submodules: recursive
           fetch-depth: 0
@@ -15,4 +15,10 @@ jobs:
       - run: python3 -m venv .venv && .venv/bin/pip install -e .
       - run: tools/host/build.sh work/tools
       - run: .venv/bin/n0ir doctor
-      - run: .venv/bin/python -m unittest
+      - name: tests
+        run: |
+          .venv/bin/python -m unittest 2>&1 | tee tests.log && exit
+          # Show what failed on the run's page, too.
+          printf '::error::%s\n' "$(grep -v '^\.*$' tests.log | tail -c 3500 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          exit 1
+        shell: bash
