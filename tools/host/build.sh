@@ -13,7 +13,7 @@ trap 'rm -rf "$TMP"' EXIT
 cp -R "$VENDOR"/{gaster,img4lib,iBoot64Patcher,libgeneral,libinsn,libpatchfinder} "$TMP"
 cd "$TMP"
 
-quiet() { "$@" > log 2>&1 || { grep -iE "error|undefined|referenced from|^  " log | head -30; exit 1; }; }
+quiet() { "$@" > log 2>&1 || { grep -iE 'error|undefined|referenced from|^  "' log | head -30; exit 1; }; }
 
 if [ "$(uname)" = Darwin ] && [ -z "${N0IR_PORTABLE:-}" ]; then
     cxx=(xcrun clang++ -mmacosx-version-min=11.0)
@@ -24,6 +24,9 @@ if [ "$(uname)" = Darwin ] && [ -z "${N0IR_PORTABLE:-}" ]; then
 else
     cxx=(clang++ -pthread)
     quiet make -C gaster libusb CC=clang
+    # OpenSSL 4 no longer has this call. Every version since 1.1 cleans up by itself.
+    sed '/ERR_remove_state(0);/d' img4lib/libvfs/vfs_img4.c > vfs_img4.c
+    mv vfs_img4.c img4lib/libvfs/vfs_img4.c
     quiet make -C img4lib/lzfse CC=clang
     quiet make -C img4lib CC=clang LD=clang img4
     quiet clang -Os -Wall -Wno-deprecated-declarations -DN0IR_OPENSSL -o tweakfix_host "$TOOLS/tweaks/n0ir_tweakfix.c" -lcrypto
