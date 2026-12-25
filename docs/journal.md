@@ -1201,3 +1201,5 @@ torch level was 0 again. What wrote 16 is not known. `n0ir_thermal` now reads it
 wrong; breaking the marker by hand was repaired within seconds. Turned on through Flipswitch, the camera chip accepts LEDOn at 100 %. It
 stayed dark all the same (user), while the light in a video worked: iOS 10's plug-in calls `ISP_EnableSensorPower(ch, 1, 1)` before
 `EnableTorch` when no stream runs, and `(ch, 0, 0)` after `DisableTorch`. Ours does now.
+
+User-confirmed: the light works in video and from Activator.
