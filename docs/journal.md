@@ -1215,3 +1215,4 @@ restarted itself once (pid 194, its neighbours are 16 to 21) and the table was v
   N10 in both. With only locationd edited a request failed with kCLErrorDomain 0; with both, a position accurate to 65 m came at once.
   gs-loc.apple.com is alive and wants TLS 1.2 with ECDHE, so TLS Fix (installed by the user) has to be loaded in locationd, too.
 WeeLoader itself works: `/Library/WeeLoader/Plugins` is empty, so only the stock widgets show. User-confirmed: Action Menu, Activator, AppStoreFix.
+User-confirmed: Maps (MapsX) and Weather, with the position, work.
