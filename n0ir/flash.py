@@ -29,13 +29,27 @@ class Item:
     owner: tuple[int, int]
 
 
+# the owners in Apple's image that are not root:wheel; a folder's rule covers what is inside it
+OWNERS = {
+    **dict.fromkeys(("Applications", "Library"), (0, 80)),
+    **dict.fromkeys((".file", "Developer", "cores", "etc", "tmp", "var", "System/Library/Caches/com.apple.dyld"), (0, 80)),
+    "Library/LaunchAgents": (0, 0),
+    "private/var/Keychains": (64, 0),
+    "private/var/empty": (0, 3),
+    "private/var/run": (0, 1),
+    "private/var/wireless": (25, 25),
+    **dict.fromkeys(("private/var/mobile", "private/var/ea", "private/var/Managed Preferences/mobile",
+                     "private/var/MobileDevice/ProvisioningProfiles", "private/var/db/lsd", "private/var/logs/mediaserverd",
+                     "private/var/spool/mdt"), (501, 501)),
+}
+
+
 def owner(rel: str) -> tuple[int, int]:
     """(user, group) for a path from /."""
-    if rel == "Applications" or rel.startswith("Applications/"):
-        return 0, 80
-    parts = rel.split("/")
-    if parts[:2] == ["private", "var"] and len(parts) > 2:
-        return {"mobile": (501, 501), "Keychains": (64, 0), "wireless": (25, 25)}.get(parts[2], (0, 0))
+    while rel:
+        if rel in OWNERS:
+            return OWNERS[rel]
+        rel = rel.rpartition("/")[0]
     return 0, 0
 
 

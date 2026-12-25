@@ -98,6 +98,15 @@ class TestFlash(Trees):
         self.assertEqual(system["usr/libexec/ours"].mode, 0o755)
         self.assertEqual((data["mobile/m"].owner, data["Keychains/k"].owner), ((501, 501), (64, 0)))
 
+    def test_owners_follow_the_image(self):
+        """lsd runs as mobile: with its folder owned by root it could not save the apps' identifiers."""
+        for rel, who in (("private/var/db/lsd", (501, 501)), ("private/var/db", (0, 0)), ("private/var/mobile/Library/x", (501, 501)),
+                         ("private/var/mobile2", (0, 0)), ("private/var/run", (0, 1)), ("private/var/empty", (0, 3)),
+                         ("private/var/wireless/Library", (25, 25)), ("Library/Ringtones/a.m4r", (0, 80)),
+                         ("Library/LaunchAgents", (0, 0)), ("System/Library/Caches/com.apple.dyld/x", (0, 80)),
+                         ("System/Library/Caches", (0, 0)), ("usr/bin/x", (0, 0))):
+            self.assertEqual(flash.owner(rel), who, rel)
+
     def test_stream(self):
         out = io.BytesIO()
         flash.write(self.system, out)
