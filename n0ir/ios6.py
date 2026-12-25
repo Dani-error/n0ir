@@ -36,7 +36,8 @@ UI_SCRIPT = os.path.join(_HERE, "n0ir_ui.sh")
 CACHE = "System/Library/Caches/com.apple.dyld/dyld_shared_cache_armv7s"
 BACKBOARDD_PLIST = "System/Library/LaunchDaemons/com.apple.backboardd.plist"
 UI_LAUNCHER = "usr/libexec/n0ir_ui"
-CPU_SPEED_TOOL = "usr/libexec/n0ir_clpc"             # run by the launcher
+CPU_SPEED_TOOL = "usr/libexec/n0ir_clpc"
+CPU_SPEED_JOB = "System/Library/LaunchDaemons/com.n0ir.clpc.plist"
 SPRINGBOARD_PLIST = "System/Library/LaunchDaemons/com.apple.SpringBoard.plist"
 MTPROPS = "usr/share/firmware/multitouch/N102.mtprops"
 SPRINGBOARD = "System/Library/CoreServices/SpringBoard.app"
@@ -289,14 +290,7 @@ def build_tree(rootfs: str, out: str, mtprops: str | None = None,
         done += _add_camera(rootfs, out, camera, helpers)
     else:
         console.warn("no --camera: the cameras need files from a mounted iPod7,1 iOS 10.2.1 root filesystem")
-    done += _add_video(out, helpers)
-    tool = os.path.join(helpers or "", os.path.basename(CPU_SPEED_TOOL))
-    if os.path.isfile(tool):
-        with open(tool, "rb") as f:
-            _write(out, CPU_SPEED_TOOL, f.read(), 0o755)
-        done.append(CPU_SPEED_TOOL)
-    else:
-        console.warn(f"no {tool}: the CPU stays slow while the screen moves (tools/build_ios6_helpers.sh builds it)")
+    done += _add_video(out, helpers) + _add_cpu_speed(out, helpers)
     if keychain:
         done += _add_keychain(rootfs, out, helpers)
     else:
@@ -397,6 +391,21 @@ def _add_video(out: str, helpers: str | None) -> list[str]:
             _write(out, rel, f.read(), 0o755)
         added.append(rel)
     return added
+
+
+def _add_cpu_speed(out: str, helpers: str | None) -> list[str]:
+    """Let the CPU speed follow the load while the screen moves too (see tools/n0ir_clpc.c)."""
+    tool = os.path.join(helpers or "", os.path.basename(CPU_SPEED_TOOL))
+    if not os.path.isfile(tool):
+        console.warn(f"no {tool}: the CPU stays slow while the screen moves (tools/build_ios6_helpers.sh builds it)")
+        return []
+    with open(tool, "rb") as f:
+        _write(out, CPU_SPEED_TOOL, f.read(), 0o755)
+    # A job of its own: it needs root, and the UI launcher runs as mobile.
+    job = {"Label": "com.n0ir.clpc", "RunAtLoad": True,
+           "ProgramArguments": ["/" + CPU_SPEED_TOOL, "UIRunningThresholdFPS", "65536000"]}
+    _write(out, CPU_SPEED_JOB, plistlib.dumps(job, fmt=plistlib.FMT_BINARY))
+    return [CPU_SPEED_TOOL, CPU_SPEED_JOB]
 
 
 def _add_keychain(rootfs: str, out: str, helpers: str | None) -> list[str]:

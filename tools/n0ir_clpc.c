@@ -1,6 +1,6 @@
 /* n0ir_clpc: set integer properties of the A8's CPU speed controller (AppleT7000CLPC). They last until reboot.
  * usage: n0ir_clpc <property> <value> [<property> <value>...]
- * n0ir_ui runs it at boot with UIRunningThresholdFPS 65536000 (1000 fps in 16.16; stock is 1638400, 25 fps): above that
+ * The com.n0ir.clpc job runs it at boot with UIRunningThresholdFPS 65536000 (1000 fps in 16.16; stock is 1638400, 25 fps): above that
  * frame rate the controller follows the frame rate and quality-of-service hints instead of the CPU load. iOS 6 gives no such
  * hints, so the CPU stayed slow whenever the screen moved (video encoding: 49 ms a frame against 16 ms).
  * Build: tools/build_ios6_helpers.sh */

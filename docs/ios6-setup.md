@@ -48,7 +48,7 @@ Output goes to `work/ios6_adapted`:
 | `n0ir_keywrap.dylib` in `securityd` (`--keychain`, opt-in) | the SEP-less keystore cannot wrap keys, so nothing is saved and protected Wi-Fi cannot be joined. **Weaker than stock:** the random key is a file on the iPod (`/var/Keychains/n0ir_keywrap.key`), so reading the whole disk reveals saved passwords; deleting it loses them |
 | `VirtualAudio` plug-in: `N78` entry matches `N102AP` | iOS 6 does not know this model and offers only the speaker: no Bluetooth sound |
 | `H264H2.videoencoder` (x264), `H264H2.videodecoder` (libavcodec) | iOS 6's own drive video blocks the A8 does not have. Recordings are 720p |
-| `n0ir_clpc`, run by `n0ir_ui` | the kernel keeps the CPU slow while the screen moves, for lack of hints iOS 6 cannot give |
+| `n0ir_clpc` and its `com.n0ir.clpc` job | the kernel keeps the CPU slow while the screen moves, for lack of hints iOS 6 cannot give |
 | `Weather`: no `container-required` entitlement | iOS 10's kernel kills it at launch, since iOS 6 has no containermanagerd. It then runs without its sandbox container, like most stock iOS 6 apps |
 | `/etc/bluetool/` firmware and scripts (`--bluetooth`) | iOS 6 has no firmware for this Bluetooth chip, so `BTServer` crashed about every 12 s |
 | `H6ISP.mediacapture`, `H6ISP/`, `MediaToolbox.framework/N102/` (`--camera`) | iOS 6 has no driver plug-in for the A8 camera chip; also its firmware, sensor calibration and capture settings (no HDR or stabilisation) |

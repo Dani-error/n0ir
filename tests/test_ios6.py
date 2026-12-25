@@ -455,6 +455,18 @@ class TestMisc(unittest.TestCase):
         got = plistlib.loads(ios6.capture_settings(plistlib.dumps(src)))["AVCaptureDevices"][0]
         self.assertEqual(got["AVCaptureSessionPresetHigh"], preset(1280, 720, 10))
 
+    def test_cpu_speed_job_runs_as_root_at_boot(self):
+        with tempfile.TemporaryDirectory() as helpers, tempfile.TemporaryDirectory() as out:
+            self.assertEqual(ios6._add_cpu_speed(out, helpers), [])
+            with open(os.path.join(helpers, "n0ir_clpc"), "wb") as f:
+                f.write(b"tool")
+            self.assertEqual(len(ios6._add_cpu_speed(out, helpers)), 2)
+            with open(os.path.join(out, ios6.CPU_SPEED_JOB), "rb") as f:
+                job = plistlib.load(f)
+            self.assertTrue(job["RunAtLoad"])
+            self.assertNotIn("UserName", job)
+            self.assertEqual(job["ProgramArguments"][0], "/usr/libexec/n0ir_clpc")
+
     def test_video_plugins_are_optional(self):
         with tempfile.TemporaryDirectory() as helpers, tempfile.TemporaryDirectory() as out:
             self.assertEqual(ios6._add_video(out, helpers), [])
