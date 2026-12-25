@@ -48,9 +48,11 @@ What does not:
 - **HDR photos and video stabilisation.** The camera plug-in does not have them.
 - **Wi-Fi login pages** do not open by themselves.
 - **Erase All Content and Software Update** are switched off. The first would delete files n0ir needs, the second would download iOS 12.
-- **Apple services that no longer answer iOS 6.** n0ir does not imitate them.
+- **Signing in with an Apple ID.** It fails, because iOS 6 is too old for it. It takes the jailbreak and a tweak that brings it back;
+  n0ir does not include one.
+- **Other Apple services that no longer answer iOS 6.** n0ir does not imitate them.
 
-FaceTime, iMessage and signing in with an Apple ID have not been tried.
+FaceTime and iMessage have not been tried.
 
 Installing has been tested on an iPod touch 6G running iOS 12 and on one that already had iOS 6.
 
