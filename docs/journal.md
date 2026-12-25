@@ -1160,3 +1160,5 @@ Do not ask launchd for `LastExitStatus` instead. `launch_msg` takes over the job
 app ("Unable to create job ... Operation not permitted"). From a child process it learns nothing. With a dup of the descriptor the iPod
 stopped answering during the test (SSH and lockdownd both dead, no panic log; cause not proven), and `n0ir_ui` came back without its
 execute bit. Flush after installing files by hand.
+
+User-confirmed: still smooth after changing WinterBoard themes.
