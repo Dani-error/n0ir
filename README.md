@@ -14,7 +14,7 @@ It is **tethered**. Whenever the iPod has been off, it needs a Mac to start agai
 You need a Mac with Xcode and Python 3.9 or later, an iPod touch 6G on any iOS version, and a USB-A cable. A USB-C hub is fine.
 
 ```bash
-git clone --recurse-submodules <address of this repository>
+git clone --recurse-submodules https://github.com/Dani-error/n0ir.git
 cd n0ir
 python3 -m venv .venv && source .venv/bin/activate
 pip install --upgrade pip      # the one that comes with Xcode is too old
@@ -52,8 +52,7 @@ What does not:
 
 FaceTime, iMessage and signing in with an Apple ID have not been tried.
 
-All testing was done on one iPod, and it already had an iOS 6 partition layout. Repartitioning an iPod that still runs iOS 12 has
-only been tested against a simulated one.
+Installing has been tested on an iPod touch 6G running iOS 12 and on one that already had iOS 6.
 
 ## Security
 
