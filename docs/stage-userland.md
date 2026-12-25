@@ -835,5 +835,13 @@ the iPod. As in Skeuse, the firmware is cut out of iOS 10.2.1's BlueTool: "BCM43
 88139 bytes, matching the Wi-Fi module (vendor `u`). An iPod with a Murata or TDK module needs that maker's build
 (`BT_MODULE` in `n0ir/ios6.py`).
 
-With the files installed SpringBoard logs "power is now on" and BTServer kept running. Pairing and audio
-are not tested. Skeuse also patches BTServer for two AirPods bugs (`skeuse_btfix.c`); not ported.
+With the files installed SpringBoard logs "power is now on" and BTServer kept running. AirPods Max pair and connect
+(user-confirmed), but no sound reaches them yet, see below. Skeuse also patches BTServer for two AirPods bugs (`skeuse_btfix.c`); not ported.
+
+**Audio only ever goes to the speaker.** AVSystemController lists one output (Speaker) and none for recording,
+even with A2DP connected, so the microphone and headphone jack are probably affected too. The likely cause:
+`VirtualAudio.plugin` picks its routing by the start of `hw.model` (`PlatformExpert::GetProductID`), `N102AP` is
+not in the table, and it falls back to "UnknownProduct". Candidate fix, **not run yet**: change the iPod touch 5G
+entry `N78` to `N10` (file offset 0x20d3e2) so its rules apply. Careful: the same kind of change made
+mediaserverd hang and SpringBoard restart in Skeuse until codec calls were patched as well
+(`tools/patch_standalone_r6.py`).
