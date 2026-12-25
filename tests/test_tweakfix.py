@@ -120,6 +120,17 @@ class TestTweakfix(unittest.TestCase):
         os.remove(os.path.join(self.dir, "SubstrateLoader.dylib"))
         self.assertEqual(self.convert("other.dylib", library(0x4000, WAS)), library(0x4000, WAS))
 
+    def test_substrate_writes_its_library_where_it_can_be_loaded(self):
+        data = library(0x4000, b"\0TMPDIR\0%s/x\0/tmp\0")
+        self.assertEqual(self.convert("CydiaSubstrate", data), library(0x4000, b"\0N0TDIR\0%s/x\0/n0t\0"))
+
+    def test_the_64_bit_part_of_a_program_is_hidden(self):
+        def label(data, cpu):
+            return data[:28] + struct.pack(">I", cpu) + data[32:]
+        for kind, hidden in ((2, 0x7F00000C), (6, 0x0100000C)):
+            data = fat(library(0x4000, filetype=kind), library(0x4000, magic=0xFEEDFACF, filetype=kind))
+            self.assertEqual(self.convert("a", label(data, 0x0100000C)), label(data, hidden))
+
     def test_an_unknown_substrate_is_left_alone(self):
         data = library(0x4000, b"something else")
         self.assertEqual(self.convert("SubstrateLoader.dylib", data, 1), data)

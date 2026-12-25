@@ -54,12 +54,14 @@ xcrun --sdk iphoneos clang -target armv7-apple-ios6.0 -marm -Os -fno-stack-prote
     -c n0ir_tweakfix.c -o "$OBJ/tf.o"
 "${LD[@]}" -e _main -o "$OUT/n0ir_tweakfix" "$OBJ/tf.o" ios6_libSystem.tbd
 codesign -f -s - "$OUT/n0ir_tweakfix"
+cc -Os -Wall -Wno-deprecated-declarations -o "$OUT/tweakfix_host" n0ir_tweakfix.c      # for this computer
 xcrun --sdk iphoneos clang -target armv7-apple-ios6.0 -marm -Os -fno-stack-protector -D_FORTIFY_SOURCE=0 -Wall -c n0ir_passcode.c -o "$OBJ/pc.o"
 "${LD[@]}" -dylib -install_name /usr/lib/n0ir_passcode.dylib -o "$OUT/n0ir_passcode.dylib" "$OBJ/pc.o" "$OBJ/CF.tbd" ios6_libSystem.tbd
 codesign -f -s - "$OUT/n0ir_passcode.dylib"
 exe n0ir_chroot
 dylib n0ir_frametrace
 dylib n0ir_crashlog
+dylib n0ir_tweaks
 xcrun clang "${CFLAGS[@]}" -c n0ir_keywrap.c -o "$OBJ/kw.o"
 "${LD[@]}" -dylib -install_name /usr/lib/n0ir_keywrap.dylib -o "$OUT/n0ir_keywrap.dylib" "$OBJ/kw.o" "$OBJ/IOKit.tbd" ios6_libSystem.tbd
 codesign -f -s - "$OUT/n0ir_keywrap.dylib"

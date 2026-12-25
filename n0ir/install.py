@@ -21,6 +21,7 @@ import time
 from dataclasses import dataclass
 
 from . import agent, boot, bootlogo, console, dfu, firmware, flash, gpt, images, ios6, sources, toolchain
+from . import jailbreak as jb
 from .errors import DeviceError, N0irError
 from .targets import IPOD_TOUCH_6
 
@@ -350,6 +351,21 @@ def install(opt: Options, *, erase: bool = False) -> None:
     console.info("Enter DFU once more to start it. From now on, starting the iPod is always: DFU, then `n0ir boot`.")
     dfu.guide()
     boot_ios6()
+
+
+def jailbreak(live: ios6.Live, add: bool) -> None:
+    """Add Cydia to a running iOS 6, or take it out again with everything installed through it."""
+    if not add:
+        console.step("Removing the jailbreak")
+        jb.remove(live)
+        console.ok("Cydia, its packages and the added certificates are gone")
+        return
+    console.step("Adding the jailbreak")
+    debs = jb.fetch(path("jailbreak/debs"))
+    with sources.mounted(path("ios6_root.dmg")) as root6:
+        tree = jb.build(debs, root6, path(HELPERS), path(f"{HELPERS}/tweakfix_host"))
+    jb.install(live, tree)
+    console.ok("Cydia is on the home screen; the iPod's screen restarts once now")
 
 
 def clear_passcode() -> None:

@@ -1066,3 +1066,32 @@ nothing passes that yet, so an install without the jailbreak is unchanged.
 
 For the Cydia step: WinterBoard needs `/User` -> `/var/mobile`; its settings bundle is in `/System/Library/PreferenceBundles`, which
 the tool does not watch (take the file lists from dpkg); `TMPDIR` for `MSHookFunction`, see above.
+
+### Cydia (Dec 25)
+
+`n0ir ios6 jailbreak` adds it to a running iOS 6 and `n0ir ios6 unjailbreak` takes it out (n0ir/jailbreak.py, n0ir/roots.py). The
+installer does not ask for it yet. Cydia 1.1.30, Substrate 0.9.6301 and 30 packages they need, all from Saurik's repo, SHA-256 in
+`n0ir/data/jailbreak.txt`. They are unpacked on the Mac and entered in dpkg's database; no setup program runs on the iPod.
+
+- **Removal is exact.** 53,614 entries compared before and after (names, sizes, owners, modes, dates; not logs, caches and
+  `/var/mobile`): only folder dates differ. What gets replaced is kept in `/var/root/n0ir_jailbreak/old.tar`.
+- **No stashing.** Cydia moves folders to `/var/stash`; this kernel maps no code from there and mounts it nosuid. `/.cydia_no_stash`
+  is Cydia's own switch. Without it Cydia "prepares the filesystem" and resprings at every launch (looked like a SpringBoard
+  crash, but left no report). `move.sh`, which packages call too, is replaced through a dpkg diversion.
+- **A 32-bit + arm64 program is killed** (the kernel picks arm64). Cydia, `cydo` and `cynject` are such programs. The converter
+  relabels the arm64 part. Not covered: a package's own setup program of that kind, run by dpkg before the converter sees it.
+- `uname -p` says "unknown" on the A8, and Cydia then registers no `firmware` package. A small script answers "arm".
+- **Substrate in every app without touching launchd.** Its own setup injects into launchd (PID 1); not used. SpringBoard gets
+  `DYLD_INSERT_LIBRARIES` from its job. Apps: backboardd has a debugging switch, `BKGuardMallocAlways` in
+  `com.apple.backboardd`, that inserts `/usr/lib/libgmalloc.dylib` into every app. iOS 6 has no such file, so ours is there.
+- That file (`tools/n0ir_tweaks.c`) loads Substrate if present. **Never insert Substrate directly:** if the library is missing,
+  dyld kills everything it is inserted into, so removing Substrate in Cydia would have left no app and no home screen.
+- `mobilesubstrate` is on hold in dpkg, because its setup program must not run.
+- Function hooks work in SpringBoard with `/n0t` as Substrate's folder. In the apps tried (Mail, Safari, Cydia) too.
+- **Certificates:** iOS 6's list is from 2013, and cydia.saurik.com needs DigiCert Global Root G2. The Mac's own list (158) goes
+  into `/var/Keychains/TrustStore.sqlite3`. Before/after: cydia.saurik.com, github.com and www.apple.com went from "certificate
+  invalid" to 200; expired and self-signed test sites are still refused. letsencrypt.org and wikipedia.org still fail with an SSL
+  error, not a certificate one; probably ciphers iOS 6 lacks.
+- Cydia's other default repos (ModMyi, ZodTTD, ultrasn0w) are gone, so only BigBoss and Saurik are set.
+
+Not tried yet: installing a package in Cydia's own screens, a DFU boot with the jailbreak, WinterBoard's settings.

@@ -130,6 +130,9 @@ def cmd_ios6(args) -> int:
         if args.action == "debug":
             live.set_debug(not args.off)
             return 0
+        if args.action in ("jailbreak", "unjailbreak"):
+            install.jailbreak(live, args.action == "jailbreak")
+            return 0
         return 1 if live.sync(write=args.action == "update") else 0
 
 
@@ -233,8 +236,9 @@ def build_parser() -> argparse.ArgumentParser:
     add("doctor", cmd_doctor, "check this computer's tools")
 
     c = add("ios6", cmd_ios6, "check or update a running iOS 6 (needs SSH on it)")
-    c.add_argument("action", choices=("check", "update", "debug"),
-                   help="check: compare with the prepared files; update: install what differs; debug: turn the UI logs on")
+    c.add_argument("action", choices=("check", "update", "debug", "jailbreak", "unjailbreak"),
+                   help="check: compare with the prepared files; update: install what differs; debug: turn the UI logs on; "
+                   "jailbreak: add Cydia (still being tested); unjailbreak: remove it and what it installed")
     c.add_argument("--off", action="store_true", help="debug: turn the logs off again")
     c = add("ssh", cmd_ssh, "open a shell on a running iOS 6 (needs SSH on it)")
     c.add_argument("-c", dest="command_line", metavar="COMMAND", help="run one command instead")

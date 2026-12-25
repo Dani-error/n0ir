@@ -1,4 +1,4 @@
-/* n0ir_tweakfix [--watch] [file or folder ...]: make old 32-bit libraries loadable on the A8's 16 KB pages.
+/* n0ir_tweakfix [--watch] [file or folder ...]: make what jailbreak packages install run on the A8 and this kernel.
  *
  * Libraries of iOS 6's time have 4 KB segments. __LINKEDIT then starts in the 16 KB page where __DATA ends, that page
  * becomes read-only and dyld dies writing to __DATA (SIGBUS). Moving only __LINKEDIT's address to the next 16 KB
@@ -7,7 +7,13 @@
  * Cydia Substrate refuses libraries with ANY segment off a 16 KB boundary. In SubstrateLoader.dylib that check is
  * narrowed to __LINKEDIT, so a library that was not converted yet is skipped and cannot crash the program loading it.
  *
- * Without arguments: the folders packages put libraries in. --watch: convert, then stay and convert again after every
+ * It also writes a library to TMPDIR, or /tmp, and loads it. This kernel maps no code from the data partition, so
+ * CydiaSubstrate is pointed at /n0t instead.
+ *
+ * A program with a 32-bit and an arm64 part is killed: the kernel picks arm64, and iOS 6 has nothing to load it with.
+ * The arm64 part is relabelled as an unknown processor, which the kernel skips.
+ *
+ * Without arguments: the folders packages put libraries in, and every file dpkg has listed. --watch: convert, then stay and convert again after every
  * change, once nothing has changed for two seconds. (launchd's WatchPaths never fires on this kernel.)
  * A file is replaced by rename, never written in place: the kernel keeps a signature per inode, and it may be in use.
  * Build: tools/build_ios6_helpers.sh.  SPDX-License-Identifier: GPL-2.0-or-later */
@@ -27,7 +33,7 @@ typedef unsigned int u32;
 #define SUFFIX ".n0irfix"
 
 static const char *folders[] = { "/Library/MobileSubstrate/DynamicLibraries", "/Library/PreferenceBundles",
-                                 "/Library/Frameworks", 0 };
+                                 "/Library/Frameworks", "/var/lib/dpkg/info", 0 };
 static u32 le(const u8 *p) { return p[0] | p[1] << 8 | p[2] << 16 | (u32)p[3] << 24; }
 static u32 be(const u8 *p) { return p[3] | p[2] << 8 | p[1] << 16 | (u32)p[0] << 24; }
 static void put(u8 *p, u32 v) { p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24; }
@@ -56,8 +62,22 @@ static int rehash(u8 *s, u32 size, u8 *cd, u32 room, u32 at, u32 len) {
     return 0;
 }
 
+/* Replace the only `was` by `now`. 1: done, 0: it was done before, -1: neither is there, or more than one. */
+static int swap(u8 *s, u32 from, u32 len, const void *was, const void *now, u32 n, u32 *at) {
+    u32 hits = 0, done = 0;
+    for (u32 i = from; i + n <= from + len; i++) {
+        if (s[i] != *(const u8 *)was && s[i] != *(const u8 *)now) continue;
+        if (!memcmp(s + i, was, n)) *at = i, hits++;
+        else if (!memcmp(s + i, now, n)) done++;
+    }
+    if (hits == 1 && !done) { memcpy(s + *at, now, n); return 1; }
+    return hits || done != 1 ? -1 : 0;
+}
+
+enum { OTHER, LOADER, SUBSTRATE };                                          /* which files get more than the usual */
+
 /* One 32-bit little-endian Mach-O. Returns the number of changes, or -1 when it is not intact. */
-static int thin(u8 *s, u32 size, int loader) {
+static int thin(u8 *s, u32 size, int which) {
     if (size < 28 || le(s) != 0xfeedface) return 0;                        /* 64-bit code never runs in iOS 6 */
     u32 type = le(s + 12), n = le(s + 16), off = 28, sig = 0, sigsize = 0, link = 0, code = 0, codesize = 0;
     if (type != 6 && type != 8) return 0;                                   /* only dylibs and bundles */
@@ -77,7 +97,7 @@ static int thin(u8 *s, u32 size, int loader) {
         }
         off += len;
     }
-    struct { u32 at, len; } change[2];
+    struct { u32 at, len; } change[4];
     int changes = 0;
     if (link && (le(s + link + 24) & (PAGE - 1))) {
         u32 va = le(s + link + 24);
@@ -85,20 +105,23 @@ static int thin(u8 *s, u32 size, int loader) {
         put(s + link + 24, (va + PAGE - 1) & ~(PAGE - 1));
         change[changes].at = link + 24; change[changes++].len = 4;
     }
-    if (loader) {
+    if (which == LOADER) {
         /* cmp r5,#0x38; blo fail; cmp r4,#0; beq next; ldr r0,[r4,#0x18]; ldr r1,[sp]   ("% getpagesize()" follows)
          * ->  ldrb r0,[r4,#10]; cmp r0,#'L'; bne next; nop    only "__LINKEDIT" has an L there */
         static const u8 was[] = { 0x38,0x2d,0x0e,0xd3,0x00,0x2c,0x07,0xd0,0xa0,0x69,0x00,0x99 };
         static const u8 now[] = { 0xa0,0x7a,0x4c,0x28,0x08,0xd1,0xc0,0x46,0xa0,0x69,0x00,0x99 };
-        u32 hit = 0, hits = 0, done = 0;
-        for (u32 i = code; i + sizeof was <= code + codesize; i += 2) {
-            if (!memcmp(s + i, was, sizeof was)) hit = i, hits++;
-            if (!memcmp(s + i, now, sizeof now)) done++;
+        int r = swap(s, code, codesize, was, now, sizeof was, &change[changes].at);
+        if (r < 0) return -2;
+        if (r) change[changes++].len = sizeof now;
+    }
+    if (which == SUBSTRATE) {
+        static const char *was[] = { "\0TMPDIR", "\0/tmp" }, *now[] = { "\0N0TDIR", "\0/n0t" };
+        static const u8 n[] = { 8, 6 };                                     /* with the zero after it */
+        for (int i = 0; i < 2; i++) {
+            int r = swap(s, code, codesize, was[i], now[i], n[i], &change[changes].at);
+            if (r < 0) return -2;
+            if (r) change[changes++].len = n[i];
         }
-        if (hits == 1 && !done) {
-            memcpy(s + hit, now, sizeof now);
-            change[changes].at = hit; change[changes++].len = sizeof now;
-        } else if (hits || done != 1) return -2;
     }
     if (!changes || !sig) return changes;
     if (sigsize < 12) return -1;
@@ -116,18 +139,23 @@ static int thin(u8 *s, u32 size, int loader) {
     return redone ? changes : -1;
 }
 
-static int image(u8 *d, u32 size, int loader) {
-    if (size < 8 || be(d) != 0xcafebabe) return thin(d, size, loader);
+static int image(u8 *d, u32 size, int which) {
+    if (size < 8 || be(d) != 0xcafebabe) return thin(d, size, which);
     u32 n = be(d + 4);
-    int total = 0;
+    int total = 0, program = 0;
     if (n > 16) return 0;                                                   /* a Java class has the same magic */
     if (!inside(8, n * 20, size)) return -1;
     for (u32 i = 0; i < n; i++) {
         u32 off = be(d + 8 + 20 * i + 8), len = be(d + 8 + 20 * i + 12);
         if (!inside(off, len, size)) return -1;
-        int r = thin(d + off, len, loader);
+        if (len >= 28 && le(d + off) == 0xfeedface && le(d + off + 12) == 2) program = 1;
+        int r = thin(d + off, len, which);
         if (r < 0) return r;
         total += r;
+    }
+    for (u32 i = 0; program && i < n; i++) {
+        u8 *cpu = d + 8 + 20 * i;
+        if (be(cpu) == 0x0100000c) { cpu[0] = 0x7f; total++; }             /* no such processor */
     }
     return total;
 }
@@ -144,7 +172,7 @@ static int all(int fd, u8 *b, size_t n, int out) {
 static void file(const char *path, const struct stat *st) {
     char tmp[1200];
     u8 magic[4], *d;
-    if (st->st_size < 28 || st->st_size > 64 << 20 || strlen(path) > sizeof tmp - 16) return;
+    if (st->st_size < 28 || st->st_size > 64 << 20 || strlen(path) > sizeof tmp - 24) return;
     int fd = open(path, O_RDONLY);
     if (fd < 0) return;
     if (all(fd, magic, 4, 0) || (be(magic) != 0xcafebabe && le(magic) != 0xfeedface)) { close(fd); return; }
@@ -155,12 +183,13 @@ static void file(const char *path, const struct stat *st) {
     }
     close(fd);
     const char *name = strrchr(path, '/');
-    int r = image(d, size, !strcmp(name ? name + 1 : path, "SubstrateLoader.dylib"));
-    if (r == -2) say(path, "unknown Substrate version, left alone: it will refuse old tweaks");
+    name = name ? name + 1 : path;
+    int r = image(d, size, !strcmp(name, "SubstrateLoader.dylib") ? LOADER : !strcmp(name, "CydiaSubstrate") ? SUBSTRATE : OTHER);
+    if (r == -2) say(path, "unknown Substrate version, left alone");
     else if (r < 0) say(path, "damaged or incomplete, left alone");
     if (r < 0) failed = 1;
     if (r > 0) {
-        snprintf(tmp, sizeof tmp, "%s" SUFFIX, path);
+        snprintf(tmp, sizeof tmp, "%s.%d" SUFFIX, path, getpid());      /* dpkg may be running us, too */
         unlink(tmp);
         fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL, 0600);
         int bad = fd < 0 || all(fd, d, size, 1) || fchown(fd, st->st_uid, st->st_gid) || fchmod(fd, st->st_mode & 07777) || fsync(fd);
@@ -191,6 +220,39 @@ static void walk(const char *path, int depth, u32 *sum) {
         if (snprintf(sub, sizeof sub, "%s/%s", path, e->d_name) < (int)sizeof sub) walk(sub, depth + 1, sum);
     }
     closedir(dir);
+}
+
+/* The files of every installed package, from dpkg's lists. */
+static void packages(u32 *sum) {
+    static const char info[] = "/var/lib/dpkg/info";
+    char path[1100];
+    struct stat st;
+    DIR *dir = opendir(info);
+    if (!dir) return;
+    for (struct dirent *e; (e = readdir(dir));) {
+        size_t n = strlen(e->d_name);
+        if (n < 6 || strcmp(e->d_name + n - 5, ".list")) continue;
+        if (snprintf(path, sizeof path, "%s/%s", info, e->d_name) >= (int)sizeof path) continue;
+        int fd = open(path, O_RDONLY);
+        char *text = 0;
+        if (fd >= 0 && !fstat(fd, &st) && st.st_size < 16 << 20 && (text = malloc((size_t)st.st_size + 1))
+            && !all(fd, (u8 *)text, (size_t)st.st_size, 0)) {
+            text[st.st_size] = 0;
+            for (char *line = text, *end; *line; line = end) {
+                end = line + strcspn(line, "\n");
+                if (*end) *end++ = 0;
+                if (*line == '/' && !lstat(line, &st) && S_ISREG(st.st_mode)) walk(line, 0, sum);
+            }
+        }
+        free(text);
+        if (fd >= 0) close(fd);
+    }
+    closedir(dir);
+}
+
+static void visit(const char **what, u32 *sum) {
+    for (const char **p = what; *p; p++) walk(*p, 0, sum);
+    if (what == folders) packages(sum);
 }
 
 /* Ask to be woken when something is added to, renamed in or removed from a folder. */
@@ -231,13 +293,13 @@ static void watch(const char **what) {
                 notice(up, 0);
             }
         }
-        for (const char **p = what; *p; p++) walk(*p, 0, 0);        /* after asking, so nothing falls in between */
+        visit(what, 0);                                             /* after asking, so nothing falls in between */
         struct kevent e;
         while (kevent(kq, 0, 0, &e, 1, 0) < 1) sleep(1);
         for (u32 last = 0, sum, turn = 0, same = 0; same < 2 && turn < 60; last = sum, turn++) {
             if (turn) sleep(1);
             sum = 1;
-            for (const char **p = what; *p; p++) walk(*p, 0, &sum);
+            visit(what, &sum);
             same = turn && sum == last ? same + 1 : 0;
         }
         for (int fd = getdtablesize() - 1; fd > 2; fd--) close(fd);
@@ -248,6 +310,6 @@ int main(int argc, char **argv) {
     int stay = argc > 1 && !strcmp(argv[1], "--watch");
     const char **what = argc > 1 + stay ? (const char **)argv + 1 + stay : folders;
     if (stay) watch(what);
-    for (const char **p = what; *p; p++) walk(*p, 0, 0);
+    visit(what, 0);
     return failed;
 }
