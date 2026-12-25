@@ -56,6 +56,7 @@ extern int pthread_mutex_unlock(pthread_mutex_t *m);
 extern int pthread_mutex_destroy(pthread_mutex_t *m);
 extern int pthread_create(pthread_t *t, const void *attr, void *(*fn)(void *), void *arg);
 extern int pthread_join(pthread_t t, void **ret);
+extern int pthread_detach(pthread_t t);
 
 #define O_RDONLY     0x0000
 #define O_WRONLY     0x0001
@@ -318,6 +319,9 @@ static CFStringRef *p_kFigCaptureStreamProperty_ModuleInfo;
 static CFStringRef *p_kFigCaptureStreamProperty_ColorRange;
 static CFStringRef *p_kFigCaptureStreamProperty_MinimumFrameRate;
 static CFStringRef *p_kFigCaptureStreamProperty_MaximumFrameRate;
+static CFStringRef *p_kFigCaptureStreamMetadata_SNR, *p_kFigCaptureStreamProperty_FlashMode, *p_kFigCaptureStreamProperty_TorchLevel;
+static CFStringRef *p_kFigCaptureFlashMode_ForceFlashOn, *p_kFigCaptureFlashMode_Auto, *p_kFigCapturePropertyType_Enumeration;
+static CFStringRef *p_kFigCaptureStreamNotification_FlashFired, *p_kFigCaptureStreamNotification_PreFlashComplete;
 static CFStringRef *p_kFigCaptureStreamProperty_AEEnabled;
 static CFStringRef *p_kFigCaptureStreamProperty_AWBEnabled;
 static CFStringRef *p_kFigCaptureStreamProperty_AutoFocusNow;
@@ -528,6 +532,14 @@ static int resolve_all_symbols(void) {
     OPT_SYM(hMT, kFigCaptureStreamProperty_MaximumFrameRate);
     OPT_SYM(hMT, kFigCaptureStreamProperty_AEEnabled);
     OPT_SYM(hMT, kFigCaptureStreamProperty_AWBEnabled);
+    OPT_SYM(hMT, kFigCaptureStreamMetadata_SNR);
+    OPT_SYM(hMT, kFigCaptureStreamProperty_FlashMode);
+    OPT_SYM(hMT, kFigCaptureStreamProperty_TorchLevel);
+    OPT_SYM(hMT, kFigCaptureFlashMode_ForceFlashOn);
+    OPT_SYM(hMT, kFigCaptureFlashMode_Auto);
+    OPT_SYM(hMT, kFigCapturePropertyType_Enumeration);
+    OPT_SYM(hMT, kFigCaptureStreamNotification_FlashFired);
+    OPT_SYM(hMT, kFigCaptureStreamNotification_PreFlashComplete);
     OPT_SYM(hMT, kFigCaptureStreamProperty_AutoFocusNow);
     OPT_SYM(hMT, kFigCaptureStreamProperty_LockAENow);
     OPT_SYM(hMT, kFigCaptureStreamProperty_UnlockAENow);
@@ -747,6 +759,10 @@ typedef struct H6Stream {
 
     volatile int         running;
     volatile int         still_pending;
+    int                  flash_mode;    /* 0 off, 1 on, 2 auto */
+    unsigned             flash_wait;    /* LED is lit for a photo: frames left before taking it */
+    unsigned             last_luma;     /* brightness of a recent frame, for auto */
+    float                torch_level;   /* 0 off, up to 1 */
     uint32_t             frame_count;
     bool                 focus_window_changed;
     unsigned             focus_frames;
@@ -829,6 +845,104 @@ static kern_return_t isp_send_cmd_ex(io_connect_t conn, const void *cmd, size_t 
 
 static kern_return_t isp_send_cmd(io_connect_t conn, const void *cmd, size_t len, const char *name) {
     return isp_send_cmd_ex(conn, cmd, len, 0xffffffffULL, name);
+}
+
+/* Frames between lighting the LED and the photo, so exposure and white balance settle. */
+#define H6_FLASH_FRAMES 12
+#define H6_FLASH_AUTO_LUMA 60       /* auto: fire when the picture stays this dark even at full exposure */
+
+/* The rear LED: 0x0603 {channel, level 1..6} on, 0x0602 {channel} off, as iOS 10's plug-in sends them.
+ * Caller holds isp_lock. */
+static kern_return_t led_set_locked(H6Stream *st, float level) {
+    H6Device *dev = st->dev;
+    if (st->channel != 0 || !dev->isp_opened || !dev->conn) return -1;
+    if (level <= 0.0f) {
+        uint32_t off[3] = {0, 0x0602, 0};
+        return isp_send_cmd(dev->conn, off, sizeof(off), "LEDOff");
+    }
+    uint32_t step = level >= 1.0f ? 6 : (uint32_t)(level * 6.0f);
+    uint32_t on[4] = {0, 0x0603, 0, step ? step : 1};
+    return isp_send_cmd(dev->conn, on, sizeof(on), "LEDOn");
+}
+
+/* Average brightness of a sparse grid of luma samples, 0..255. */
+static unsigned mean_luma(const uint8_t *y, size_t stride, uint32_t w, uint32_t h) {
+    uint32_t sum = 0, n = 0;
+    for (uint32_t r = 8; y && r < h; r += 64)
+        for (uint32_t c = 8; c < w; c += 64) { sum += y[r * stride + c]; n++; }
+    return n ? sum / n : 255;
+}
+
+/* Posted from their own thread: the observer calls back into this stream, which would deadlock. */
+typedef struct { CFStringRef name; CFTypeRef stream; } H6Note;
+static void *post_note_thread(void *arg) {
+    H6Note *n = arg;
+    p_CMNotificationCenterPostNotification(p_FigCaptureDeviceGetNotificationCenter(), n->name, n->stream, NULL);
+    p_CFRelease(n->stream);
+    free(n);
+    return NULL;
+}
+static void post_note(H6Stream *st, CFStringRef *name) {
+    H6Note *n = name ? malloc(sizeof(*n)) : NULL;
+    pthread_t t;
+    if (!n) return;
+    n->name = *name;
+    n->stream = p_CFRetain(st->self_ref);
+    if (pthread_create(&t, NULL, post_note_thread, n)) { p_CFRelease(n->stream); free(n); }
+    else pthread_detach(t);
+}
+
+/* Power the ISP off and close it, which makes the kernel drop every buffer it still holds.
+ * Caller holds isp_lock. The next StreamStart opens it again. */
+static void isp_close_locked(H6Device *dev) {
+    if (!dev->isp_opened || !dev->conn) return;
+    if (dev->isp_powered) {
+        kern_return_t kr = p_IOConnectCallScalarMethod(dev->conn, 11, NULL, 0, NULL, NULL);
+        h6log("[h6isp] sel 11 (ISP_PowerOffCamera): kr=0x%08x\n", (uint32_t)kr);
+        dev->isp_powered = 0;
+    }
+    p_IOConnectCallScalarMethod(dev->conn, 1, NULL, 0, NULL, NULL);
+    p_IOServiceClose(dev->conn);
+    dev->conn = 0;
+    dev->isp_opened = 0;
+    for (int c = 0; c < H6_NUM_STREAMS; c++) {
+        H6Stream *st = dev->streams[c] ? (H6Stream *)p_CMBaseObjectGetDerivedStorage(dev->streams[c]) : NULL;
+        if (st) st->setfile_loaded = 0;
+    }
+}
+
+/* Get every buffer back from the ISP after StopCamera, as Apple's plug-in does. A buffer left behind is
+ * filled by the next session: a 1080p one with an 8 MP picture, which overruns it and panics the kernel.
+ * Caller holds neither lock, since on_frame_done has to run. */
+static void isp_return_buffers(H6Stream *st) {
+    H6Device *dev = st->dev;
+    int left = 0;
+    pthread_mutex_lock(&dev->isp_lock);
+    if (dev->isp_opened && dev->conn) {
+        uint32_t cmd[3] = {0, 0x0104, st->channel};
+        isp_send_cmd(dev->conn, cmd, sizeof(cmd), "ReturnBuffers");
+    }
+    pthread_mutex_unlock(&dev->isp_lock);
+    for (int ms = 0; ms < 1000; ms += 2) {
+        left = 0;
+        pthread_mutex_lock(&st->lock);
+        for (int i = 0; i < H6_NUM_SLOTS; i++) left += st->slots[i].in_isp != 0;
+        pthread_mutex_unlock(&st->lock);
+        if (!left) { h6log("[h6isp] ch=%u all buffers back after %d ms\n", st->channel, ms); return; }
+        usleep(2000);
+    }
+    h6log("[h6isp] ch=%u %d buffers not returned, closing the ISP\n", st->channel, left);
+    pthread_mutex_lock(&dev->isp_lock);
+    isp_close_locked(dev);
+    pthread_mutex_unlock(&dev->isp_lock);
+}
+
+/* True for a buffer the ISP handed back unwritten: chroma is all zero, which shows as solid green. */
+static bool nv12_blank(const uint8_t *uv, size_t stride, uint32_t w, uint32_t h) {
+    for (uint32_t r = 4; uv && r < h / 2; r += 32)
+        for (uint32_t c = 0; c < w; c += 64)
+            if (uv[r * stride + c] | uv[r * stride + c + 1]) return false;
+    return true;
 }
 
 static void on_frame_done(void *refcon, kern_return_t result, void **args, uint32_t numArgs);
@@ -1123,6 +1237,11 @@ static CFMutableDictionaryRef build_frame_metadata(H6Stream *st) {
             dict_set_i32(m, *p_kFigCaptureStreamMetadata_AFStatus, st->focus_frames ? 2 : 4);
         if (kAE) { dict_set_i32(m, kAE, 0); p_CFRelease(kAE); }
     }
+    /* iOS 6 fires an Auto flash when SNR (dB, smoothed) is 15 or less, and takes a missing one as 0. The ISP's
+     * auto-exposure stops at 33 ms and 8x gain, so a picture stays dim only when there is too little light:
+     * that is what we report, with H6_FLASH_AUTO_LUMA landing on 15. */
+    if (st->channel == 0 && p_kFigCaptureStreamMetadata_SNR)
+        dict_set_f32(m, *p_kFigCaptureStreamMetadata_SNR, st->last_luma * 15.0f / H6_FLASH_AUTO_LUMA);
     if (p_kFigCaptureStreamMetadata_ExposureTime)
         dict_set_f64(m, *p_kFigCaptureStreamMetadata_ExposureTime, 0.033);
     if (p_kFigCaptureStreamMetadata_ISOSpeedRating)
@@ -1345,7 +1464,21 @@ static void on_frame_done(void *refcon, kern_return_t result, void **args, uint3
               (long)p_CMBufferQueueGetBufferCount(st->preview_queue), st->still_pending);
     }
 
-    if (result == 0 && slot->pb && st->active_fmt_desc) {
+    bool blank = false;
+    if (result == 0 && slot->surf && !p_IOSurfaceLock(slot->surf, 1, NULL)) {
+        blank = nv12_blank(nv12_base(slot->surf, st->out_w, st->out_h, 1),
+                           nv12_stride(slot->surf, st->out_w, st->out_h, 1), st->out_w, st->out_h);
+        p_IOSurfaceUnlock(slot->surf, 1, NULL);
+        if (blank) h6log("[h6isp] ch=%u frame #%u came back empty, not shown\n", st->channel, st->frame_count);
+    }
+    if (result == 0 && slot->pb && st->active_fmt_desc && !blank) {
+        if (st->channel == 0 && !st->flash_wait && st->frame_count % 5 == 0 && slot->surf
+            && !p_IOSurfaceLock(slot->surf, 1, NULL)) {
+            st->last_luma = mean_luma(nv12_base(slot->surf, st->out_w, st->out_h, 0),
+                                      nv12_stride(slot->surf, st->out_w, st->out_h, 0), st->out_w, st->out_h);
+            p_IOSurfaceUnlock(slot->surf, 1, NULL);
+            if (st->rear_target) st->last_luma = st->last_luma * 158 / st->rear_target;   /* undo our own bias */
+        }
         H6BufferSlot *preview = slot;
         if (st->out_w == 3264) {
             if (st->rear_target && st->ae_enabled && !st->ae_locked &&
@@ -1407,6 +1540,13 @@ static void on_frame_done(void *refcon, kern_return_t result, void **args, uint3
             }
         }
 
+        bool flashed = false;
+        if (st->flash_wait && --st->flash_wait == 0) {
+            st->still_pending = 1;
+            flashed = true;
+            post_note(st, p_kFigCaptureStreamNotification_PreFlashComplete);
+        }
+        if (st->still_pending && !out_pb && flashed) st->flash_wait = 1;    /* no buffer: next frame */
         if (st->still_pending && out_pb) {
             st->still_pending = 0;
             st->still_count++;
@@ -1446,6 +1586,12 @@ static void on_frame_done(void *refcon, kern_return_t result, void **args, uint3
             }
         }
 
+        if (flashed && !st->flash_wait) {
+            pthread_mutex_lock(&dev->isp_lock);
+            led_set_locked(st, st->torch_level);
+            pthread_mutex_unlock(&dev->isp_lock);
+            post_note(st, p_kFigCaptureStreamNotification_FlashFired);
+        }
         if (meta) p_CFRelease(meta);
     }
 
@@ -1513,6 +1659,8 @@ static OSStatus h6_stream_start(FigCaptureStreamRef streamRef) {
     st->frame_count = 0;
     st->focus_window_changed = false;
     st->still_pending = 0;
+    st->flash_wait = 0;
+    st->last_luma = 255;                /* not measured yet: assume there is light */
 
     if (st->active_fmt_desc) {
         p_CFRelease(st->active_fmt_desc);
@@ -1753,6 +1901,7 @@ static OSStatus h6_stream_start(FigCaptureStreamRef streamRef) {
             struct __attribute__((packed)) { uint32_t r; uint16_t op, pad; uint32_t ch; uint8_t en, mode; uint16_t pad2; }
                 c840f = {0, 0x840f, 0, 0, 0, 0, 0};
             isp_send_cmd(dev->conn, &c840f, sizeof(c840f), "DisableCAF");
+            if (st->torch_level > 0.0f) led_set_locked(st, st->torch_level);
         }
     }
 
@@ -1771,7 +1920,8 @@ static OSStatus h6_stream_start(FigCaptureStreamRef streamRef) {
     return 0;
 
 fail_sensor_off:
-    {
+    if (dev->active_stream_count == 0) isp_close_locked(dev);
+    if (dev->conn) {
         uint64_t off_in[3] = { st->channel, 0, 0 };
         p_IOConnectCallScalarMethod(dev->conn, 21, off_in, 3, NULL, NULL);
     }
@@ -1802,15 +1952,22 @@ static OSStatus h6_stream_stop(FigCaptureStreamRef streamRef) {
     }
     st->running = 0;
     st->still_pending = 0;
+    bool led = st->flash_wait || st->torch_level > 0.0f;
+    st->flash_wait = 0;
     pthread_mutex_unlock(&st->lock);
 
     /* StopCamera + SensorPower off outside st->lock to avoid callback deadlock */
     pthread_mutex_lock(&dev->isp_lock);
     if (dev->isp_opened && dev->conn) {
+        if (led) led_set_locked(st, 0);
         struct __attribute__((packed)) { uint32_t r; uint16_t op, pad; uint32_t ch; }
             c101 = {0, 0x0101, 0, st->channel};
         isp_send_cmd_ex(dev->conn, &c101, sizeof(c101), 3, "StopCamera");
-
+    }
+    pthread_mutex_unlock(&dev->isp_lock);
+    isp_return_buffers(st);
+    pthread_mutex_lock(&dev->isp_lock);
+    if (dev->isp_opened && dev->conn) {
         uint64_t off_in[3] = { st->channel, 0, 0 };
         kern_return_t kr = p_IOConnectCallScalarMethod(dev->conn, 21, off_in, 3, NULL, NULL);
         h6log("[h6isp] sel 21 (EnableSensorPower ch=%u off): kr=0x%08x\n", st->channel, (uint32_t)kr);
@@ -1981,6 +2138,10 @@ static OSStatus h6_stream_copy_property(CMBaseObjectRef obj, CFStringRef key,
         h6log("[h6isp] Stream[%u] CopyProperty(%s) -> matrix\n", st->channel, kname);
         return 0;
     }
+    if (st->channel == 0 && key_eq(key, p_kFigCaptureStreamProperty_TorchLevel)) {
+        *(CFTypeRef *)valueOut = p_CFNumberCreate(NULL, 12 /* kCFNumberFloatType */, &st->torch_level);
+        return 0;
+    }
     if (key_eq(key, p_kFigCaptureProperty_SupportedPropertiesDictionary)) {
         CFMutableDictionaryRef d = dict_create();
         add_supported_prop(d, p_kFigCaptureStreamProperty_PortType, p_kFigCapturePropertyReadWriteStatus_ReadOnly, p_kFigCapturePropertyType_String);
@@ -1999,6 +2160,10 @@ static OSStatus h6_stream_copy_property(CMBaseObjectRef obj, CFStringRef key,
         add_supported_prop(d, p_kFigCaptureStreamProperty_AEEnabled, p_kFigCapturePropertyReadWriteStatus_ReadWrite, p_kFigCapturePropertyType_Boolean);
         add_supported_prop(d, p_kFigCaptureStreamProperty_AWBEnabled, p_kFigCapturePropertyReadWriteStatus_ReadWrite, p_kFigCapturePropertyType_Boolean);
         add_supported_prop(d, p_kFigCaptureStreamProperty_AutoFocusNow, p_kFigCapturePropertyReadWriteStatus_WriteOnly, p_kFigCapturePropertyType_Boolean);
+        if (st->channel == 0) {
+            add_supported_prop(d, p_kFigCaptureStreamProperty_FlashMode, p_kFigCapturePropertyReadWriteStatus_ReadWrite, p_kFigCapturePropertyType_Enumeration);
+            add_supported_prop(d, p_kFigCaptureStreamProperty_TorchLevel, p_kFigCapturePropertyReadWriteStatus_ReadWrite, p_kFigCapturePropertyType_Number);
+        }
         *(CFTypeRef *)valueOut = d;
         h6log("[h6isp] Stream[%u] CopyProperty(%s) -> dict\n", st->channel, kname);
         return 0;
@@ -2070,9 +2235,42 @@ static OSStatus h6_stream_set_property(CMBaseObjectRef obj, CFStringRef key, CFT
 
     if (key_eq(key, p_kFigCaptureStreamProperty_StillImageCaptureNow)) {
         pthread_mutex_lock(&st->lock);
-        st->still_pending = 1;
+        bool flash = st->channel == 0 && st->running && st->flash_mode;
+        unsigned luma = st->last_luma;
+        if (flash && st->flash_mode == 2) flash = luma < H6_FLASH_AUTO_LUMA;
+        if (flash) {
+            pthread_mutex_lock(&st->dev->isp_lock);
+            flash = !led_set_locked(st, 1.0f);
+            pthread_mutex_unlock(&st->dev->isp_lock);
+        }
+        if (flash) st->flash_wait = H6_FLASH_FRAMES;
+        else st->still_pending = 1;
         pthread_mutex_unlock(&st->lock);
-        h6log("[h6isp] Stream[%u] SetProperty(%s) -> stillPending=1\n", st->channel, kname);
+        h6log("[h6isp] Stream[%u] SetProperty(%s) flash mode=%d luma=%u fired=%d\n",
+              st->channel, kname, st->flash_mode, luma, flash);
+        return 0;
+    }
+
+    if (st->channel == 0 && key_eq(key, p_kFigCaptureStreamProperty_FlashMode)) {
+        st->flash_mode = !value ? 0 : key_eq(value, p_kFigCaptureFlashMode_ForceFlashOn) ? 1
+                       : key_eq(value, p_kFigCaptureFlashMode_Auto) ? 2 : 0;
+        h6log("[h6isp] Stream[%u] SetProperty(%s) = %d\n", st->channel, kname, st->flash_mode);
+        return 0;
+    }
+
+    if (st->channel == 0 && key_eq(key, p_kFigCaptureStreamProperty_TorchLevel)) {
+        float level = 0;
+        if (!value || p_CFGetTypeID(value) != p_CFNumberGetTypeID() || !p_CFNumberGetValue(value, 12, &level))
+            return kFigBaseObjectError_InvalidParameter;
+        pthread_mutex_lock(&st->lock);
+        st->torch_level = level > 0 ? level : 0;
+        if (st->running && !st->flash_wait) {
+            pthread_mutex_lock(&st->dev->isp_lock);
+            led_set_locked(st, st->torch_level);
+            pthread_mutex_unlock(&st->dev->isp_lock);
+        }
+        pthread_mutex_unlock(&st->lock);
+        h6log("[h6isp] Stream[%u] SetProperty(%s) = %d%%\n", st->channel, kname, (int)(level * 100));
         return 0;
     }
 
@@ -2396,17 +2594,7 @@ static OSStatus h6_device_set_property(CMBaseObjectRef obj, CFStringRef key, CFT
 static void h6_device_shutdown_isp(H6Device *dev) {
     if (!dev) return;
     pthread_mutex_lock(&dev->isp_lock);
-    if (dev->isp_opened && dev->conn) {
-        if (dev->isp_powered) {
-            kern_return_t kr = p_IOConnectCallScalarMethod(dev->conn, 11, NULL, 0, NULL, NULL);
-            h6log("[h6isp] sel 11 (ISP_PowerOffCamera): kr=0x%08x\n", (uint32_t)kr);
-            dev->isp_powered = 0;
-        }
-        p_IOConnectCallScalarMethod(dev->conn, 1, NULL, 0, NULL, NULL);
-        p_IOServiceClose(dev->conn);
-        dev->conn = 0;
-        dev->isp_opened = 0;
-    }
+    isp_close_locked(dev);
     pthread_mutex_unlock(&dev->isp_lock);
 
     if (dev->rl_thread_started) {

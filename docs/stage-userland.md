@@ -888,4 +888,25 @@ Two kernel patches, both from Skeuse, sites word-for-word as on the SE:
 - `iosurface_scaler`: iOS 6's scaling requests (selectors 4 and 0), used to draw the preview.
 
 The cache edits (Celestial looks for `AppleH6CamIn`, software JPEG) were already in the recipe.
-Not yet tried: the new kernel, the Camera app, photos, video.
+
+The camera kernel boots, and preview and photos work on both cameras (user-confirmed Dec 25).
+
+**Flash.** The plug-in ignored `FlashMode`. It now lights the LED with the ISP commands Apple's plug-in uses
+(`0x0603 {channel, level 1..6}` on, `0x0602 {channel}` off), waits 12 frames, takes the photo and turns it off.
+On is user-confirmed. Auto always fired: iOS 6 decides that itself, from the `SNR` in each frame's metadata
+(smoothed, fires at 15 dB or less; a missing value counts as 0). We now report one derived from picture
+brightness, since the ISP's auto-exposure stops at 33 ms and 8x gain and a picture only stays dim when light is short.
+
+**Panic when switching video to photo quickly (fixed).** On stop, the ISP kept the buffers it had not filled
+yet, and the next session filled them: an 8 MP picture into a 1080p buffer (`FlowIC00: AXIError` in `dmesg`, frames
+arriving for slots with `sid=0`). Apple sends `0x0104 ReturnAllUnusedBuffers` after `StopCamera` and waits for
+every buffer; the plug-in now does too, and closes the ISP if any stays out. 48 fast switches in one process pass.
+Empty frames (all-zero chroma, solid green) are no longer shown.
+
+The normal boot-args include `debug=0x2014e`, with which a panicked kernel waits for a debugger: black screen,
+USB still enumerated, no SSH. Without it the iPod restarts into recovery instead, but no panic text was found afterwards.
+`h6isp.log` loses its last seconds in a panic; stream it over SSH to see them.
+
+**Video recording does not work yet.** iOS 6's `H264H2.videoencoder` looks for a kernel driver the A8 does not have
+(it has `AppleAVEDriver`), so recordings are 0 bytes. Skeuse's replacement stores raw macroblocks (I_PCM, about
+41 MB/s at 720p30). Plan: a software encoder with the same plug-in interface.
