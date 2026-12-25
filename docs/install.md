@@ -2,11 +2,26 @@
 
 ## Before you start
 
-- About 6 GB of free space on the Mac, plus 3.3 GB if the firmware still has to be downloaded.
-- `brew install libirecovery libusb libusbmuxd libimobiledevice`. `n0ir doctor` says what is missing.
+- About 6 GB of free space (9 GB on Linux), plus 3.3 GB if the firmware still has to be downloaded.
+- On a Mac: `brew install libirecovery libusb libusbmuxd libimobiledevice`. On Linux, see [below](#linux). `n0ir doctor` says what is
+  missing.
 - The submodules in `vendor/`. If you cloned without them, n0ir offers to fetch them. It builds `gaster`, `img4` and
   `iBoot64Patcher` from there; to use another copy, set `N0IR_GASTER`, `N0IR_IMG4` or `N0IR_IBOOT64PATCHER`.
 - A backup of the iPod, if you want to keep anything on it.
+
+### Linux
+
+On Debian or Ubuntu:
+
+```bash
+sudo apt install git python3-venv clang make xxd libusb-1.0-0-dev libssl-dev usbmuxd irecovery libusbmuxd-tools libimobiledevice-utils openssh-client
+```
+
+Other distributions have the same programs under similar names. n0ir reads Apple's disk images itself, and the programs for the iPod
+come ready-built in `n0ir/data/ipod_tools.tar.xz`. Only a Mac can [build those](development.md#programs-for-the-ipod).
+
+The files come out the same as on a Mac, but no iPod has been installed from Linux yet. If you try it, please open an issue and say how it
+went.
 
 ## Installing
 
@@ -23,7 +38,7 @@ n0ir install
    | iOS 10.2.1 for the iPod touch 6G (2.2 GB) | kernel, drivers, GPU code |
    | iOS 6.1.4 for the iPhone 5 (1.0 GB) | the system |
    | `IM4M8` from Legacy iOS Kit | boot ticket |
-   | FFmpeg source | playing video |
+   | FFmpeg source (only on a Mac with Xcode) | playing video |
 
 3. It builds everything into `work/`. This takes a few minutes the first time.
 4. You type `erase` and put the iPod in DFU mode. The iPod shows its progress.
@@ -64,7 +79,7 @@ n0ir jailbreak             # add it to an installed iOS 6, keeping your data
 n0ir jailbreak --remove    # take it out again, with everything installed through Cydia; needs SSH
 ```
 
-This adds Cydia, Cydia Substrate and the Mac's current root certificates, so that more websites open. The packages come from Saurik's
+This adds Cydia, Cydia Substrate and your computer's current root certificates, so that more websites open. The packages come from Saurik's
 server and are checked against known hashes. If SSH is on the iPod, this happens while iOS 6 runs; otherwise n0ir asks for DFU mode.
 The way through DFU mode has only been tested against a simulated iPod.
 

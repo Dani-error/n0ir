@@ -532,6 +532,44 @@ static void serve(void) {
     }
 }
 
+static int listen_on(int port) {
+    int s = socket(AF_INET, SOCK_STREAM, 0), one = 1;
+    struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(port), .sin_addr.s_addr = htonl(INADDR_ANY)};
+    fcntl(s, F_SETFD, FD_CLOEXEC);
+    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    while (bind(s, (struct sockaddr *)&a, sizeof a)) sleep(1);
+    listen(s, 2);
+    return s;
+}
+
+/* Linux's usbmuxd asks a new device what it is and hides it unless something answers. Say what Apple's restore program
+ * would. Only to usbmuxd: a Mac would take us for an iPod that waits for a restore. */
+static void *introduce(void *arg) {
+    static const char reply[] = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>Request</key>"
+        "<string>QueryType</string><key>Result</key><string>Success</string><key>Type</key>"
+        "<string>com.apple.mobile.restored</string></dict></plist>\n";
+    int s = (int)(intptr_t)arg;
+    for (;;) {
+        int c = accept(s, NULL, NULL);
+        if (c < 0) { usleep(100000); continue; }
+        fcntl(c, F_SETFD, FD_CLOEXEC);
+        struct timeval limit = {5, 0};
+        setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
+        uint32_t n;
+        char ask[4096];
+        if (recv(c, &n, 4, MSG_WAITALL) == 4 && (n = ntohl(n)) < sizeof ask && recv(c, ask, n, MSG_WAITALL) == (ssize_t)n) {
+            ask[n] = 0;
+            if (strstr(ask, "QueryType") && strstr(ask, "<string>usbmuxd</string>")) {
+                n = htonl(sizeof reply - 1);
+                write(c, &n, 4);
+                write(c, reply, sizeof reply - 1);
+                recv(c, ask, 1, 0);                     /* until it hangs up */
+            }
+        }
+        close(c);
+    }
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     load_iokit();
@@ -540,12 +578,9 @@ int main(void) {
     pthread_t t;
     if (open_display()) pthread_create(&t, NULL, draw_loop, NULL);
     say("n0ir installer: display %s", display_note);
+    int s = listen_on(PORT);
+    pthread_create(&t, NULL, introduce, (void *)(intptr_t)listen_on(62078));       /* before USB: it is asked only once */
     if (!start_usb()) say("n0ir installer: USB did not start");
-    int s = socket(AF_INET, SOCK_STREAM, 0), one = 1;
-    struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(PORT), .sin_addr.s_addr = htonl(INADDR_ANY)};
-    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
-    while (bind(s, (struct sockaddr *)&a, sizeof a)) sleep(1);
-    listen(s, 2);
     for (;;) {
         conn = accept(s, NULL, NULL);
         if (conn < 0) { usleep(100000); continue; }

@@ -29,8 +29,10 @@ Relocates:
   3. All internal rebase pointers in __DATA* (from LC_DYLD_INFO rebase stream)
   4. LC_SEGMENT / section vmaddrs, LC_SYMTAB n_value, and LC_DYLD_INFO export trie
 """
-import os, struct, sys, subprocess
+import os, struct, sys
 from link_se_gpu_compat import read_uleb, encode_uleb
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+from n0ir import sign
 
 def decode_movw_movt(hw1, hw2):
     # Thumb-2 T3 encoding:
@@ -234,8 +236,7 @@ def rewrite_export_trie(trie, text_vm, map_va):
     return bytes(out)
 
 def compact_dylib(path):
-    subprocess.run(["codesign", "--remove-signature", path],
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    sign.unsign(path)
     buf = bytearray(open(path, "rb").read())
     ncmds, sizeofcmds = struct.unpack_from("<II", buf, 16)
 
@@ -464,8 +465,7 @@ def compact_dylib(path):
 
     with open(path, "wb") as wf:
         wf.write(buf)
-    subprocess.check_call(["codesign", "-f", "-s", "-", path],
-                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    sign.sign(path)
     print(f"  {os.path.basename(path):26s}: {span_old:3d} MB -> {span_new:4d} KB  (text={text_hits}, stubs={stub_hits}, rebases={rebase_hits})")
 
 if __name__ == "__main__":

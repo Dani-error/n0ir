@@ -1,6 +1,6 @@
 #!/bin/bash
-# Build the programs, libraries and the camera plug-in that n0ir puts on the iPod.
-# Usage: tools/build.sh <out dir>      (needs Xcode; `n0ir prepare` runs it)
+# Build what n0ir puts on the iPod, except the video plug-ins (media/build_*.sh).
+# Usage: tools/build.sh <out dir>      (needs Xcode; `n0ir prepare` and `n0ir tools` run it)
 #
 # The SDK has no 32-bit libSystem, so everything links against common/libSystem.tbd, which lists only symbols iOS 6 has.
 # -marm: the linker drops the Thumb bit of constructors, and the host process would die in ours.
@@ -65,9 +65,6 @@ library n0ir_passcode "$OBJ/CF.tbd"
 hosted tweaks/n0ir_tweaks
 library n0ir_tweaks
 
-# The converter also runs here, on the jailbreak's packages.
-cc -Os -Wall -Wno-deprecated-declarations -o "$OUT/tweakfix_host" tweaks/n0ir_tweakfix.c
-
 # The camera plug-in needs hardware division: armv7s.
 sed 's/armv7-ios/armv7s-ios/' $SYS > "$OBJ/sys7s.tbd"
 xcrun clang -target armv7s-apple-ios6.0 -marm -O2 -fno-stack-protector -Wall -Wno-unused-function -Wno-incompatible-sysroot \
@@ -75,3 +72,7 @@ xcrun clang -target armv7s-apple-ios6.0 -marm -O2 -fno-stack-protector -Wall -Wn
 xcrun ld -arch armv7s -platform_version ios 6.0 6.0 -dylib -install_name /System/Library/MediaCapture/H6ISP.mediacapture \
     -exported_symbol _H6ISPCaptureDeviceCreate -o "$OUT/H6ISP.mediacapture" "$OBJ/cam.o" "$OBJ/sys7s.tbd"
 codesign -f -s - "$OUT/H6ISP.mediacapture"
+
+gpu/build_shim.sh "$OUT"
+gpu/build_redirector.sh "$OUT"
+installer/build.sh "$OUT/n0ir_installer"

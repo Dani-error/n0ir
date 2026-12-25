@@ -8,7 +8,7 @@ import argparse
 import os
 import sys
 
-from . import boot, checkm8, console, device, dfu, install, pongo, sources, toolchain, usb
+from . import boot, checkm8, console, device, dfu, install, ipodtools, pongo, sources, toolchain, usb
 from .device import Mode
 from .errors import N0irError
 
@@ -56,6 +56,11 @@ def cmd_prepare(args) -> int:
     return 0
 
 
+def cmd_tools(args) -> int:
+    install.pack_tools(install.Options(folders=tuple(args.files or ()), yes=args.yes))
+    return 0
+
+
 def cmd_boot(args) -> int:
     install.boot_ios6(tweaks=not args.no_tweaks)
     return 0
@@ -97,11 +102,12 @@ def cmd_doctor(_args) -> int:
         console.ok(f"{'libusb':<15} {console.GREY}{usb.libusb_path()}{console.RESET}")
     else:
         ok = False
-        console.warn(f"{'libusb':<15} missing: brew install libusb")
+        console.warn(f"{'libusb':<15} missing: {toolchain.hint('brew install libusb')}")
     if ok:
         try:
             install.check_computer()
-            console.ok("Xcode and the Python packages")
+            console.ok("compiler and Python packages")
+            console.info("  the iPod's programs: " + ("built from tools/ with Xcode" if ipodtools.can_build() else "ready-built"))
         except N0irError as exc:
             ok = False
             console.warn(str(exc))
@@ -255,6 +261,9 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--no-tweaks", action="store_true",
                    help="with the jailbreak: load no tweaks this time, to remove one that breaks iOS 6")
     building(add("prepare", cmd_prepare, "download and build everything, without an iPod"))
+    c = add("tools", cmd_tools, "build the iPod's programs from tools/ and pack them for computers without Xcode (needs a Mac)")
+    c.add_argument("--files", action="append", metavar="PATH", help="FFmpeg's sources, or their folder")
+    c.add_argument("--yes", action="store_true", help="download missing files without asking")
     c = add("jailbreak", cmd_jailbreak, "add Cydia and tweaks to an installed iOS 6; erases nothing")
     c.add_argument("--remove", action="store_true", help="take it out again, with everything installed through Cydia (needs SSH)")
     add("clear-passcode", cmd_clear_passcode, "remove a forgotten iOS 6 passcode; erases nothing")
@@ -280,6 +289,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def run(argv: list[str]) -> int:
+    os.umask(0o022)             # the modes of new files end up on the iPod
     args = build_parser().parse_args(argv)
     if not args.command:
         return interactive()

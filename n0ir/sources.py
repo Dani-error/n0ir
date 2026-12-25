@@ -13,12 +13,13 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import urllib.request
 import zipfile
 from dataclasses import dataclass
 
-from . import console, vfdecrypt
+from . import console, hfs, vfdecrypt
 from .errors import N0irError
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -58,6 +59,11 @@ IOS10_ROOT = "058-66382-028.dmg"
 IOS6_ROOT = "048-2939-001.dmg"
 # Published key of that image (iPhone5,1 10B350).
 IOS6_ROOT_KEY = "1ab23a9c9e6c04f64cb817f3340e34bfba08f1d600c95cf568c8af0d97e9f8d25dabd066"
+
+
+def portable() -> bool:
+    """Without a Mac's own tools. N0IR_PORTABLE=1 does it the Linux way on a Mac, to test it."""
+    return sys.platform != "darwin" or bool(os.environ.get("N0IR_PORTABLE"))
 
 
 def home() -> str:
@@ -161,12 +167,13 @@ def vendored(*, yes: bool = False) -> None:
         raise N0irError(f"{how} failed: {r.stderr.strip()[-400:]}")
 
 
-def collect(memory: Memory, folders: list[str], *, yes: bool = False) -> dict[str, str]:
-    """{source name: path} for all of them; asks before downloading what is missing."""
+def collect(memory: Memory, folders: list[str], *, yes: bool = False, video: bool = True,
+            only: tuple[Source, ...] = ALL) -> dict[str, str]:
+    """{source name: path} for all of them; asks before downloading what is missing. `video`: with FFmpeg's sources."""
     console.step("Looking for the files n0ir starts from")
     where = [*folders, home(), os.getcwd(), os.path.expanduser("~/Downloads")]
     found, missing = {}, []
-    for src in ALL:
+    for src in (s for s in only if video or s is not FFMPEG):
         path = locate(src, memory, where)
         if path:
             found[src.name] = path
@@ -224,12 +231,29 @@ def ios10_image(ipsw: str):
 
 
 @contextlib.contextmanager
-def mounted(image: str, *, write: bool = False):
-    """Mount a disk image out of the way, without owners."""
+def mounted(image: str, *, only: tuple[str, ...] = ()):
+    """The files of a disk image. A Mac mounts it, without owners. Elsewhere they are copied out: with `only` just those,
+    for now; else all of them, and they stay in a folder next to the image (iOS 6: 1.7 GB)."""
+    if portable():
+        folder = tempfile.mkdtemp(prefix=".files-", dir=home()) if only else os.path.splitext(image)[0]
+        try:
+            if only or not os.path.isdir(folder):
+                console.info(f"· reading {os.path.basename(image)}")
+                new = folder if only else folder + ".new"
+                if not only and os.path.isdir(new):
+                    hfs.remove(new)
+                with contextlib.closing(hfs.Image(image)) as opened:
+                    hfs.Volume(opened).extract(new, only=only)
+                if not only:
+                    os.rename(new, folder)
+            yield folder
+        finally:
+            if only:
+                hfs.remove(folder)
+        return
     point = tempfile.mkdtemp(prefix="n0ir-")
-    mode = [] if write else ["-readonly"]
     try:
-        r = subprocess.run(["hdiutil", "attach", "-nobrowse", "-owners", "off", "-noverify", *mode,
+        r = subprocess.run(["hdiutil", "attach", "-nobrowse", "-owners", "off", "-noverify", "-readonly",
                             "-mountpoint", point, image], capture_output=True, text=True, stdin=subprocess.DEVNULL)
         if r.returncode:
             raise N0irError(f"could not mount {os.path.basename(image)}: {(r.stderr or r.stdout).strip()}")

@@ -77,6 +77,8 @@ def items(stock: str, adapted: str) -> tuple[list[Item], list[Item]]:
         if rel in changed and rel not in files:
             mode = stat.S_IMODE(os.lstat(source).st_mode)
         kind = os.lstat(source).st_mode
+        if stat.S_ISLNK(kind):
+            mode = 0o755                    # Linux always says 0o777
         if not (stat.S_ISREG(kind) or stat.S_ISDIR(kind) or stat.S_ISLNK(kind)):
             continue
         if rel.startswith(VAR + "/"):

@@ -257,7 +257,7 @@ def app_switch(prefs: bytes, on: bool) -> bytes:
 
 def _settings(live: ios6.Live, on: bool) -> None:
     """The two files that also hold the user's own settings: change our part of them only."""
-    certs = roots.mac_roots()
+    certs = roots.system_roots()
     for rel, change, owner in ((BACKBOARDD_PREFS, lambda old: app_switch(old, on), "501:501"),
                                (roots.STORE, lambda old: roots.update(old, certs, remove=not on), "64:0")):
         path = f"/{rel}"
@@ -401,7 +401,7 @@ def offline(tree: Tree, system: list[flash.Item], data: list[flash.Item], folder
     for name, rels in (("old", old), ("new", new)):
         put(f"{state}/{name}", "".join(f"/{rel}\n" for rel in rels).encode(), 0o644, (0, 0))
     put(BACKBOARDD_PREFS, app_switch(read(BACKBOARDD_PREFS) or b"", True), 0o600, (501, 501))
-    put(roots.STORE, roots.update(read(roots.STORE) or b"", roots.mac_roots()), 0o600, (64, 0))
+    put(roots.STORE, roots.update(read(roots.STORE) or b"", roots.system_roots()), 0o600, (64, 0))
     var = flash.VAR + "/"
     return ([i for rel, i in out.items() if not rel.startswith(var)],
             [flash.Item(rel[len(var):], i.source, i.mode, i.owner) for rel, i in out.items() if rel.startswith(var)])

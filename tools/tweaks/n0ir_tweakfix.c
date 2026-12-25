@@ -22,13 +22,19 @@
  * line of that file calls this to move the folder away; --watch, the first thing launchd starts, moves it back.
  * A file is replaced by rename, never written in place: the kernel keeps a signature per inode, and it may be in use.
  * Build: tools/build.sh.  SPDX-License-Identifier: GPL-2.0-or-later */
+#ifdef N0IR_OPENSSL                     /* on a Linux computer, which only converts packages */
+#include <openssl/sha.h>
+#define CC_SHA1(data, size, out) SHA1(data, size, out)
+#define CC_SHA256(data, size, out) SHA256(data, size, out)
+#else
 #include <CommonCrypto/CommonDigest.h>
+#include <sys/event.h>
+#endif
 #include <dirent.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/event.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -284,6 +290,9 @@ static void visit(const char **what, u32 *sum) {
     if (what == folders) packages(sum);
 }
 
+#ifdef N0IR_OPENSSL
+static void watch(const char **what) { (void)what; }
+#else
 /* Ask to be woken when something is added to, renamed in or removed from a folder. */
 static int kq, watched;
 static void notice(const char *path, int depth) {
@@ -334,6 +343,8 @@ static void watch(const char **what) {
         for (int fd = getdtablesize() - 1; fd > 2; fd--) close(fd);
     }
 }
+
+#endif
 
 int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "--keep-socket")) {

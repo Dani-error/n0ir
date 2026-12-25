@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Today's root certificates for iOS 6, whose own list is from 2013.
 
-They come from this Mac's list, which Apple maintains. They go where iOS 6 keeps certificates the user trusts:
+They come from this computer's list, which Apple or the Linux distribution maintains. They go where iOS 6 keeps certificates the user trusts:
 the securityd database TrustStore.sqlite3, one row per certificate. Apple's 2013 list is not changed.
 """
 from __future__ import annotations
@@ -16,10 +16,12 @@ import sqlite3
 import subprocess
 import tempfile
 
+from . import sources
 from .errors import N0irError
 
 STORE = "private/var/Keychains/TrustStore.sqlite3"
 MAC = "/System/Library/Keychains/SystemRootCertificates.keychain"
+LINUX = ("/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/cert.pem")
 SCHEMA = ("CREATE TABLE tsettings(sha1 BLOB NOT NULL DEFAULT '',subj BLOB NOT NULL DEFAULT '',tset BLOB,data BLOB,"
           "PRIMARY KEY(sha1))", "CREATE INDEX isubj ON tsettings(subj)")
 # No restrictions: trusted as a root for everything.
@@ -27,13 +29,20 @@ TRUSTED = (b'<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//
            b'"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<array/>\n</plist>\n')
 
 
-def mac_roots() -> list[bytes]:
-    """Every root certificate this Mac came with (DER)."""
-    r = subprocess.run(["security", "find-certificate", "-a", "-p", MAC], capture_output=True, text=True)
-    found = [base64.b64decode(b) for b in
-             re.findall(r"-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----", r.stdout, re.S)]
-    if r.returncode or len(found) < 50:
-        raise N0irError("cannot read this Mac's root certificates")
+def system_roots() -> list[bytes]:
+    """Every root certificate this computer came with (DER)."""
+    text = ""
+    if not sources.portable():
+        text = subprocess.run(["security", "find-certificate", "-a", "-p", MAC], capture_output=True, text=True).stdout
+    for path in LINUX if sources.portable() else ():
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8", errors="replace") as f:
+                text = f.read()
+            break
+    found = [base64.b64decode(b) for b in re.findall(r"-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----", text, re.S)]
+    if len(found) < 50:
+        raise N0irError("cannot read this computer's root certificates" + (
+            "" if not sources.portable() else "; install the package ca-certificates"))
     return found
 
 

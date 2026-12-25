@@ -10,24 +10,21 @@ install()  boot the installer (a ramdisk that runs tools/installer/installer.c) 
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import os
-import platform
 import shutil
-import subprocess
 import sys
 import tarfile
 import tempfile
 import time
 from dataclasses import dataclass
 
-from . import agent, boot, bootlogo, console, dfu, firmware, flash, gpt, images, ios6, sources, toolchain
+from . import agent, boot, bootlogo, console, dfu, firmware, flash, gpt, hfs, images, ios6, ipodtools, sources, toolchain
 from . import jailbreak as jb
 from .errors import DeviceError, N0irError
+from .ipodtools import fingerprint, script, tool
 from .targets import IPOD_TOUCH_6
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_TOOLS = os.path.join(_ROOT, "tools")
 SPARE = 512 << 20           # free space iOS 6 keeps on its system partition
 
 
@@ -47,12 +44,16 @@ def path(name: str) -> str:
 
 BOOT, INSTALLER, TREE = "boot", "installer", "ios6_adapted"
 HELPERS, GPU, KEYS, DEBS = "ios6_helpers", "ios6_gpu", "ssh", "jailbreak/debs"
+# What tools/gpu takes from iOS 10.
+GPU_FROM_IOS10 = ("System/Library/Caches/com.apple.dyld", "usr/lib/dyld", *(f"System/Library/{n}" for n in (
+    "PrivateFrameworks/AGXCompilerCore.framework", "PrivateFrameworks/IOAccelerator.framework",
+    "Frameworks/OpenGLES.framework", "Extensions/AGXGLDriver.bundle")))
 
 
 # ---------------------------------------------------------------- on the computer
 def check_computer() -> None:
-    if platform.system() != "Darwin":
-        raise N0irError("preparing iOS 6 needs macOS with Xcode (to mount Apple's images and build for the iPod)")
+    if sys.platform not in ("darwin", "linux"):
+        raise N0irError("n0ir runs on macOS and Linux")
     toolchain.find("irecovery")
     try:
         import lzss  # noqa: F401
@@ -60,37 +61,9 @@ def check_computer() -> None:
         from Crypto.Cipher import AES  # noqa: F401
     except ImportError as exc:
         raise N0irError(f"a Python package is missing ({exc.name}); run: pip install -e .") from exc
-    if subprocess.run(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], capture_output=True).returncode:
-        raise N0irError("Xcode with the iOS SDK is needed to build the iPod's helper programs")
-
-
-def fingerprint(*parts: object) -> str:
-    """A hash over texts and files (folders: every file in them), wherever they are."""
-    h = hashlib.sha256()
-    for part in parts:
-        names = [str(part)]
-        if os.path.isdir(names[0]):
-            names = sorted(os.path.join(b, n) for b, d, f in os.walk(names[0]) for n in f
-                           if "__pycache__" not in b and not n.startswith("."))
-        for name in names:
-            known = os.path.exists(str(part))
-            h.update((os.path.relpath(name, os.path.dirname(str(part))) if known else name).encode() + b"\0")
-            if os.path.isfile(name):
-                with open(name, "rb") as f:
-                    h.update(hashlib.sha256(f.read()).digest())
-    return h.hexdigest()
-
-
-def _script(what: str, *argv: str) -> None:
-    console.info(f"· {what}")
-    r = subprocess.run(argv, capture_output=True, text=True, stdin=subprocess.DEVNULL)
-    if r.returncode:
-        tail = (r.stderr + r.stdout).strip().splitlines()[-8:]
-        raise N0irError(f"{what} failed:\n    " + "\n    ".join(tail))
-
-
-def _tool(*names: str) -> list[str]:
-    return [os.path.join(_TOOLS, n) for n in names]
+    missing = [n for n in ("clang", "make", "xxd", "ssh-keygen") if not shutil.which(n)]
+    if missing:
+        raise N0irError(f"missing: {', '.join(missing)}. " + toolchain.hint("xcode-select --install", toolchain.DEBIAN))
 
 
 def _replace(new: str, old: str) -> None:
@@ -105,6 +78,14 @@ def _need_space(size: int) -> None:
         raise N0irError(f"{sources.human(size)} of free space needed in {sources.home()}, {sources.human(free)} left")
 
 
+def pack_tools(opt: Options) -> None:
+    """`n0ir tools`: build the iPod's programs from tools/ and pack them for computers without Xcode."""
+    os.makedirs(sources.home(), exist_ok=True)
+    sources.vendored(yes=opt.yes)
+    found = sources.collect(sources.Memory(path("prepared.json")), list(opt.folders), yes=opt.yes, only=(sources.FFMPEG,))
+    ipodtools.pack(found[sources.FFMPEG.name])
+
+
 def prepare(opt: Options) -> dict[str, str]:
     """Build what is missing or out of date. Nothing here touches the iPod.
 
@@ -114,10 +95,10 @@ def prepare(opt: Options) -> dict[str, str]:
     os.makedirs(sources.home(), exist_ok=True)
     memory = sources.Memory(path("prepared.json"))
     sources.vendored(yes=opt.yes)
-    found = sources.collect(memory, list(opt.folders), yes=opt.yes)
+    builds = ipodtools.can_build()
+    found = sources.collect(memory, list(opt.folders), yes=opt.yes, video=builds)
     ipsw10, ipsw6 = found[sources.IOS10.name], found[sources.IOS6.name]
-    ticket, ffmpeg = found[sources.TICKET.name], found[sources.FFMPEG.name]
-    x264 = os.path.join(sources.VENDOR, "x264")
+    ticket = found[sources.TICKET.name]
 
     def todo(name: str, output: str, *inputs: object) -> str | None:
         """The new fingerprint when `output` has to be made, else None."""
@@ -126,21 +107,17 @@ def prepare(opt: Options) -> dict[str, str]:
 
     console.step("Building the iPod's files (only what changed)")
     ours = [os.path.join(sources.VENDOR, m) for m in sources.MODULES if "/" not in m and m != "x264"]
-    if new := todo("tools", toolchain.BUILT, *_tool("host"), *ours):
-        _script("gaster, img4 and iBoot64Patcher", *_tool("host/build.sh"), path(toolchain.BUILT))
+    if new := todo("tools", toolchain.BUILT, *tool("host", "tweaks/n0ir_tweakfix.c"), *ours):
+        script("gaster, img4 and iBoot64Patcher", *tool("host/build.sh"), path(toolchain.BUILT))
         memory.set("tools", new)
-    if new := todo("helpers", HELPERS, *_tool("build.sh", "common", "system", "tweaks", "debug", "gpu/n0ir_chroot.c",
-                                              "gpu/n0ir_gltest.c", "media/n0ir_h6isp.c")):
-        _script("helper programs", *_tool("build.sh"), path(HELPERS))
-        memory.set("helpers", new)
-    for name, plugin, script, tars in (("encoder", "H264H2.videoencoder", "media/build_encoder.sh", [x264]),
-                                       ("decoder", "H264H2.videodecoder", "media/build_decoder.sh", [ffmpeg, x264])):
-        if new := todo(name, f"{HELPERS}/{plugin}", *_tool(script, f"media/n0ir_h264{name[:3]}.c", f"media/{name}.tbd", "common/cc.sh"),
-                       x264, sources.FFMPEG.sha256):
-            _script(f"video {name} (takes a minute or two)", *_tool(script), *tars, path(HELPERS))
-            memory.set(name, new)
+    if builds:
+        os.makedirs(path(HELPERS), exist_ok=True)
+        ipodtools.build(path(HELPERS), found[sources.FFMPEG.name], memory)
+    else:
+        ipodtools.unpack(path(HELPERS), memory)
 
-    gpu = todo("gpu", GPU, *_tool("gpu"), path(f"{HELPERS}/n0ir_chroot"))
+    gpu = todo("gpu", GPU, *tool("gpu"), os.path.join(_ROOT, "n0ir", "sign.py"),
+               *(path(f"{HELPERS}/{n}") for n in ("n0ir_chroot", "OpenGLES", "libn0irGPUCompat.dylib", "agx_compilerd")))
     package = [os.path.join(_ROOT, "n0ir", n) for n in ("ios6.py", "data")]
     ssh = (jb.ssh_root(path(DEBS), path("ssh_root")), path(KEYS)) if opt.ssh else None
     with_ssh = [os.path.join(ssh[0], f) for f in ios6.SSH_FILES] + [ssh[1]] if ssh else []
@@ -149,12 +126,13 @@ def prepare(opt: Options) -> dict[str, str]:
         if not os.path.exists(path("ios6_root.dmg")):
             _need_space(2100 << 20)
         image6 = sources.ios6_image(ipsw6)
-        _need_space((3400 if gpu else 2600) << 20)
+        _need_space(((3400 if gpu else 2600) + (3000 if sources.portable() else 0)) << 20)
         with contextlib.ExitStack() as stack:
-            root10 = stack.enter_context(sources.mounted(stack.enter_context(sources.ios10_image(ipsw10))))
+            root10 = stack.enter_context(sources.mounted(stack.enter_context(sources.ios10_image(ipsw10)),
+                                                         only=ios6.FROM_IOS10 + GPU_FROM_IOS10))
             if gpu:
                 shutil.rmtree(path(GPU + ".new"), ignore_errors=True)
-                _script("GPU drawing", sys.executable, *_tool("gpu/build_overlay.py"), root10, path(HELPERS),
+                script("GPU drawing", sys.executable, *tool("gpu/build_overlay.py"), root10, path(HELPERS),
                         path(GPU + ".new"))
                 _replace(path(GPU + ".new"), path(GPU))
                 memory.set("gpu", gpu)
@@ -174,7 +152,8 @@ def prepare(opt: Options) -> dict[str, str]:
         with sources.mounted(sources.ios6_image(ipsw6)) as root6:
             bootlogo.build(root6, path(BOOT))
         memory.set("boot", new)
-    if new := todo("installer", INSTALLER, *chain, *_tool("installer"), opt.verbose):
+    if new := todo("installer", INSTALLER, *chain, path(f"{HELPERS}/{ipodtools.INSTALLER}"), os.path.join(_ROOT, "n0ir", "hfs.py"),
+                      opt.verbose):
         console.info("· boot images for the installer")
         prep = images.Preparer(fw, IPOD_TOUCH_6, workdir=path(INSTALLER))
         prep.build(ticket, boot_args=images.installer_boot_args(verbose=opt.verbose), max_stage=2)
@@ -188,15 +167,9 @@ def prepare(opt: Options) -> dict[str, str]:
 
 def _ramdisk(prep: images.Preparer) -> None:
     """Apple's restore ramdisk with our installer in place of its restore program."""
-    program, dmg = prep._path("n0ir_installer"), prep.payload(firmware.RESTORE_RAMDISK, "ramdisk.dmg")
-    _script("the installer", *_tool("installer/build.sh"), program)
-    with sources.mounted(dmg, write=True) as root:
-        # The image is full and the stock program is stored compressed: writing over it would expand it
-        # first and fail. Without it there is room.
-        target = os.path.join(root, "usr/local/bin/restored_external")
-        os.remove(target)
-        shutil.copyfile(program, target)
-        os.chmod(target, 0o755)
+    dmg = prep.payload(firmware.RESTORE_RAMDISK, "ramdisk.dmg")
+    with open(path(f"{HELPERS}/{ipodtools.INSTALLER}"), "rb") as f:
+        hfs.replace(dmg, "usr/local/bin/restored_external", f.read())
     prep._stitch(dmg, "ramdisk.img4", "rdsk")
 
 
@@ -402,7 +375,7 @@ def jailbreak_files(image: str) -> jb.Tree:
     debs = jb.fetch(path(DEBS))
     ours = [*ios6.Live(path(TREE), "").tree_files(), ios6.CACHE]
     with sources.mounted(image) as stock:
-        return jb.build(debs, stock, path(HELPERS), path(f"{HELPERS}/tweakfix_host"), ours)
+        return jb.build(debs, stock, path(HELPERS), path(f"{toolchain.BUILT}/tweakfix_host"), ours)
 
 
 def jailbreak(live: ios6.Live | None, *, add: bool = True) -> None:

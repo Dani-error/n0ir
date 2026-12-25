@@ -86,7 +86,7 @@ def _identify_normal(serial: str) -> Device:
         return Device(
             Mode.NORMAL, raw=serial,
             identity_warning="install libimobiledevice to read the model in normal iOS mode "
-                             "(brew install libimobiledevice)",
+                             f"({toolchain.TOOLS['ideviceinfo'].install})",
         )
 
     try:

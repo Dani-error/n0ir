@@ -320,7 +320,7 @@ class TestInstall(Trees):
                 mock.patch.object(install, "jailbreak_files", return_value=tree), \
                 mock.patch.object(install.sources, "mounted", return_value=contextlib.nullcontext("stock")), \
                 mock.patch.object(install.flash, "items", return_value=(self.system, self.data)), \
-                mock.patch.object(jailbreak.roots, "mac_roots", return_value=[]), \
+                mock.patch.object(jailbreak.roots, "system_roots", return_value=[]), \
                 mock.patch.object(install.dfu, "guide"), mock.patch.object(install, "boot_ios6") as booted, \
                 mock.patch.object(install, "start_installer", return_value=(link, link.hello())):
             install.jailbreak(None)

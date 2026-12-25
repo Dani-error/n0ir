@@ -8,6 +8,7 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -53,8 +54,9 @@ class TestTweakfix(unittest.TestCase):
         cls.tools = tempfile.mkdtemp()
         cls.addClassCleanup(shutil.rmtree, cls.tools)
         cls.exe = os.path.join(cls.tools, "tweakfix")
-        subprocess.run(["cc", "-Wno-deprecated-declarations", "-fsanitize=address,undefined", "-fno-sanitize-recover",
-                        os.path.join(HERE, "../tools/tweaks/n0ir_tweakfix.c"), "-o", cls.exe], check=True, capture_output=True)
+        linux = [] if sys.platform == "darwin" else ["-DN0IR_OPENSSL"]
+        subprocess.run(["cc", *linux, "-Wno-deprecated-declarations", "-fsanitize=address,undefined", "-fno-sanitize-recover",
+                        os.path.join(HERE, "../tools/tweaks/n0ir_tweakfix.c"), "-o", cls.exe, *(["-lcrypto"] if linux else [])], check=True, capture_output=True)
 
     def setUp(self):
         self.dir = tempfile.mkdtemp()
@@ -101,6 +103,7 @@ class TestTweakfix(unittest.TestCase):
         r = subprocess.run([self.exe, self.dir], capture_output=True, text=True)
         self.assertEqual((r.returncode, r.stderr), (1, ""), "some are broken, none may stop it")
 
+    @unittest.skipUnless(sys.platform == "darwin", "only the iPod watches its folders")
     def test_watching_converts_what_arrives_later(self):
         folder = os.path.join(self.dir, "Library/MobileSubstrate/DynamicLibraries")       # does not exist yet
         p = subprocess.Popen([self.exe, "--watch", folder], stdout=subprocess.PIPE)

@@ -10,11 +10,15 @@ iOS 6 on the iPod touch 6G.
 Apple shipped this iPod (`iPod7,1`, A8) with iOS 8.4. n0ir puts iOS 6.1.4 on it: Apple's own system from the iPhone 5
 firmware, running on the iPod's iOS 10.2.1 kernel, which is patched in memory at every start.
 
-It is **tethered**. Whenever the iPod has been off, it needs a Mac to start again.
+It is **tethered**. Whenever the iPod has been off, it needs a computer to start again.
 
 ## Install
 
-You need a Mac with Xcode and Python 3.9 or later, an iPod touch 6G on any iOS version, and a USB-A cable. A USB-C hub is fine.
+You need a Mac with Xcode, or a Linux computer, with Python 3.9 or later. You also need an iPod touch 6G on any iOS version and a USB-A
+cable. A USB-C hub is fine.
+
+**Linux is new and experimental:** it builds the same files as a Mac, but nobody has installed from it yet. It needs
+[a few packages](docs/install.md#linux) first.
 
 ```bash
 git clone --recurse-submodules https://github.com/Dani-error/n0ir.git
@@ -47,7 +51,7 @@ n0ir boot
 
 What does not:
 
-- **Starting without a Mac.**
+- **Starting without a computer.**
 - **HDR photos and video stabilisation.** The camera plug-in does not have them.
 - **Wi-Fi login pages** do not open by themselves.
 - **Erase All Content and Software Update** are switched off. The first would delete files n0ir needs, the second would download iOS 12.

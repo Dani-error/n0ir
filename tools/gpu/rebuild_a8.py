@@ -24,12 +24,15 @@
 align the segments, rename what clashes with iOS 6 (IOAccelerator -> IOAccelerat10, ...), point iOS 10 symbols at
 libn0irGPUCompat.dylib and sign. Run by build_stack.py, which sets N0IR_DSC10 (iOS 10's dyld_shared_cache_armv7s) and
 N0IR_GPU_OUT (where the libraries are)."""
-import struct, os, sys, shutil, subprocess
+import struct, os, sys, shutil
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from link_se_gpu_compat import (
     rewrite_bind_stream, encode_uleb, read_uleb, read_sleb, encode_sleb,
     COMPAT_PATH, COMPAT_SYMS
 )
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+from n0ir import sign
 
 DSC10 = os.environ["N0IR_DSC10"]
 _OUT = os.environ["N0IR_GPU_OUT"]
@@ -410,8 +413,7 @@ def main():
             lazy_blob = read_blob(orig_di[6], orig_di[7])
             exp_blob  = read_blob(orig_di[8], orig_di[9])
 
-            subprocess.run(["codesign", "--remove-signature", out_path],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            sign.unsign(out_path)
             src_buf = bytearray(open(out_path, "rb").read())
             # Strip LC_CODE_SIGNATURE if still present as last load command
             _nc, _szc = struct.unpack_from("<II", src_buf, 16)

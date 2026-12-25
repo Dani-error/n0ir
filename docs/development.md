@@ -14,13 +14,13 @@
 
 `n0ir install` is `prepare()` and `install()` in `n0ir/install.py`.
 
-`prepare()` runs on the Mac only. It fills `work/`:
+`prepare()` runs on the computer only. It fills `work/`:
 
 | Folder | Made by | Contents |
 |---|---|---|
-| `tools` | `tools/host/build.sh` | gaster, img4 and iBoot64Patcher, for the Mac |
+| `tools` | `tools/host/build.sh` | gaster, img4, iBoot64Patcher and the tweak converter, for the computer |
 | `ssh_root` | `jailbreak.py` | OpenSSH and bash, with `--ssh` |
-| `ios6_helpers` | `tools/build.sh`, `tools/media/` | our programs and plug-ins |
+| `ios6_helpers` | `ipodtools.py` | our programs and plug-ins, built from `tools/` or unpacked |
 | `ios6_gpu` | `tools/gpu/` | iOS 10's OpenGL ES, changed to load in iOS 6 |
 | `ios6_adapted` | `ios6.py` | every file that differs from stock iOS 6 |
 | `boot`, `installer` | `images.py`, `kernel/` | the two patched boot chains |
@@ -30,8 +30,36 @@
 except `ssh/` (the login key of an installed iPod) and your own files; `n0ir prepare` makes it again.
 
 `install()` boots Apple's 10.2.1 restore ramdisk with our program in place of `restored_external`. That program draws the screen and
-carries out simple requests over USB: read and write blocks, mount, unpack a tar. The Mac makes all decisions. The requests are listed
+carries out simple requests over USB: read and write blocks, mount, unpack a tar. The computer makes all decisions. The requests are listed
 at the top of `tools/installer/installer.c`.
+
+## Programs for the iPod
+
+A Mac with Xcode builds everything in `tools/` from source, and builds it again when you change something. Edit, run `n0ir prepare`, and
+the change is in the next install.
+
+Computers without Xcode use the same programs from `n0ir/data/ipod_tools.tar.xz`. After a change in `tools/` or `vendor/x264`, make that
+file again on a Mac and commit it with the change:
+
+```bash
+n0ir tools
+```
+
+The file holds a fingerprint of the sources. If they do not match, Linux refuses to use it and `tests/test_portable.py` fails.
+
+## Linux
+
+| On a Mac | On Linux |
+|---|---|
+| `hdiutil` mounts Apple's disk images | `hfs.py` copies the files out |
+| Xcode builds the programs for the iPod | they come ready-built |
+| gaster uses IOKit, img4 CommonCrypto | libusb and OpenSSL |
+| the root certificates come from the keychain | from `ca-certificates` |
+
+Both use `sign.py` to sign the GPU libraries and `hfs.py` to put the installer in the ramdisk. `N0IR_PORTABLE=1` takes the Linux way on a
+Mac. Everything it makes should be identical to the normal build.
+
+Linux's usbmuxd hides an iPod that does not say what it is, so the installer answers its question on port 62078.
 
 ## Rules
 

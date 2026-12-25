@@ -91,6 +91,8 @@ CAMERA_SETFILES = (
     ("IMX190_setfile_1421_01XX.bin", 0x76000, 0xa710, "393aeccfc7d4f273"),
     ("IMX190_setfile_1422_01XX.bin", 0x81000, 0xa710, "84504ac2f0ebbdfc"),
 )
+# What build_tree takes from iOS 10.
+FROM_IOS10 = (MTPROPS, WIFI_FIRMWARE, "usr/sbin/BlueTool", "usr/standalone/firmware/oscar", CAMERA_PLUGIN, CAMERA_FIRMWARE)
 MEDIATOOLBOX = "System/Library/Frameworks/MediaToolbox.framework"
 CAMERA_PLISTS = ("AVCaptureSession.plist", "CameraRollValidator.plist", "CameraSetup.plist",
                  "MediaValidator.plist", "PassthroughTrimValidator.plist")

@@ -1,7 +1,7 @@
 # n0ir - iOS 6 on the iPod touch 6G.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""A TCP connection to a port on the iPod, through the usbmux service (built into macOS)."""
+"""A TCP connection to a port on the iPod, through the usbmux service (built into macOS, usbmuxd on Linux)."""
 from __future__ import annotations
 
 import plistlib

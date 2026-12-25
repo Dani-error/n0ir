@@ -19,10 +19,19 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 
 from . import sources
 from .errors import ToolMissing
+
+
+DEBIAN = ("sudo apt install clang make xxd libusb-1.0-0-dev libssl-dev usbmuxd irecovery libusbmuxd-tools "
+          "libimobiledevice-utils openssh-client")
+
+
+def hint(mac: str, linux: str = DEBIAN) -> str:
+    return mac if sys.platform == "darwin" else f"on Debian or Ubuntu: {linux}"
 
 
 BUILT = "tools"
@@ -46,7 +55,7 @@ TOOLS = {
     "irecovery": Tool(
         "irecovery", "N0IR_IRECOVERY",
         "sends images and commands to DFU/Recovery over USB",
-        "brew install libirecovery",
+        hint("brew install libirecovery"),
     ),
     "img4": Tool(
         "img4", "N0IR_IMG4",
@@ -64,12 +73,12 @@ TOOLS = {
     "iproxy": Tool(
         "iproxy", "N0IR_IPROXY",
         "tunnels the device's SSH port over USB (usbmux)",
-        "brew install libusbmuxd",
+        hint("brew install libusbmuxd"),
     ),
     "ideviceinfo": Tool(
         "ideviceinfo", "N0IR_IDEVICEINFO",
         "reads device identity from booted iOS over Lockdown/usbmux",
-        "brew install libimobiledevice",
+        hint("brew install libimobiledevice"),
     ),
 }
 
