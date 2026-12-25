@@ -914,8 +914,13 @@ user recording is a valid 720p H.264 + AAC file, but at 17 fps.
 - Speed: x264 alone does 78 fps at 720p and 40 fps at 1080p, so `capture_settings` makes recordings 720p.
 - VideoToolbox refuses any property missing from `CopySupportedPropertyDictionary` (-12900), the bitrate included.
 - The 17 fps came with a one-pixel-at-a-time NV12 to BGRA conversion in `H6ISP.mediacapture`. With NEON it takes 4 ms a
-  frame and the encoder 9 ms with the camera running; the frame rate in the Camera app is not yet re-measured.
+  frame and the encoder 9 ms with the camera running.
 
-**Video playback does not work yet.** `VTDecompressionSessionCreate` returns -12906 for H.264: the stock decoder needs
-`AppleVXD390`/`VXD375` and the A8 has `AppleVXD393`. Skeuse replaces `H264H2.videodecoder` with one on
-FFmpeg's libavcodec (`tools/ondevice/h264sw_videodecoder.c`).
+**Video playback.** `VTDecompressionSessionCreate` returned -12906 for H.264: the stock decoder needs `AppleVXD375` and
+the A8 has `AppleVXD393`. `tools/n0ir_h264dec.c` is Skeuse's decoder plug-in on FFmpeg's libavcodec, built by
+`tools/build_ios6_h264dec.sh`. On the iPod it decodes 160 of 160 test pictures with exact colours, 1.7 ms each at 720p.
+Not yet confirmed in Photos.
+
+**Recording speed, still open.** With the conversion fixed, the second user clip was 15 fps: 45 ms a frame in x264,
+although the same pictures take 12 ms with the camera closed. The recorder asks for thread priority 14; x264's threads now get 47. Not yet
+measured in the Camera app.

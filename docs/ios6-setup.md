@@ -24,7 +24,8 @@ python3 -m n0ir prepare --ios6 --quiet --root disk0s2 --ipsw <10.2.1.ipsw> --im4
 
 ```bash
 tools/build_ios6_helpers.sh
-tools/build_ios6_x264.sh <x264-stable.tar.bz2>      # video recording; optional
+tools/build_ios6_x264.sh <x264-stable.tar.bz2>                          # to record video; optional
+tools/build_ios6_h264dec.sh <ffmpeg-6.1.6.tar.xz> <x264-stable.tar.bz2>  # to play video; optional
 python3 tools/a8gpu/build_overlay.py <mounted 10.2.1> work/ios6_helpers work/ios6_gpu
 python3 -m n0ir ios6 build --rootfs <mounted 6.1.4> --mtprops N102.mtprops \
     --wifi C-4345__s-B1 --gpu work/ios6_gpu --keychain \
@@ -46,6 +47,7 @@ Output goes to `work/ios6_adapted`:
 | Wi-Fi firmware, `n0ir_wifiloader` and its job, `CaptiveNetworkSupport` off | the iPhone 5 loader cannot load this chip; hotspot login pages no longer open by themselves |
 | `n0ir_keywrap.dylib` in `securityd` (`--keychain`, opt-in) | the SEP-less keystore cannot wrap keys, so nothing is saved and protected Wi-Fi cannot be joined. **Weaker than stock:** the random key is a file on the iPod (`/var/Keychains/n0ir_keywrap.key`), so reading the whole disk reveals saved passwords; deleting it loses them |
 | `VirtualAudio` plug-in: `N78` entry matches `N102AP` | iOS 6 does not know this model and offers only the speaker: no Bluetooth sound |
+| `H264H2.videoencoder` (x264), `H264H2.videodecoder` (libavcodec) | iOS 6's own drive video blocks the A8 does not have. Recordings are 720p |
 | `Weather`: no `container-required` entitlement | iOS 10's kernel kills it at launch, since iOS 6 has no containermanagerd. It then runs without its sandbox container, like most stock iOS 6 apps |
 | `/etc/bluetool/` firmware and scripts (`--bluetooth`) | iOS 6 has no firmware for this Bluetooth chip, so `BTServer` crashed about every 12 s |
 | `H6ISP.mediacapture`, `H6ISP/`, `MediaToolbox.framework/N102/` (`--camera`) | iOS 6 has no driver plug-in for the A8 camera chip; also its firmware, sensor calibration and capture settings (no HDR or stabilisation) |

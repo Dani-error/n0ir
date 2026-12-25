@@ -29,6 +29,8 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <dlfcn.h>
+#include <pthread.h>
+#include <sched.h>
 #include <arm_neon.h>
 #include "x264.h"
 
@@ -285,6 +287,15 @@ static const char *const kProps[] = {
     "AllowFrameReordering", "AllowTemporalCompression", "H264EntropyMode", "NumberOfSlices", "NumberOfParallelCores",
     "Priority", "RealTime", "ThrottleForBackground", "ClientPID", "FigThreadPriority", "InputQueueMaxCount",
 };
+
+/* x264 is built with pthread_create renamed to this. The recorder asks for a low thread priority (14), and at the
+ * default one the slice threads lose the processor to the rest of the camera: 45 ms a frame against 12 ms alone. */
+int n0ir_pthread_create(pthread_t *t, const pthread_attr_t *a, void *(*fn)(void *), void *arg) {
+    int e = pthread_create(t, a, fn, arg);
+    struct sched_param sp = { .sched_priority = 47 };
+    if (!e) pthread_setschedparam(*t, SCHED_OTHER, &sp);
+    return e;
+}
 
 static int32_t number(const void *v) {
     int32_t n = 0;

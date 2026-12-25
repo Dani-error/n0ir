@@ -68,7 +68,8 @@ BT_SCRIPTS = {
     "deepsleep": ["device -D -S", "wake on", "hci reset", _BT_SLEEP, "wake off", "quit"],
 }
 CAMERA_PLUGIN = "System/Library/MediaCapture/H6ISP.mediacapture"
-VIDEO_ENCODER = "System/Library/VideoEncoders/H264H2.videoencoder"
+VIDEO_PLUGINS = (("System/Library/VideoEncoders/H264H2.videoencoder", "record", "tools/build_ios6_x264.sh"),
+                 ("System/Library/VideoDecoders/H264H2.videodecoder", "play", "tools/build_ios6_h264dec.sh"))
 CAMERA_DIR = "System/Library/MediaCapture/H6ISP"
 CAMERA_FIRMWARE = "System/Library/PrivateFrameworks/H6ISPServices.framework/adc-athena.bin.gz"
 # Sensor calibration inside iOS 10.2.1's own plug-in: name, offset, size, truncated SHA-256.
@@ -287,6 +288,7 @@ def build_tree(rootfs: str, out: str, mtprops: str | None = None,
         done += _add_camera(rootfs, out, camera, helpers)
     else:
         console.warn("no --camera: the cameras need files from a mounted iPod7,1 iOS 10.2.1 root filesystem")
+    done += _add_video(out, helpers)
     if keychain:
         done += _add_keychain(rootfs, out, helpers)
     else:
@@ -372,13 +374,21 @@ def _add_camera(rootfs: str, out: str, camera: str, helpers: str | None) -> list
         _write(out, rel, data)
     with open(plugin, "rb") as f:
         _write(out, CAMERA_PLUGIN, f.read(), 0o755)
-    encoder = os.path.join(helpers or "", os.path.basename(VIDEO_ENCODER))
-    if not os.path.isfile(encoder):
-        console.warn(f"no {encoder}: video recording will not work (tools/build_ios6_x264.sh builds it)")
-        return [*files, CAMERA_PLUGIN]
-    with open(encoder, "rb") as f:
-        _write(out, VIDEO_ENCODER, f.read(), 0o755)
-    return [*files, CAMERA_PLUGIN, VIDEO_ENCODER]
+    return [*files, CAMERA_PLUGIN]
+
+
+def _add_video(out: str, helpers: str | None) -> list[str]:
+    """Software H.264 plug-ins: iOS 6's own drive video blocks the A8 does not have."""
+    added = []
+    for rel, what, script in VIDEO_PLUGINS:
+        path = os.path.join(helpers or "", os.path.basename(rel))
+        if not os.path.isfile(path):
+            console.warn(f"no {path}: videos will not {what} ({script} builds it)")
+            continue
+        with open(path, "rb") as f:
+            _write(out, rel, f.read(), 0o755)
+        added.append(rel)
+    return added
 
 
 def _add_keychain(rootfs: str, out: str, helpers: str | None) -> list[str]:

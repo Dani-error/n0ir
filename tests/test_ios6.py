@@ -455,6 +455,15 @@ class TestMisc(unittest.TestCase):
         got = plistlib.loads(ios6.capture_settings(plistlib.dumps(src)))["AVCaptureDevices"][0]
         self.assertEqual(got["AVCaptureSessionPresetHigh"], preset(1280, 720, 10))
 
+    def test_video_plugins_are_optional(self):
+        with tempfile.TemporaryDirectory() as helpers, tempfile.TemporaryDirectory() as out:
+            self.assertEqual(ios6._add_video(out, helpers), [])
+            for rel, _what, _script in ios6.VIDEO_PLUGINS:
+                with open(os.path.join(helpers, os.path.basename(rel)), "wb") as f:
+                    f.write(b"plugin")
+            self.assertEqual(ios6._add_video(out, helpers), [v[0] for v in ios6.VIDEO_PLUGINS])
+            self.assertTrue(all(os.path.isfile(os.path.join(out, v[0])) for v in ios6.VIDEO_PLUGINS))
+
     def test_wifi_patch_refuses_other_code(self):
         last = max(range(len(wlan.EDITS)), key=lambda i: wlan.EDITS[i][0])
         self.assertEqual(patches.apple80211_ios6(self._wlan(spoil=last)[0]).status, "located")
