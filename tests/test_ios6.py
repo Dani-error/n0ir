@@ -116,6 +116,7 @@ class Device:
 
     def __init__(self, files):
         self.files = files
+        self.no_exec, self.flushed = set(), False
 
     def __call__(self, cmd, stdin):
         m = re.match(r"cat (\S+)(?: 2>/dev/null)?$", cmd)
@@ -131,6 +132,7 @@ class Device:
         m = re.search(r"mv (\S+) (\S+)$", cmd)
         if m:
             self.files[m[2]] = self.files.pop(m[1])
+            self.no_exec.discard(m[2])
             return 0, b""
         m = re.match(r"\S+ -r (\S+) (.*)$", cmd)
         if m:
@@ -146,6 +148,12 @@ class Device:
                 assert d[o:o + len(old) // 2].hex() == old
                 d[o:o + len(new) // 2] = bytes.fromhex(new)
                 self.files[path] = bytes(d)
+            return 0, b""
+        if cmd.startswith("for f in "):
+            names = cmd[9:cmd.index(";")].split()
+            return 0, "".join(n + "\n" for n in names if n in self.no_exec or n not in self.files).encode()
+        if cmd.endswith("n0ir_poke -s"):
+            self.flushed = True
             return 0, b""
         if cmd.startswith((": >> ", "rm -f ")):
             return 0, b""
@@ -294,6 +302,16 @@ class TestLive(Tmp):
         self.assertEqual(dev.files["/etc/a"], b"new")
         self.assertEqual(dev.files["/" + ios6.CACHE], b"..xx......" + b"M" * 70 + b"." * 20)
         self.assertEqual(live.sync(write=False), 0)
+
+    def test_lost_run_permission_is_found_and_repaired(self):
+        dev, live = self.live(b"..AA......" + b"L" * 70 + b"." * 20)
+        os.chmod(os.path.join(self.dir, "tree", "etc/a"), 0o755)
+        live.sync(write=True)
+        self.assertTrue(dev.flushed)
+        self.assertEqual(live.sync(write=False), 0)
+        dev.no_exec.add("/etc/a")
+        self.assertEqual(live.sync(write=False), 1)
+        self.assertEqual(live.sync(write=True), 0)
 
     def test_debug_never_renames_the_binaries(self):
         dev, live = self.live(b"")

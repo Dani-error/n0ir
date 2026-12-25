@@ -590,12 +590,26 @@ class Live:
             with open(path, "rb") as f:
                 self.push(f"private/var/root/{name}", f.read(), 0o755)
 
+    def not_executable(self) -> set[str]:
+        """Programs of the tree that the iPod has without their run permission (or not at all)."""
+        progs = [r for r in self.tree_files() if os.stat(os.path.join(self.tree, r)).st_mode & 0o100]
+        if not progs:
+            return set()
+        names = " ".join(shlex.quote("/" + r) for r in progs)
+        out = self.run(f'for f in {names}; do [ -x "$f" ] || echo "$f"; done').decode()
+        return {line[1:] for line in out.splitlines()}
+
+    def flush(self) -> None:
+        """Write everything to storage: the DFU reset that usually follows would lose the last changes."""
+        self.run("/var/root/n0ir_poke -s")
+
     def sync(self, *, write: bool) -> int:
         """Report (and with `write`, fix) every difference. Returns how many are left."""
         console.step("Applying the iOS 6 recipe" if write else "Checking iOS 6 against the recipe")
         if write:
             self.push_helpers()
         left = changed = 0
+        no_exec = self.not_executable()
         for rel in self.tree_files():
             local = os.path.join(self.tree, rel)
             want = _read(self.tree, rel)
@@ -605,6 +619,7 @@ class Live:
             else:
                 rc, cur = self._runner(f"cat {shlex.quote('/' + rel)} 2>/dev/null", b"")
                 same = rc == 0 and same_content(rel, cur, want)
+            same = same and rel not in no_exec
             if same:
                 console.ok(f"/{rel}")
             elif write:
@@ -628,6 +643,8 @@ class Live:
         left += len(st["todo"])
         report = console.ok if not st["todo"] else console.warn
         report(f"shared cache: {len(st['done'])} edits in place, {len(st['todo'])} missing")
+        if write:
+            self.flush()
         if changed:
             console.info("Reboot the iPod (DFU, then `n0ir boot`) for the changes to take effect.")
         return left
@@ -660,4 +677,5 @@ class Live:
                      f"echo 0 > {LOGS}/ft_mode; chmod 644 {LOGS}/ft_mode; : > {LOGS}/ui_trace")
         else:
             self.run(f"rm -f {LOGS}/ui_trace")
+        self.flush()
         console.ok(f"UI loggers {'on' if on else 'off'} from the next boot (logs in {LOGS})")

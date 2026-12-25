@@ -5,6 +5,7 @@ extern long write(int,const void*,unsigned long);
 extern int close(int);
 extern unsigned long strlen(const char*);
 extern int snprintf(char*,unsigned long,const char*,...);
+extern void *dlsym(void*,const char*);
 #define O_RDWR 2
 static int hx(char c){ if(c>='0'&&c<='9')return c-'0'; if(c>='a'&&c<='f')return c-'a'+10; if(c>='A'&&c<='F')return c-'A'+10; return -1; }
 static long long parsehex(const char*s){ long long v=0; if(s[0]=='0'&&(s[1]=='x'||s[1]=='X'))s+=2; for(;*s;s++){ int d=hx(*s); if(d<0)break; v=v*16+d; } return v; }
@@ -24,6 +25,11 @@ int main(int argc,char**argv){
     }
     close(rf); return 0;
   }
+  /* n0ir_poke -s : write everything to storage; a DFU reset right after an install lost file permissions */
+  if(argc==2 && argv[1][0]=='-' && argv[1][1]=='s'){
+    void (*sync)(void)=dlsym((void*)-2,"sync"); int (*fcntl)(int,int,...)=dlsym((void*)-2,"fcntl");
+    int d=open("/usr/libexec",0); if(!sync||!fcntl||d<0) return 1;
+    sync(); int r=fcntl(d,51 /* F_FULLFSYNC */); close(d); return r==-1; }
   if(argc<4){ write(2,"usage: n0ir_poke <file> <0xoffset> <hexbytes> [expect_hex]\n",57); return 2; }
   int fd=open(argv[1],O_RDWR); if(fd<0){ write(2,"open failed\n",12); return 1; }
   long long off=parsehex(argv[2]);

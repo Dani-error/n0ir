@@ -944,4 +944,6 @@ plug-ins came back by themselves; the first recording took 16 ms a frame and pla
 - **Boot logo:** a tethered boot skips the step that draws it. `n0ir logo` packs iOS 6's own picture for iBEC and `n0ir boot`
   sends it with `setpicture 0x1`, placed where backboardd draws the same picture (1, -70 from the centre).
 
-Rotation on screen and the logo are not yet confirmed.
+The logo and rotation are user-confirmed (Dec 25). On that first boot the loader did not run (launchd: exit 13): the DFU reset
+had come before iOS 6 wrote its run permission to storage. `n0ir ios6 apply` now ends with `n0ir_poke -s` (sync and
+F_FULLFSYNC), and `check` reports programs without run permission. Rotation after a boot without help is not yet tested.
