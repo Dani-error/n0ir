@@ -931,3 +931,17 @@ Recording, playback, quick mode and camera switches and Auto flash are user-conf
 
 After a DFU reboot with the normal boot images (Dec 25): GPU drawing, the CPU speed setting, Wi-Fi, Bluetooth and the video
 plug-ins came back by themselves; the first recording took 16 ms a frame and played back; no new crash logs.
+
+### Motion sensors and boot logo (Dec 25)
+
+- **Motion chip:** the M8 ("Oscar", on uart8) starts empty at every boot. The driver publishes `AppleOscarFirmware` with the
+  name of the file it wants (`coremotion-oscar2-iphone7.image`), and iOS 10's `oscard` sends it (user client type 0, method 0,
+  the whole file). iOS 6 has no such program; `n0ir_oscar` does the same and stays running for later restarts.
+  Seen live: `Oscar2 started`, an MPU6700, accelerometer and gyroscope events in iOS 6's HID system, z = -0.995 g lying flat.
+- **CoreMotion** picks its settings by the first letters of the model and knows no `N102`: no gyroscope, no device motion, no
+  data. One shared cache edit turns its `N78` entry into `N10`; a test program then got all three, with correct gravity.
+  CoreLocation and `locationd` have the same table and are left alone.
+- **Boot logo:** a tethered boot skips the step that draws it. `n0ir logo` packs iOS 6's own picture for iBEC and `n0ir boot`
+  sends it with `setpicture 0x1`, placed where backboardd draws the same picture (1, -70 from the centre).
+
+Rotation on screen and the logo are not yet confirmed.

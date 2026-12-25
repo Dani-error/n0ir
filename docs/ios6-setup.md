@@ -20,6 +20,12 @@ python3 -m n0ir prepare --ios6 --quiet --root disk0s2 --ipsw <10.2.1.ipsw> --im4
 
 `--quiet` leaves out `-v`, so the console does not cover the UI.
 
+Add iOS 6's Apple logo, which `n0ir boot` then shows before the kernel starts:
+
+```bash
+python3 -m n0ir logo --rootfs <mounted 6.1.4> --to <boot directory>
+```
+
 ## 2. Changed userland files (Mac only)
 
 ```bash
@@ -30,7 +36,8 @@ python3 tools/a8gpu/build_overlay.py <mounted 10.2.1> work/ios6_helpers work/ios
 python3 -m n0ir ios6 build --rootfs <mounted 6.1.4> --mtprops N102.mtprops \
     --wifi C-4345__s-B1 --gpu work/ios6_gpu --keychain \
     --bluetooth <mounted 10.2.1>/usr/sbin/BlueTool \
-    --camera <mounted 10.2.1>
+    --camera <mounted 10.2.1> \
+    --motion <mounted 10.2.1>/usr/standalone/firmware/oscar
 ```
 
 Leave out `build_overlay.py` and `--gpu` to draw in software (much slower).
@@ -39,7 +46,7 @@ Output goes to `work/ios6_adapted`:
 
 | File | Why |
 |---|---|
-| shared cache (112 edits), `dyld` (3), `lockdownd` (1) | 16 KB pages, iOS 10 kernel ABI, IOSurface lock size, activation |
+| shared cache (113 edits), `dyld` (3), `lockdownd` (1) | 16 KB pages, iOS 10 kernel ABI, IOSurface lock size, activation |
 | 107 plug-ins (`n0ir/data/ios6_realign16k.txt`) | `__LINKEDIT` moved to a 16 KB boundary; without it they kill the service that loads them (audio, mDNSResponder, ...) |
 | `N102AP.plist` | SpringBoard needs a capability file for this model; made from the iPhone 5's, without its phone features, so iOS 6 behaves as on an iPod touch |
 | `com.apple.backboardd.plist`, `/usr/libexec/n0ir_ui` | tests the GPU at each start, then runs backboardd with GPU or software drawing |
@@ -52,6 +59,7 @@ Output goes to `work/ios6_adapted`:
 | `Weather`: no `container-required` entitlement | iOS 10's kernel kills it at launch, since iOS 6 has no containermanagerd. It then runs without its sandbox container, like most stock iOS 6 apps |
 | `/etc/bluetool/` firmware and scripts (`--bluetooth`) | iOS 6 has no firmware for this Bluetooth chip, so `BTServer` crashed about every 12 s |
 | `H6ISP.mediacapture`, `H6ISP/`, `MediaToolbox.framework/N102/` (`--camera`) | iOS 6 has no driver plug-in for the A8 camera chip; also its firmware, sensor calibration and capture settings (no HDR or stabilisation) |
+| `n0ir_oscar`, its `com.n0ir.oscar` job and `firmware/oscar/` (`--motion`) | the motion chip starts empty and iOS 6 has nothing that loads its firmware: no rotation, accelerometer or gyroscope. One of the shared cache edits makes CoreMotion treat this model as an iPod touch 5G |
 | `N102.mtprops` | touch controller settings |
 | `fstab`, `com.apple.purplebuddy.plist` | disk layout, skip Setup |
 

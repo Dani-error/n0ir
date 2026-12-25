@@ -31,6 +31,7 @@
     { "off": "0x162c140", "new": "1420", "old": [ "e371f77ab979b838" ] },
     { "off": "0x165cc5e", "new": "4e363900", "old": [ "881f3687089abe10" ] },
     { "off": "0x1715778", "new": "1420", "old": [ "e371f77ab979b838" ] },
+    { "off": "0x17770de", "new": "3130", "old": [ "349c41201b62db85" ], "note": "CoreMotion: N10(2AP) uses the iPod touch 5G (N78) entry, for the gyroscope and device motion" },
     { "off": "0x17770e2", "new": "3639", "old": [ "44cb730c420480a0" ] },
     { "off": "0x1d58ff2", "new": "05e0", "old": [ "f4f319a0ce3d2f7b" ] },
     { "off": "0x1d590a6", "new": "05e0", "old": [ "f4f319a0ce3d2f7b" ] },

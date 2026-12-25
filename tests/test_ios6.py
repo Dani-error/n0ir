@@ -455,6 +455,19 @@ class TestMisc(unittest.TestCase):
         got = plistlib.loads(ios6.capture_settings(plistlib.dumps(src)))["AVCaptureDevices"][0]
         self.assertEqual(got["AVCaptureSessionPresetHigh"], preset(1280, 720, 10))
 
+    def test_motion_loader_needs_the_firmware(self):
+        with tempfile.TemporaryDirectory() as src, tempfile.TemporaryDirectory() as out:
+            with self.assertRaises(N0irError):
+                ios6._add_motion(out, src, src)
+            for name in ("n0ir_oscar", os.path.basename(ios6.MOTION_FIRMWARE)):
+                with open(os.path.join(src, name), "wb") as f:
+                    f.write(b"x")
+            self.assertEqual(len(ios6._add_motion(out, src, src)), 3)
+            with open(os.path.join(out, ios6.MOTION_JOB), "rb") as f:
+                job = plistlib.load(f)
+            self.assertTrue(job["KeepAlive"])
+            self.assertNotIn("UserName", job)
+
     def test_cpu_speed_job_runs_as_root_at_boot(self):
         with tempfile.TemporaryDirectory() as helpers, tempfile.TemporaryDirectory() as out:
             self.assertEqual(ios6._add_cpu_speed(out, helpers), [])

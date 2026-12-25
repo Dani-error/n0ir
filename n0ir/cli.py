@@ -22,7 +22,7 @@ import os
 import sys
 
 from . import boot as boot_mod
-from . import checkm8, console, device, dfu, firmware, images, pongo, ramdisk, targets, toolchain
+from . import bootlogo, checkm8, console, device, dfu, firmware, images, pongo, ramdisk, targets, toolchain
 from . import usb
 from .console import VERSION
 from .device import Mode
@@ -177,6 +177,7 @@ def cmd_boot(args) -> int:
             kernelcache=os.path.join(d, "kernelcache.img4"),
             trustcache=_opt(os.path.join(d, "trustcache.img4")),
             ramdisk=_opt(os.path.join(d, "ramdisk.img4")),
+            logo=_opt(os.path.join(d, bootlogo.LOGO_IMG4)),
         )
     else:
         if not (args.ibss and args.ibec and args.devicetree and args.kernelcache):
@@ -187,6 +188,11 @@ def cmd_boot(args) -> int:
             ramdisk=args.ramdisk,
         )
     boot_mod.boot_images(imgs)
+    return 0
+
+
+def cmd_logo(args) -> int:
+    bootlogo.build(args.rootfs, args.to)
     return 0
 
 
@@ -254,7 +260,7 @@ def cmd_ios6(args) -> int:
         if not args.rootfs:
             raise N0irError("build needs --rootfs (a mounted stock iPhone5,1 6.1.4 root filesystem)")
         ios6.build_tree(args.rootfs, args.tree, args.mtprops, args.gpu, args.wifi, args.helpers, args.keychain,
-                        args.bluetooth, args.camera)
+                        args.bluetooth, args.camera, args.motion)
         return 0
     with ios6.Live(args.tree, args.key, args.helpers, args.port) as live:
         if args.action == "debug":
@@ -418,6 +424,7 @@ def build_parser() -> argparse.ArgumentParser:
     i6.add_argument("--mtprops", help="build: N102.mtprops from an iPod7,1 iOS root (for touch)")
     i6.add_argument("--bluetooth", help="build: usr/sbin/BlueTool from an iPod7,1 10.2.1 root (holds the Bluetooth firmware)")
     i6.add_argument("--camera", help="build: mounted iPod7,1 10.2.1 root filesystem (camera firmware and calibration)")
+    i6.add_argument("--motion", help="build: usr/standalone/firmware/oscar from an iPod7,1 10.2.1 root (motion chip firmware)")
     i6.add_argument("--keychain", action="store_true",
                     help="build: let iOS 6 save passwords under a random key stored on the iPod (weaker than stock)")
     i6.add_argument("--wifi", help="build: C-4345__s-B1 folder from an iPod7,1 iOS root (usr/share/firmware/wifi)")
@@ -430,6 +437,11 @@ def build_parser() -> argparse.ArgumentParser:
     i6.add_argument("--port", type=int, default=2223, help="local forward port (default: 2223)")
     i6.add_argument("--off", action="store_true", help="debug: put the stock binaries back")
     i6.set_defaults(func=cmd_ios6)
+
+    lg = sub.add_parser("logo", help="add iOS 6's Apple logo to a prepared boot directory")
+    lg.add_argument("--rootfs", required=True, help="mounted stock iPhone5,1 6.1.4 (10B350) root filesystem")
+    lg.add_argument("--to", required=True, help="a directory prepared by `n0ir prepare`")
+    lg.set_defaults(func=cmd_logo)
 
     bt = sub.add_parser("boot", help="send a prepared IMG4 chain and bootx")
     bt.add_argument("--from", dest="from_dir", help="a directory prepared by `n0ir prepare`")

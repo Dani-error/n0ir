@@ -68,6 +68,7 @@ class BootImages:
     kernelcache: str
     trustcache: str | None = None
     ramdisk: str | None = None
+    logo: str | None = None
 
     def validate(self) -> None:
         for name in ("ibss", "ibec", "devicetree", "kernelcache"):
@@ -104,6 +105,10 @@ def boot_images(images: BootImages) -> None:
     # sending the next image (a fixed sleep is too short — the device is briefly
     # off the bus). Mirrors SSHRD_Script / Skeuse, which poll for Recovery here.
     _wait_for_recovery()
+
+    if images.logo:
+        send(images.logo)
+        cmd("setpicture 0x1")       # 0x0*: from memory; 0x*1: show it now
 
     send(images.devicetree)
     cmd("devicetree")

@@ -37,6 +37,10 @@ CACHE = "System/Library/Caches/com.apple.dyld/dyld_shared_cache_armv7s"
 BACKBOARDD_PLIST = "System/Library/LaunchDaemons/com.apple.backboardd.plist"
 UI_LAUNCHER = "usr/libexec/n0ir_ui"
 CPU_SPEED_TOOL = "usr/libexec/n0ir_clpc"
+MOTION_TOOL = "usr/libexec/n0ir_oscar"
+MOTION_JOB = "System/Library/LaunchDaemons/com.n0ir.oscar.plist"
+# The file the iPod7,1 driver asks for, despite its name.
+MOTION_FIRMWARE = "usr/standalone/firmware/oscar/coremotion-oscar2-iphone7.image"
 CPU_SPEED_JOB = "System/Library/LaunchDaemons/com.n0ir.clpc.plist"
 SPRINGBOARD_PLIST = "System/Library/LaunchDaemons/com.apple.SpringBoard.plist"
 MTPROPS = "usr/share/firmware/multitouch/N102.mtprops"
@@ -230,7 +234,8 @@ def ipod_capabilities(iphone5: bytes) -> bytes:
 def build_tree(rootfs: str, out: str, mtprops: str | None = None,
                gpu: str | None = None, wifi: str | None = None,
                helpers: str | None = None, keychain: bool = False,
-               bluetooth: str | None = None, camera: str | None = None) -> list[str]:
+               bluetooth: str | None = None, camera: str | None = None,
+               motion: str | None = None) -> list[str]:
     """Write the adapted files under `out`; returns their relative paths.
 
     `gpu` is a directory made by tools/a8gpu/build_overlay.py. Without it the UI is
@@ -239,6 +244,7 @@ def build_tree(rootfs: str, out: str, mtprops: str | None = None,
     under a random key kept on the iPod (from `helpers`), weaker than Apple's hardware keys.
     `bluetooth` is iOS 10's usr/sbin/BlueTool, which carries the chip's firmware.
     `camera` is a mounted iPod7,1 10.2.1 root (firmware and calibration); it needs `helpers` too.
+    `motion` is its usr/standalone/firmware/oscar; it needs `helpers` too.
     """
     console.step("Building the adapted iOS 6 files")
     recipe = load_edits()
@@ -290,6 +296,10 @@ def build_tree(rootfs: str, out: str, mtprops: str | None = None,
         done += _add_camera(rootfs, out, camera, helpers)
     else:
         console.warn("no --camera: the cameras need files from a mounted iPod7,1 iOS 10.2.1 root filesystem")
+    if motion:
+        done += _add_motion(out, motion, helpers)
+    else:
+        console.warn("no --motion: the screen cannot rotate without usr/standalone/firmware/oscar from an iPod7,1 iOS 10.2.1 root")
     done += _add_video(out, helpers) + _add_cpu_speed(out, helpers)
     if keychain:
         done += _add_keychain(rootfs, out, helpers)
@@ -391,6 +401,20 @@ def _add_video(out: str, helpers: str | None) -> list[str]:
             _write(out, rel, f.read(), 0o755)
         added.append(rel)
     return added
+
+
+def _add_motion(out: str, motion: str, helpers: str | None) -> list[str]:
+    """Firmware for the M8 motion chip and the job that loads it (see tools/n0ir_oscar.c)."""
+    tool = os.path.join(helpers or "", os.path.basename(MOTION_TOOL))
+    if not os.path.isfile(tool):
+        raise N0irError(f"no {tool}; run tools/build_ios6_helpers.sh first")
+    _write(out, MOTION_FIRMWARE, _read(motion, os.path.basename(MOTION_FIRMWARE)))
+    with open(tool, "rb") as f:
+        _write(out, MOTION_TOOL, f.read(), 0o755)
+    job = {"Label": "com.n0ir.oscar", "RunAtLoad": True, "KeepAlive": True, "ThrottleInterval": 30,
+           "ProgramArguments": ["/" + MOTION_TOOL], "StandardOutPath": "/var/log/n0ir_oscar.log"}
+    _write(out, MOTION_JOB, plistlib.dumps(job, fmt=plistlib.FMT_BINARY))
+    return [MOTION_FIRMWARE, MOTION_TOOL, MOTION_JOB]
 
 
 def _add_cpu_speed(out: str, helpers: str | None) -> list[str]:
