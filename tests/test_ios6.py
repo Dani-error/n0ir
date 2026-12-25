@@ -8,6 +8,7 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -76,6 +77,7 @@ class TestRecipeFile(unittest.TestCase):
             self.assertLessEqual(end, size, rel)
 
 
+@unittest.skipUnless(sys.platform == "darwin", "the passcode service needs Apple's headers")
 class TestPasscode(Tmp):
     """tools/system/n0ir_passcoded.c: setting, checking, changing, removing, and a damaged file."""
 
