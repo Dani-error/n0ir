@@ -948,3 +948,9 @@ The logo and rotation are user-confirmed (Dec 25). On that first boot the loader
 had come before iOS 6 wrote its run permission to storage. `n0ir ios6 apply` now ends with `n0ir_poke -s` (sync and
 F_FULLFSYNC), and `check` reports programs without run permission. After the next DFU reboot the
 chip started by itself and the screen rotated (user-confirmed).
+
+### Battery log
+
+`tools/n0ir_battery.c` writes charge (mAh), voltage, screen state, CPU use and the busiest programs to
+`/var/mobile/Library/Logs/battery.log` every minute; the header explains the columns. It is a measuring tool, not part of
+`n0ir ios6 build`: copy it to `/usr/libexec` with a `com.n0ir.battery` job (RunAtLoad, KeepAlive), and delete both afterwards.
