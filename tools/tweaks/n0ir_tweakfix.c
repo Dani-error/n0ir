@@ -17,6 +17,9 @@
  *
  * Without arguments: the folders packages put libraries in, and every file dpkg has listed. --watch: convert, then stay and convert again after every
  * change, once nothing has changed for two seconds. (launchd's WatchPaths never fires on this kernel.)
+ * --keep-socket: launchctl reads /etc/launchd.conf first and empties /tmp afterwards. The setenv in ours makes launchd
+ * create its socket in there, once, so it would be gone and nothing could load a service until the next start. The next
+ * line of that file calls this to move the folder away; --watch, the first thing launchd starts, moves it back.
  * A file is replaced by rename, never written in place: the kernel keeps a signature per inode, and it may be in use.
  * Build: tools/build.sh.  SPDX-License-Identifier: GPL-2.0-or-later */
 #include <CommonCrypto/CommonDigest.h>
@@ -36,6 +39,8 @@ typedef unsigned int u32;
 
 static const char *folders[] = { "/Library/MobileSubstrate/DynamicLibraries", "/Library/PreferenceBundles",
                                  "/Library/Frameworks", "/var/lib/dpkg/info", 0 };
+#define LAUNCHD "/private/var/tmp/launchd"
+#define KEPT "/private/var/db/n0ir_launchd"
 static u32 le(const u8 *p) { return p[0] | p[1] << 8 | p[2] << 16 | (u32)p[3] << 24; }
 static u32 be(const u8 *p) { return p[3] | p[2] << 8 | p[1] << 16 | (u32)p[0] << 24; }
 static void put(u8 *p, u32 v) { p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24; }
@@ -331,7 +336,13 @@ static void watch(const char **what) {
 }
 
 int main(int argc, char **argv) {
+    if (argc > 1 && !strcmp(argv[1], "--keep-socket")) {
+        unlink(KEPT "/sock");                           /* from a start that got no further */
+        rmdir(KEPT);
+        return rename(LAUNCHD, KEPT) != 0;
+    }
     int stay = argc > 1 && !strcmp(argv[1], "--watch");
+    if (stay) rename(KEPT, LAUNCHD);
     const char **what = argc > 1 + stay ? (const char **)argv + 1 + stay : folders;
     if (stay) watch(what);
     visit(what, 0);

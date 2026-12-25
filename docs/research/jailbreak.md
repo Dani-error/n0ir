@@ -19,6 +19,10 @@ The inserted library is `n0ir_tweaks`. It loads Substrate only if a tweak's filt
 if the kernel was not started with `n0ir_no_tweaks=1`. Substrate is never inserted directly: if a tweak then removed it, dyld would kill
 every program that asks for it. For the same reason, removing the jailbreak clears `launchd.conf` before it deletes the library.
 
+`launchctl` reads `launchd.conf` first and empties `/tmp` afterwards. The `setenv` in it makes launchd create `/var/tmp/launchd/sock`, once,
+so the cleanup deleted it. `launchctl load` then failed until the next start (`Socket is not connected`, but exit code 0), and services from
+packages such as OpenSSH did not come up. `n0ir_tweakfix --keep-socket` moves the folder to `/var/db` in between.
+
 The variable is removed from services without tweaks, because the 64-bit shader compiler cannot start with a 32-bit library.
 
 Icons are drawn once by `lsd` and kept in `Library/Caches/com.apple.IconsCache`. When tweaks were on at the last start and are off now, or the

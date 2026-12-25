@@ -124,7 +124,8 @@ class TestPackages(unittest.TestCase):
         self.assertIn("Package: mobilesubstrate\nStatus: hold ok installed\n", status)
         self.assertEqual(files[jailbreak.APPS_LIBRARY][1], b"loader")
         self.assertIn(".cydia_no_stash", files)
-        self.assertEqual(files[jailbreak.LAUNCHD_CONF][1], b"setenv DYLD_INSERT_LIBRARIES /usr/lib/libgmalloc.dylib\n")
+        self.assertEqual(files[jailbreak.LAUNCHD_CONF][1], b"setenv DYLD_INSERT_LIBRARIES /usr/lib/libgmalloc.dylib\n"
+                         b"bsexec .. /usr/libexec/n0ir_tweakfix --keep-socket\n")
         job = plistlib.loads(files[ios6.SPRINGBOARD_PLIST][1])
         self.assertEqual(job["EnvironmentVariables"]["DYLD_INSERT_LIBRARIES"], "/" + jailbreak.APPS_LIBRARY)
         self.assertEqual(job["ThrottleInterval"], 1)

@@ -34,7 +34,9 @@ APPS_LIBRARY = "usr/lib/libgmalloc.dylib"
 # Services get it from launchd, which reads this file when it starts. The library itself leaves those alone that no tweak
 # asks for. Example: WinterBoard has to be in lsd, which draws the icons.
 LAUNCHD_CONF = "private/etc/launchd.conf"
-LAUNCHD_CONF_TEXT = f"setenv DYLD_INSERT_LIBRARIES /{APPS_LIBRARY}\n".encode()
+# The second line keeps launchd's socket: see --keep-socket in tools/tweaks/n0ir_tweakfix.c.
+LAUNCHD_CONF_TEXT = (f"setenv DYLD_INSERT_LIBRARIES /{APPS_LIBRARY}\n"
+                     f"bsexec .. /{ios6.TWEAKFIX_TOOL} --keep-socket\n").encode()
 APPS_SWITCH = "BKGuardMallocAlways"
 BACKBOARDD_PREFS = "private/var/mobile/Library/Preferences/com.apple.backboardd.plist"
 DPKG = "private/var/lib/dpkg"
