@@ -107,6 +107,11 @@ class Installer:
             raise N0irError(f"{argv[0]} failed on the iPod (exit {status}):\n    " + "\n    ".join(out.strip().splitlines()[-6:]))
         return out
 
+    def cat(self, path: str) -> bytes | None:
+        """A file of a mounted volume, or None when there is none."""
+        size = int(self.ask("cat", path))
+        return None if size < 0 else self._bytes(size)
+
     def untar(self, folder: str, total: int, write) -> str:
         """Unpack a tar into `folder`; `write(file)` produces it. The iPod moves its own progress bar."""
         self._send(f"untar\t{folder}\t{total}\n".encode())

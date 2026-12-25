@@ -26,12 +26,21 @@ def _options(args) -> install.Options:
         keychain = console.ask("Let iOS 6 save passwords this way?", default=False)
         if not sys.stdin.isatty():
             console.warn("nobody to ask: passwords will not be saved (--keychain changes that)")
+    jailbreak = args.jailbreak if args.jailbreak is not None else kept.get("jailbreak")
+    if jailbreak is None:
+        console.step("Jailbreak")
+        console.info("Optional: Cydia, to install tweaks and other software Apple did not approve, and current certificates")
+        console.info("so that more websites open. Without it iOS 6 stays as Apple made it. It can be added later with")
+        console.info("`n0ir jailbreak`, which erases nothing. The packages (6 MB) come from Cydia's own server.")
+        jailbreak = console.ask("Add the jailbreak (Cydia and tweaks)?", default=False)
     ssh = args.ssh or kept.get("ssh")
     if args.no_ssh:
         ssh = None
     kept.set("keychain", keychain)
+    kept.set("jailbreak", jailbreak)
     kept.set("ssh", os.path.abspath(ssh) if ssh else None)
-    return install.Options(keychain=keychain, ssh=ssh, verbose=args.verbose, folders=tuple(args.files or ()), yes=args.yes)
+    return install.Options(keychain=keychain, jailbreak=jailbreak, ssh=ssh, verbose=args.verbose,
+                           folders=tuple(args.files or ()), yes=args.yes)
 
 
 # --------------------------------------------------------------------- commands
@@ -130,14 +139,25 @@ def cmd_ios6(args) -> int:
         if args.action == "debug":
             live.set_debug(not args.off)
             return 0
-        if args.action in ("jailbreak", "unjailbreak"):
-            install.jailbreak(live, args.action == "jailbreak")
-            return 0
         return 1 if live.sync(write=args.action == "update") else 0
 
 
+def _over_ssh() -> bool:
+    return bool(sources.Memory(install.path("choices.json")).get("ssh")) and device.detect().mode is Mode.NORMAL
+
+
+def cmd_jailbreak(args) -> int:
+    if _over_ssh():
+        with _live() as live:
+            install.jailbreak(live, add=not args.remove)
+    else:
+        install.jailbreak(None, add=not args.remove)
+    sources.Memory(install.path("choices.json")).set("jailbreak", not args.remove)
+    return 0
+
+
 def cmd_clear_passcode(_args) -> int:
-    if sources.Memory(install.path("choices.json")).get("ssh") and device.detect().mode is Mode.NORMAL:
+    if _over_ssh():
         with _live() as live:
             live.clear_passcode()
         console.ok("The passcode is gone.")
@@ -170,6 +190,7 @@ def cmd_kernel(args) -> int:
 _MENU = (
     ("Start iOS 6", ["boot"]),
     ("Install iOS 6 (erases the iPod)", ["install"]),
+    ("Add the jailbreak: Cydia and tweaks (erases nothing)", ["jailbreak"]),
     ("Test the install screen (changes nothing)", ["install", "--test"]),
     ("Prepare the files only (no iPod needed)", ["prepare"]),
     ("Show the connected iPod", ["info"]),
@@ -220,6 +241,8 @@ def build_parser() -> argparse.ArgumentParser:
                        help="an IPSW, or a folder with the IPSWs (besides work/ and ~/Downloads)")
         c.add_argument("--keychain", action=argparse.BooleanOptionalAction, default=None,
                        help="let iOS 6 save passwords under a key stored on the iPod (asked the first time)")
+        c.add_argument("--jailbreak", action=argparse.BooleanOptionalAction, default=None,
+                       help="add Cydia and tweaks (asked the first time)")
         c.add_argument("--ssh", metavar="ROOT", help="add SSH, from a folder with armv7 OpenSSH and bash")
         c.add_argument("--no-ssh", action="store_true", help="leave SSH out again")
         c.add_argument("--verbose", action="store_true", help="show the boot console on the iPod instead of iOS 6")
@@ -233,14 +256,15 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--no-tweaks", action="store_true",
                    help="with the jailbreak: load no tweaks this time, to remove one that breaks iOS 6")
     building(add("prepare", cmd_prepare, "download and build everything, without an iPod"))
+    c = add("jailbreak", cmd_jailbreak, "add Cydia and tweaks to an installed iOS 6; erases nothing")
+    c.add_argument("--remove", action="store_true", help="take it out again, with everything installed through Cydia (needs SSH)")
     add("clear-passcode", cmd_clear_passcode, "remove a forgotten iOS 6 passcode; erases nothing")
     add("info", cmd_info, "show the connected iPod")
     add("doctor", cmd_doctor, "check this computer's tools")
 
     c = add("ios6", cmd_ios6, "check or update a running iOS 6 (needs SSH on it)")
-    c.add_argument("action", choices=("check", "update", "debug", "jailbreak", "unjailbreak"),
-                   help="check: compare with the prepared files; update: install what differs; debug: turn the UI logs on; "
-                   "jailbreak: add Cydia (still being tested); unjailbreak: remove it and what it installed")
+    c.add_argument("action", choices=("check", "update", "debug"),
+                   help="check: compare with the prepared files; update: install what differs; debug: turn the UI logs on")
     c.add_argument("--off", action="store_true", help="debug: turn the logs off again")
     c = add("ssh", cmd_ssh, "open a shell on a running iOS 6 (needs SSH on it)")
     c.add_argument("-c", dest="command_line", metavar="COMMAND", help="run one command instead")

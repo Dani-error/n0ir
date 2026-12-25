@@ -68,7 +68,13 @@ Erasing from iOS 6 (Reset > Erase All Content, or Erase Data after ten wrong cod
 Location, calls over FaceTime, iMessage and the App Store are untested. Some Apple services no
 longer answer iOS 6 at all; n0ir leaves the system as Apple shipped it and does not imitate them.
 
-**Do not use Settings > General > Software Update** on the installed iOS 6. Nobody has tried what it does.
+Software Update is switched off: iOS 6 would otherwise download iOS 12 by itself and offer to install it over the top.
+
+## Jailbreak (optional)
+
+`n0ir install` asks whether to add Cydia, tweaks and current root certificates. The default is no, and then iOS 6 stays as Apple made
+it. `n0ir jailbreak` adds it later and erases nothing. Old tweaks are converted for this iPod when they are installed. If one breaks
+the home screen, start with `n0ir boot --no-tweaks` and remove it in Cydia. More in [docs/installing.md](docs/installing.md#jailbreak).
 
 **Saved passwords are less protected than on a stock iPod.** iOS 6 cannot use this iPod's hardware
 keys, so it can use a random key that is stored on the iPod. n0ir asks before turning this on;

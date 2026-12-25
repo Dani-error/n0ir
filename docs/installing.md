@@ -5,7 +5,7 @@
 - An iPod touch 6G (`iPod7,1`). Any iOS version; nothing on it is kept.
 - A Mac with Xcode, Python 3.9 or later and about 6 GB of free space, plus 3.3 GB if the two
   firmware files have to be downloaded.
-- A cable straight into the Mac. checkm8 fails through most hubs.
+- A USB-A to Lightning cable. A USB-C hub or adapter is fine.
 - `gaster`, `irecovery`, `img4`, `iBoot64Patcher` and `libusb`. `n0ir doctor` says where to get
   what is missing. n0ir looks for them in `N0IR_<NAME>`, `vendor/<platform>/` and `PATH`.
 
@@ -40,6 +40,7 @@ To see the install screen without changing anything on the iPod, use `n0ir insta
 | Option | |
 |---|---|
 | `--keychain`, `--no-keychain` | Let iOS 6 save passwords. Asked once, then remembered. The key is the file `/var/Keychains/n0ir_keywrap.key` on the iPod: whoever reads the whole storage can read the passwords, and deleting it loses them |
+| `--jailbreak`, `--no-jailbreak` | Add Cydia and tweaks, see below. Asked once, then remembered |
 | `--ssh ROOT` | Add SSH, see below |
 | `--verbose` | The iPod shows the boot console. It covers iOS 6's screen, so only use it to find a boot problem |
 | `--files PATH` | Another place to look for the IPSWs |
@@ -55,6 +56,24 @@ Cydia bootstrap. Login is by key only; n0ir makes the key in `work/ssh/`. Then:
 ```bash
 n0ir ssh
 ```
+
+## Jailbreak
+
+Optional, and off unless you say yes. It adds Cydia, Cydia Substrate (tweaks) and the Mac's current root certificates, so that more
+websites open. The packages are Saurik's originals from his server (6 MB), each checked against a known SHA-256.
+
+```bash
+n0ir jailbreak             # add it to an installed iOS 6; erases nothing
+n0ir jailbreak --remove    # take it out again, with everything installed through Cydia (needs SSH)
+```
+
+With SSH on the iPod this happens while iOS 6 runs. Without it, n0ir asks for DFU mode. (The way through DFU has only been tested
+against a simulated iPod.)
+
+- Not every tweak works: those for 32-bit iOS 6 can, those that need another iOS or their own kernel tricks cannot.
+- Cydia and Substrate cannot be reinstalled or removed one by one; their setup programs do not suit this kernel.
+- A package cannot replace n0ir's own files. With `--ssh`, OpenSSH from Cydia therefore does not take over: login stays by key.
+- Only the BigBoss and Saurik sources are set. Cydia's other old defaults are gone.
 
 ## Starting
 

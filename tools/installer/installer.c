@@ -14,6 +14,7 @@
  *   probe                          look at the partition table again
  *   run <path> [arg...]            answer: "ok <exit status> <length>", then the output
  *   mount <dev> <dir>   umount <dir>   sync   reboot
+ *   cat <path>                     answer: "ok <length>", then the bytes; "ok -1" if there is no such file
  *   untar <dir> <total>            then chunks (u32 little-endian length, bytes), 0 ends
  *
  * Build: tools/installer/build.sh.  SPDX-License-Identifier: GPL-2.0-or-later */
@@ -305,6 +306,23 @@ static void do_block_io(int writing, const char *name, long long off, long long 
     if (!writing) put(conn, buffer, (size_t)len);
 }
 
+/* A file of a mounted volume, so that settings can be added to instead of replaced. */
+static void do_cat(const char *path) {
+    struct stat st;
+    int fd = strncmp(path, "/mnt", 4) || strstr(path, "/../") ? (errno = EINVAL, -1) : open(path, O_RDONLY | O_NOFOLLOW);
+    if (fd < 0) { if (errno == ENOENT) answer("ok -1"); else answer("err %s: %s", path, strerror(errno)); return; }
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode)) { answer("err %s: not a file", path); close(fd); return; }
+    answer("ok %lld", (long long)st.st_size);
+    for (long long left = st.st_size; left > 0; ) {
+        size_t k = left < (long long)sizeof buffer ? (size_t)left : sizeof buffer;
+        ssize_t r = read(fd, buffer, k);
+        if (r <= 0) { shutdown(conn, SHUT_RDWR); break; }       /* the length is promised already */
+        if (!put(conn, buffer, (size_t)r)) break;
+        left -= r;
+    }
+    close(fd);
+}
+
 /* Ask the partition scheme to read the new table, so the partitions appear without a reboot. */
 static void do_probe(void) {
     io_object disk = IOServiceGetMatchingService_(0, IOBSDNameMatching_(0, 0, "disk0")), it = 0, s;
@@ -443,6 +461,7 @@ static void do_untar(const char *dir, unsigned long long total) {
             if (symlink(link_, path) || lchown(path, uid, gid)) FAIL("link");
             links++;
         } else if (type == '0' || !type) {
+            unlink(path);           /* it could be a link, and that would be followed into the ramdisk */
             int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
             if (fd < 0) FAIL("file");
             unsigned long long left = size;
@@ -500,6 +519,7 @@ static void serve(void) {
         else if (!strcmp(cmd, "umount") && c == 2) {
             if (unmount(arg[1], 0)) answer("err umount %s: %s", arg[1], strerror(errno)); else answer("ok");
         }
+        else if (!strcmp(cmd, "cat") && c == 2) do_cat(arg[1]);
         else if (!strcmp(cmd, "untar") && c == 3) do_untar(arg[1], strtoull(arg[2], NULL, 10));
         else if (!strcmp(cmd, "sync")) { sync(); answer("ok"); }
         else if (!strcmp(cmd, "reboot")) {

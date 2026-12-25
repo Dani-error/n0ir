@@ -5,6 +5,7 @@
 import contextlib
 import io
 import os
+import plistlib
 import re
 import shutil
 import socket
@@ -18,7 +19,7 @@ import threading
 import unittest
 from unittest import mock
 
-from n0ir import agent, cli, console, flash, gpt, install, ios6, sources
+from n0ir import agent, cli, console, flash, gpt, install, ios6, jailbreak, sources
 from n0ir.errors import N0irError
 
 DISK = gpt.Disk(4096, 7812500)          # the 32 GB iPod touch 6G
@@ -177,7 +178,12 @@ class FakeIpod(threading.Thread):
             data += self.f.read(n)
         with tarfile.open(fileobj=io.BytesIO(data)) as tar:
             self.state["files"][folder] = tar.getnames()
+            self.state["tars"] = {**self.state.get("tars", {}), folder: data}
         self.line("ok 1 2 3")
+
+    def do_cat(self, path):
+        data = self.state.get("cat", {}).get(path)
+        self.line("ok -1" if data is None else f"ok {len(data)}", data or b"")
 
     def do_other(self, *a):
         self.line("ok")
@@ -270,6 +276,62 @@ class TestInstall(Trees):
         self.assertFalse([e for e in self.state["log"] if e[0] == "run" and "newfs" in e[1]])
         self.assertFalse(self.state["mounted"])
 
+    def add_jailbreak(self, link):
+        tree = jailbreak.Tree()
+        tree.folder("usr/lib")
+        tree.add("usr/lib/x", b"cydia's", 0o755)
+        tree.add("usr/libexec/cydo", b"root program", 0o6755)
+        tree.add("private/var/lib/dpkg/status", b"status")
+        tree.add("User", kind=tarfile.SYMTYPE, link="/var/mobile", mode=0o755)
+        with mock.patch.object(install, "ready", return_value=True), mock.patch.object(install.os.path, "isfile", return_value=True), \
+                mock.patch.object(install, "jailbreak_files", return_value=tree), \
+                mock.patch.object(install.sources, "mounted", return_value=contextlib.nullcontext("stock")), \
+                mock.patch.object(install.flash, "items", return_value=(self.system, self.data)), \
+                mock.patch.object(jailbreak.roots, "mac_roots", return_value=[]), \
+                mock.patch.object(install.dfu, "guide"), mock.patch.object(install, "boot_ios6") as booted, \
+                mock.patch.object(install, "start_installer", return_value=(link, link.hello())):
+            install.jailbreak(None)
+        self.assertTrue(booted.called)
+
+    @quiet
+    def test_the_jailbreak_is_added_without_erasing(self):
+        version = "/mnt1/System/Library/CoreServices/SystemVersion.plist"
+        prefs = "/mnt2/mobile/Library/Preferences/com.apple.backboardd.plist"
+        own = plistlib.dumps({"InvertColorsEnabled": True})
+        link = self.link()
+        with self.assertRaisesRegex(N0irError, "no iOS 6"):
+            self.add_jailbreak(link)
+        link = self.link()
+        install.partition(link)
+        self.state["log"].clear()
+        for there, message in (({}, "does not have"), ({version: b"10B350", "/mnt2/root/n0ir_jailbreak/new": b""}, "already")):
+            self.state["cat"] = there
+            with self.assertRaisesRegex(N0irError, message):
+                self.add_jailbreak(self.link())
+        self.assertEqual((self.state["files"], self.state["mounted"]), ({}, set()))
+        self.state["cat"] = {version: b"10B350", prefs: own}
+        self.add_jailbreak(self.link())
+        self.assertFalse([e for e in self.state["log"] if e[0] == "write" or "newfs" in str(e)])
+        self.assertEqual(self.state["mounted"], set())
+        with tarfile.open(fileobj=io.BytesIO(self.state["tars"]["/mnt1"])) as tar:
+            self.assertEqual(sorted(tar.getnames()), ["./User", "./usr/lib/x", "./usr/libexec/cydo"])
+            self.assertEqual(tar.getmember("./usr/libexec/cydo").mode, 0o6755)
+        with tarfile.open(fileobj=io.BytesIO(self.state["tars"]["/mnt2"])) as tar:
+            state = "./root/n0ir_jailbreak/"
+            self.assertEqual(tar.extractfile(state + "old").read(), b"/usr/lib/x\n")
+            self.assertEqual(tar.extractfile(state + "new").read(),
+                             b"/User\n/private/var/lib/dpkg/status\n/usr/libexec/cydo\n")
+            with tarfile.open(fileobj=tar.extractfile(state + "old.tar")) as old:
+                self.assertEqual(old.extractfile("/usr/lib/x").read(), b"patched")
+            got = plistlib.loads(tar.extractfile("./mobile/Library/Preferences/com.apple.backboardd.plist").read())
+            self.assertEqual(got, {"InvertColorsEnabled": True, jailbreak.APPS_SWITCH: True})
+            self.assertEqual(tar.getmember("./Keychains/TrustStore.sqlite3").uid, 64)
+
+    @quiet
+    def test_removing_the_jailbreak_without_ssh_says_how(self):
+        with self.assertRaisesRegex(N0irError, "--no-jailbreak"):
+            install.jailbreak(None, add=False)
+
     @quiet
     def test_erasing_needs_the_word(self):
         with mock.patch.object(install.sys.stdin, "isatty", return_value=True, create=True):
@@ -358,6 +420,21 @@ class TestSources(unittest.TestCase):
                 with self.assertRaises(N0irError):
                     sources.collect(memory, [])
                 download.assert_not_called()
+
+
+class TestChoices(unittest.TestCase):
+    @quiet
+    def test_the_jailbreak_is_asked_once_and_off_by_default(self):
+        parse = cli.build_parser().parse_args
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"N0IR_HOME": d}):
+            with mock.patch.object(console, "ask", side_effect=lambda q, default: default) as ask:
+                self.assertFalse(cli._options(parse(["prepare", "--no-keychain"])).jailbreak)
+                self.assertFalse(cli._options(parse(["prepare"])).jailbreak)
+                self.assertEqual(ask.call_count, 1)
+                self.assertTrue(cli._options(parse(["install", "--jailbreak"])).jailbreak)
+                self.assertTrue(cli._options(parse(["install"])).jailbreak)
+                self.assertFalse(cli._options(parse(["install", "--no-jailbreak"])).jailbreak)
+                self.assertEqual(ask.call_count, 1)
 
 
 class TestLooks(unittest.TestCase):

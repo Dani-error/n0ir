@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 from dataclasses import dataclass
 
@@ -33,6 +34,7 @@ SPARE = 512 << 20           # free space iOS 6 keeps on its system partition
 @dataclass
 class Options:
     keychain: bool = False
+    jailbreak: bool = False         # with Cydia
     ssh: str | None = None          # a root with armv7 OpenSSH and bash
     verbose: bool = False
     folders: tuple[str, ...] = ()   # where to look for the IPSWs
@@ -44,7 +46,7 @@ def path(name: str) -> str:
 
 
 BOOT, INSTALLER, TREE = "boot", "installer", "ios6_adapted"
-HELPERS, GPU, KEYS = "ios6_helpers", "ios6_gpu", "ssh"
+HELPERS, GPU, KEYS, DEBS = "ios6_helpers", "ios6_gpu", "ssh", "jailbreak/debs"
 
 
 # ---------------------------------------------------------------- on the computer
@@ -176,6 +178,8 @@ def prepare(opt: Options) -> dict[str, str]:
         prep.build(ticket, boot_args=images.installer_boot_args(verbose=opt.verbose), max_stage=2)
         _ramdisk(prep)
         memory.set("installer", new)
+    if opt.jailbreak:
+        jb.fetch(path(DEBS))
     console.ok(f"Everything is ready in {sources.home()}")
     return found
 
@@ -328,6 +332,7 @@ def confirm(erase: bool) -> None:
 
 def install(opt: Options, *, erase: bool = False) -> None:
     image = sources.ios6_image(prepare(opt)[sources.IOS6.name])
+    extra = jailbreak_files(image) if opt.jailbreak else None
     confirm(erase)
     link, _ = start_installer()
     try:
@@ -341,8 +346,12 @@ def install(opt: Options, *, erase: bool = False) -> None:
             link, _ = start_installer()
             if not partition(link):
                 raise N0irError("the iPod does not show its new partitions; run `n0ir install` again")
-        with sources.mounted(image) as stock:
-            fill(link, *flash.items(stock, path(TREE)))
+        with sources.mounted(image) as stock, tempfile.TemporaryDirectory() as tmp:
+            system, data = flash.items(stock, path(TREE))
+            if extra:
+                more = jb.offline(extra, system, data, tmp, lambda rel: _stock_file(stock, rel))
+                system, data = (_over(a, b) for a, b in zip((system, data), more))
+            fill(link, system, data)
         link.screen(100, "iOS 6 is installed", "Now enter DFU to start it", "Hold Home and Power")
     except (N0irError, OSError) as exc:
         with contextlib.suppress(N0irError, OSError):
@@ -358,20 +367,92 @@ def install(opt: Options, *, erase: bool = False) -> None:
     boot_ios6()
 
 
-def jailbreak(live: ios6.Live, add: bool) -> None:
-    """Add Cydia to a running iOS 6, or take it out again with everything installed through it."""
+def _stock_file(root: str, rel: str) -> bytes | None:
+    with contextlib.suppress(FileNotFoundError), open(os.path.join(root, rel), "rb") as f:
+        return f.read()
+    return None
+
+
+def _over(what: list[flash.Item], more: list[flash.Item]) -> list[flash.Item]:
+    """`more` in place of, and after, `what`."""
+    names = {i.name for i in more}
+    return [i for i in what if i.name not in names] + more
+
+
+def jailbreak_files(image: str) -> jb.Tree:
+    """Cydia and what comes with it, for the prepared iOS 6."""
+    console.step("Preparing the jailbreak")
+    debs = jb.fetch(path(DEBS))
+    ours = [*ios6.Live(path(TREE), "").tree_files(), ios6.CACHE]
+    with sources.mounted(image) as stock:
+        return jb.build(debs, stock, path(HELPERS), path(f"{HELPERS}/tweakfix_host"), ours)
+
+
+def jailbreak(live: ios6.Live | None, *, add: bool = True) -> None:
+    """Add Cydia to an installed iOS 6 and erase nothing, or take it out again with everything installed through it.
+
+    `live`: iOS 6 running, over SSH. Without it the installer adds it, from DFU.
+    """
     if not add:
+        if live is None:
+            raise N0irError("removing the jailbreak needs iOS 6 running, with SSH on it (docs/installing.md); "
+                            "without SSH, `n0ir install --no-jailbreak` starts fresh and erases the iPod")
         console.step("Removing the jailbreak")
         jb.remove(live)
         console.ok("Cydia, its packages and the added certificates are gone")
         return
-    console.step("Adding the jailbreak")
-    debs = jb.fetch(path("jailbreak/debs"))
-    with sources.mounted(path("ios6_root.dmg")) as root6:
-        tree = jb.build(debs, root6, path(HELPERS), path(f"{HELPERS}/tweakfix_host"),
-                        [*live.tree_files(), ios6.CACHE])
-    jb.install(live, tree)
-    console.ok("Cydia is on the home screen; the iPod's screen restarts once now")
+    image = path("ios6_root.dmg")
+    if not (ready(INSTALLER) and os.path.isfile(image)):
+        raise N0irError("the files are not built yet; run `n0ir prepare` first")
+    tree = jailbreak_files(image)
+    if live:
+        jb.install(live, tree)
+        console.ok("Cydia is on the home screen; the iPod's screen restarts once now")
+        return
+    link, _ = start_installer()
+    try:
+        disk, parts = read_table(link)
+        if parts is None or not gpt.is_ios6(disk, parts):
+            raise N0irError("there is no iOS 6 on this iPod; nothing was changed")
+        link.screen(-1, "Adding the jailbreak", "Nothing is erased")
+        with _volumes(link):
+            build = link.cat("/mnt1/System/Library/CoreServices/SystemVersion.plist") or b""
+            if b"10B350" not in build:
+                raise N0irError("this iPod does not have n0ir's iOS 6; nothing was changed")
+            if link.cat("/mnt2" + jb.STATE[len("/" + flash.VAR):] + "/new") is not None:
+                raise N0irError("the jailbreak is installed already")
+            with sources.mounted(image) as stock, tempfile.TemporaryDirectory() as tmp:
+                more = jb.offline(tree, *flash.items(stock, path(TREE)), tmp,
+                                  lambda rel: link.cat("/mnt2" + rel[len(flash.VAR):]))
+                for (_, folder, _, _), what in zip(VOLUMES, more):
+                    link.untar(folder, flash.size(what), lambda out: flash.write(what, out))
+            link.ask("sync")
+        link.screen(100, "Jailbreak added", "Now enter DFU to start iOS 6", "Hold Home and Power")
+    except N0irError as exc:
+        with contextlib.suppress(N0irError, OSError):
+            link.screen(-2, "Not added", "Your computer has the details", "Hold Home and Power")
+        raise exc
+    finally:
+        link.close()
+    console.ok("Cydia is on the iPod. Enter DFU once more to start iOS 6.")
+    dfu.guide()
+    boot_ios6()
+
+
+@contextlib.contextmanager
+def _volumes(link: agent.Installer):
+    """Both partitions, checked and mounted."""
+    mounted = []
+    try:
+        for dev, folder, _, _ in VOLUMES:
+            link.run("/sbin/fsck_hfs", "-fy", f"/dev/r{dev}")       # the iPod was probably not shut down
+            link.ask("mount", dev, folder)
+            mounted.append(folder)
+        yield
+    finally:
+        for folder in mounted:
+            with contextlib.suppress(OSError):
+                link.ask("umount", folder)
 
 
 def clear_passcode() -> None:

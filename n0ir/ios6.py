@@ -109,6 +109,9 @@ REMOVED = (
     "System/Library/LaunchDaemons/com.apple.nfsconf.plist",
     # "Erase All Content" and "Erase Data" after ten wrong codes: it reformats Data, where the GPU compiler lives.
     "System/Library/LaunchDaemons/com.apple.mobile.obliteration.plist",
+    # iOS downloads the newest iOS for this iPod by itself (12.5.8) and offers to install it over iOS 6.
+    "System/Library/LaunchDaemons/com.apple.softwareupdateservicesd.plist",
+    "System/Library/LaunchDaemons/com.apple.mobile.softwareupdated.plist",
 )
 # Optional SSH. libz, libiconv, libgcc_s and libncurses.5.4 are in iOS 6's shared cache; these libraries are not.
 SSH_FILES = (
@@ -290,7 +293,7 @@ def _helper(helpers: str | None, name: str) -> bytes:
 
 
 def build_tree(rootfs: str, out: str, *, helpers: str, ios10: str | None = None, gpu: str | None = None,
-               keychain: bool = False, ssh: tuple[str, str] | None = None, tweaks: bool = False) -> list[str]:
+               keychain: bool = False, ssh: tuple[str, str] | None = None) -> list[str]:
     """Write the adapted files under `out`; returns their relative paths.
 
     `rootfs` is the mounted stock 6.1.4 root and `helpers` the output of tools/build_ios6_helpers.sh.
@@ -298,7 +301,6 @@ def build_tree(rootfs: str, out: str, *, helpers: str, ios10: str | None = None,
     `gpu` is a directory made by tools/a8gpu/build_overlay.py; without it the UI is drawn in software.
     `keychain` lets iOS 6 save passwords under a random key kept on the iPod, weaker than Apple's
     hardware keys. `ssh` is (root with armv7 OpenSSH and bash, folder for the login key).
-    `tweaks` adds the converter for installed tweaks; Substrate itself comes as a package.
     """
     console.step("Building the adapted iOS 6 files")
     recipe = load_edits()
@@ -344,8 +346,6 @@ def build_tree(rootfs: str, out: str, *, helpers: str, ios10: str | None = None,
     done += _add_video(out, helpers) + _add_cpu_speed(out, helpers) + _add_passcode(out, helpers)
     if keychain:
         done += _add_keychain(rootfs, out, helpers)
-    if tweaks:
-        done += _add_tweakfix(out, helpers)
     if gpu:
         done += _add_gpu(gpu, out)
         _write(out, GL_TEST, _helper(helpers, os.path.basename(GL_TEST)), 0o755)

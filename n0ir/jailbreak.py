@@ -20,7 +20,7 @@ import subprocess
 import tarfile
 import tempfile
 
-from . import console, ios6, roots
+from . import console, flash, ios6, roots
 from .errors import N0irError
 
 LIST = os.path.join(os.path.dirname(__file__), "data", "jailbreak.txt")
@@ -310,6 +310,54 @@ def install(live: ios6.Live, tree: Tree) -> None:
     live.run(f"launchctl load /{ios6.TWEAKFIX_JOB} /Library/LaunchDaemons/com.saurik.Cydia.Startup.plist")
     live.flush()
     _restart_ui(live)
+
+
+def offline(tree: Tree, system: list[flash.Item], data: list[flash.Item], folder: str,
+            read) -> tuple[list[flash.Item], list[flash.Item]]:
+    """What `install` does, for an iOS 6 that is not running: the files to add on each partition.
+
+    `system` and `data` are what is on it (flash.items), `folder` is for our files until they are copied, and
+    `read(path from /)` gives a settings file that is there, or None.
+    """
+    base = {i.name: i for i in system} | {f"{flash.VAR}/{i.name}": i for i in data}
+    out: dict[str, flash.Item] = {}
+
+    def put(rel: str, contents: bytes, mode: int, owner: tuple[int, int], *, kind: bytes = tarfile.REGTYPE,
+            link: str = "", mtime: int = 0) -> None:
+        source = os.path.join(folder, str(len(out)))
+        if kind == tarfile.SYMTYPE:
+            os.symlink(link, source)
+        elif kind == tarfile.DIRTYPE:
+            os.mkdir(source)
+        else:
+            with open(source, "wb") as f:
+                f.write(contents)
+            os.utime(source, (mtime, mtime))
+        out[rel] = flash.Item(rel, source, mode, owner)
+
+    old, new = [], []
+    for rel, (ti, contents) in sorted(tree.files.items()):
+        if rel in base and ti.isdir():
+            continue
+        (old if rel in base else new).append(rel)
+        put(rel, contents, ti.mode, (ti.uid, ti.gid), kind=ti.type, link=ti.linkname, mtime=int(ti.mtime))
+    kept = io.BytesIO()
+    with tarfile.open(fileobj=kept, mode="w", format=tarfile.GNU_FORMAT) as tar:
+        for rel in old:
+            item = base[rel]
+            ti = flash.header(item)
+            ti.name = "/" + rel
+            tar.addfile(ti, io.BytesIO(_file(item.source)) if ti.size else None)
+    state = STATE.lstrip("/")
+    put(state, b"", 0o755, (0, 0), kind=tarfile.DIRTYPE)
+    put(f"{state}/old.tar", kept.getvalue(), 0o644, (0, 0))
+    for name, rels in (("old", old), ("new", new)):
+        put(f"{state}/{name}", "".join(f"/{rel}\n" for rel in rels).encode(), 0o644, (0, 0))
+    put(BACKBOARDD_PREFS, app_switch(read(BACKBOARDD_PREFS) or b"", True), 0o600, (501, 501))
+    put(roots.STORE, roots.update(read(roots.STORE) or b"", roots.mac_roots()), 0o600, (64, 0))
+    var = flash.VAR + "/"
+    return ([i for rel, i in out.items() if not rel.startswith(var)],
+            [flash.Item(rel[len(var):], i.source, i.mode, i.owner) for rel, i in out.items() if rel.startswith(var)])
 
 
 def remove(live: ios6.Live) -> None:

@@ -18,7 +18,7 @@ for a; do
 done
 refuse() {
     echo "n0ir: $1 is part of the jailbreak and set up for this iPod, so it stays as it is. Nothing was changed." >&2
-    echo "n0ir: To start once without tweaks: n0ir boot --no-tweaks. To remove it all: n0ir ios6 unjailbreak." >&2
+    echo "n0ir: To start once without tweaks: n0ir boot --no-tweaks. To remove it all: n0ir jailbreak --remove." >&2
     exit 2
 }
 convert() { /usr/libexec/n0ir_tweakfix >/dev/null 2>&1; }

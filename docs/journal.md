@@ -1069,8 +1069,7 @@ the tool does not watch (take the file lists from dpkg); `TMPDIR` for `MSHookFun
 
 ### Cydia (Dec 25)
 
-`n0ir ios6 jailbreak` adds it to a running iOS 6 and `n0ir ios6 unjailbreak` takes it out (n0ir/jailbreak.py, n0ir/roots.py). The
-installer does not ask for it yet. Cydia 1.1.30, Substrate 0.9.6301 and 30 packages they need, all from Saurik's repo, SHA-256 in
+`n0ir jailbreak` adds it to a running iOS 6 and `n0ir jailbreak --remove` takes it out (n0ir/jailbreak.py, n0ir/roots.py). Cydia 1.1.30, Substrate 0.9.6301 and 30 packages they need, all from Saurik's repo, SHA-256 in
 `n0ir/data/jailbreak.txt`. They are unpacked on the Mac and entered in dpkg's database; no setup program runs on the iPod.
 
 - **Removal is exact.** 53,614 entries compared before and after (names, sizes, owners, modes, dates; not logs, caches and
@@ -1125,4 +1124,15 @@ A USB-C hub is fine for checkm8 and the whole boot (all boots here went through 
 
 **iOS updates itself:** on Wi-Fi, iOS 6 downloaded iOS 12.5.8 (16H88, 2 GB) and has it "suspended", ready to install
 (`/var/MobileSoftwareUpdate`, `Library/Assets/com_apple_MobileAsset_SoftwareUpdate`). Not blocked yet. What installing it would do
-to this setup is unknown; do not try.
+to this setup is unknown; do not try. Since the same day blocked: `softwareupdateservicesd` and `mobile.softwareupdated` are in
+`ios6.REMOVED`. Settings > Software Update opens without a crash. `mobileassetd` stays, dictionaries and voices need it.
+
+### The jailbreak in the installer (Dec 25)
+
+`n0ir install` asks (default no, remembered); `--jailbreak`/`--no-jailbreak` answer. A fresh install gets it in the same copy as iOS 6
+(`jailbreak.offline`), including the record `--remove` needs. Compared with the iPod where it was added over SSH: the same 1,094 new and
+27 replaced entries. `n0ir jailbreak` works over SSH, or through the installer from DFU, which can now read a file back (`cat`) so that
+settings are added to and not replaced. Both offline ways are tested with a pretend iPod only.
+
+Cydia report with `dead10cc`: iOS closes an app that goes to the background holding a system file. Opening another app by force while
+Cydia loads does that; not a fault of the jailbreak.

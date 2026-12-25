@@ -72,7 +72,8 @@ def items(stock: str, adapted: str) -> tuple[list[Item], list[Item]]:
     return system, data
 
 
-def _header(item: Item) -> tarfile.TarInfo:
+def header(item: Item) -> tarfile.TarInfo:
+    """The tar entry for an item, without its contents."""
     st = os.lstat(item.source)
     ti = tarfile.TarInfo("./" + item.name)
     ti.mode, (ti.uid, ti.gid), ti.mtime = item.mode, item.owner, max(0, int(st.st_mtime))
@@ -89,7 +90,7 @@ def size(what: list[Item]) -> int:
     """Bytes `write` will produce, give or take the padding at the end."""
     total = 0
     for item in what:
-        ti = _header(item)
+        ti = header(item)
         total += len(ti.tobuf(tarfile.GNU_FORMAT)) + -(-ti.size // 512) * 512
     return total
 
@@ -102,7 +103,7 @@ def content(what: list[Item]) -> int:
 def write(what: list[Item], out) -> None:
     with tarfile.open(fileobj=out, mode="w|", format=tarfile.GNU_FORMAT, bufsize=1 << 19) as tar:
         for item in what:
-            ti = _header(item)
+            ti = header(item)
             if ti.size:             # /.file is empty and unreadable, so empty files are not opened
                 with open(item.source, "rb") as f:
                     tar.addfile(ti, f)
