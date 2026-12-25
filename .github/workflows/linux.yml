@@ -1,0 +1,18 @@
+# Builds the computer's tools on Linux and runs the tests there. Nothing here downloads Apple's files.
+name: linux
+on: [push, pull_request]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y clang make xxd libusb-1.0-0-dev libssl-dev usbmuxd irecovery libusbmuxd-tools libimobiledevice-utils openssh-client
+      - run: python3 -m venv .venv && .venv/bin/pip install -e .
+      - run: tools/host/build.sh work/tools
+      - run: .venv/bin/n0ir doctor
+      - run: .venv/bin/python -m unittest
