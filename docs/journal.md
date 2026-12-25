@@ -1024,3 +1024,24 @@ About eight hours after the fresh install, one each, none reproduced or fixed:
 - `MobileSlideShow` (Photos): a trap in libobjc while a dispatch worker thread emptied its autorelease pool.
 
 Report registers are shifted by two (`r0`/`r1` hold the flavor and count), so `r2` in a report is really `r0`.
+
+### Tweaks: Substrate on this kernel (Dec 25)
+
+Tried by hand, then removed again; nothing of it is in the recipe yet. Packages from `cache.saurik.com` (`apt.saurik.com`
+redirects there), md5 as in its `Packages` list: `mobilesubstrate` 0.9.6301, kept in `work/jailbreak/`.
+
+- **Hooks work**, with Saurik's own files: `MSHookMessageEx`, and `MSHookFunction` on a program's own code and on the shared
+  cache. A hooked cache function stays private to its process.
+- `MSHookFunction` needs `TMPDIR` outside `/private/var`: it writes `cy-XXXXXX.dylib` there and loads it, and iOS 10's platform
+  policy denies `file-map-executable` on that partition. **It fails silently** (the hook just does nothing). A sandboxed app's
+  `TMPDIR` is on that partition, so function hooks in apps will probably need a kernel patch; not tried.
+- **Old tweaks need converting.** With 4 KB segments, `dlopen` dies with SIGBUS; `realign_linkedit_16k` cures it.
+- **The loader refuses them anyway** ("recompile with -Wl,-segalign"): it wants each segment's address to be a multiple of
+  `getpagesize()`. In 0.9.6301's armv6 `SubstrateLoader.dylib`, 0x2934 `00f06cee` -> `01200003` makes that 4 KB. After this
+  edit an unconverted tweak crashes its host, so nothing may reach DynamicLibraries unconverted.
+- Confirmed on the home screen by the user, both the 16 KB build and the converted 4 KB one: a tick after every app name.
+- After a SpringBoard crash Substrate starts once without tweaks (safe mode), then loads them again.
+- A tweak that uses Foundation without linking it aborts at launch: inserted libraries run before Foundation is set up.
+
+Tested only with our own small tweak: no real third-party one, none of the armv6-only kind, no launchd injection
+(`cynject`); SpringBoard was started with `DYLD_INSERT_LIBRARIES` from a temporary copy of its job.
