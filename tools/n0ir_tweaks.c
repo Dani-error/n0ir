@@ -144,6 +144,32 @@ static void loaded(const struct mach_header *mh, intptr_t slide) {
     }
 }
 
+/* iOS keeps the icons it drew, themed ones too, and nothing tells it that tweaks were switched off or on since. lsd draws
+ * them and SpringBoard shows them: whichever starts first with another setting than last time throws them away. */
+static void fresh_icons(int tweaks) {
+#define CACHES "/var/mobile/Library/Caches/"
+    static const char icons[] = CACHES "com.apple.IconsCache", old[] = CACHES "com.n0ir.old-icons", last[] = CACHES "com.n0ir.tweaks";
+    char was = 0, now = tweaks ? '1' : '0';
+    int fd = open(last, O_RDONLY);
+    if (fd >= 0) { read(fd, &was, 1); close(fd); }
+    if (was == now) return;
+    for (int turn = 0; turn < 2; turn++) {                  /* leftovers of a start that was cut short, then today's */
+        DIR *d = opendir(old);
+        struct dirent *e;
+        while (d && (e = readdir(d))) {
+            char path[1200];
+            if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+            snprintf(path, sizeof path, "%s/%s", old, e->d_name);
+            unlink(path);
+        }
+        if (d) closedir(d);
+        rmdir(old);
+        if (!turn && rename(icons, old)) break;             /* in one step: the other one may be reading it */
+    }
+    fd = open(last, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd >= 0) { write(fd, &now, 1); close(fd); }
+}
+
 __attribute__((constructor)) static void start(void) {
     static const char substrate[] = "/Library/MobileSubstrate/MobileSubstrate.dylib";
     char args[1024], path[1024] = "";
@@ -157,6 +183,7 @@ __attribute__((constructor)) static void start(void) {
         args[size] = 0;
         off = strstr(args, NO_TWEAKS) != 0;
     }
+    if (!strcmp(program, "SpringBoard") || !strcmp(program, "lsd")) fresh_icons(!off && !access(substrate, F_OK));
     /* /etc/launchd.conf gives this library to every service. Most have no tweak: leave them, and what they start, alone.
      * The 64-bit shader compiler could not even start with it. */
     if (!strstr(path, ".app/") && (off || !*program || !wanted(program))) {

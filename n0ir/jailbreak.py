@@ -400,5 +400,7 @@ def remove(live: ios6.Live) -> None:
              "Preferences/com.saurik.Cydia.plist}; "
              'for p in "${d[@]}"; do rmdir "$p" 2>/dev/null; done; rm -f /usr/bin/rmdir /bin/rmdir; '
              f"rm -rf {STATE}")
+    live.run("rm -rf /private/var/mobile/Library/Caches/{com.apple.IconsCache,com.n0ir.tweaks,com.n0ir.old-icons}; "
+             "killall -9 lsd; true")                        # icons drawn with a theme
     live.flush()
     _restart_ui(live)
