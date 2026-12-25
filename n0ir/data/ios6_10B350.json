@@ -133,6 +133,12 @@
    "edits": [
     { "off": "0x1aeae", "new": "0122", "old": [ "2fbfb79e658f517e" ] }
    ]
+  },
+  "Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin/VirtualAudio": {
+   "size": 2382752,
+   "edits": [
+    { "off": "0x20d3e2", "new": "4e313000", "old": [ "918deb3ab9505f5e" ], "note": "N102AP uses the iPod touch 5G (N78) sound routing" }
+   ]
   }
  }
 }

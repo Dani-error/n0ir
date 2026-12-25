@@ -43,6 +43,7 @@ Output goes to `work/ios6_adapted`:
 | GPU overlay | iOS 10 GL stack, arm64 shader compiler (`tools/a8gpu/README.md`) |
 | Wi-Fi firmware, `n0ir_wifiloader` and its job, `CaptiveNetworkSupport` off | the iPhone 5 loader cannot load this chip; hotspot login pages no longer open by themselves |
 | `n0ir_keywrap.dylib` in `securityd` (`--keychain`, opt-in) | the SEP-less keystore cannot wrap keys, so nothing is saved and protected Wi-Fi cannot be joined. **Weaker than stock:** the random key is a file on the iPod (`/var/Keychains/n0ir_keywrap.key`), so reading the whole disk reveals saved passwords; deleting it loses them |
+| `VirtualAudio` plug-in: `N78` entry matches `N102AP` | iOS 6 does not know this model and offers only the speaker: no Bluetooth sound |
 | `/etc/bluetool/` firmware and scripts (`--bluetooth`) | iOS 6 has no firmware for this Bluetooth chip, so `BTServer` crashed about every 12 s |
 | `N102.mtprops` | touch controller settings |
 | `fstab`, `com.apple.purplebuddy.plist` | disk layout, skip Setup |

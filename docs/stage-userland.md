@@ -836,12 +836,14 @@ the iPod. As in Skeuse, the firmware is cut out of iOS 10.2.1's BlueTool: "BCM43
 (`BT_MODULE` in `n0ir/ios6.py`).
 
 With the files installed SpringBoard logs "power is now on" and BTServer kept running. AirPods Max pair and connect
-(user-confirmed), but no sound reaches them yet, see below. Skeuse also patches BTServer for two AirPods bugs (`skeuse_btfix.c`); not ported.
+(user-confirmed), and iOS 6 now routes music to them, see below. Skeuse also patches BTServer for two AirPods bugs (`skeuse_btfix.c`); not ported.
 
 **Audio only ever goes to the speaker.** AVSystemController lists one output (Speaker) and none for recording,
-even with A2DP connected, so the microphone and headphone jack are probably affected too. The likely cause:
+even with A2DP connected, so the microphone and headphone jack are probably affected too. The cause:
 `VirtualAudio.plugin` picks its routing by the start of `hw.model` (`PlatformExpert::GetProductID`), `N102AP` is
-not in the table, and it falls back to "UnknownProduct". Candidate fix, **not run yet**: change the iPod touch 5G
-entry `N78` to `N10` (file offset 0x20d3e2) so its rules apply. Careful: the same kind of change made
+not in the table, and it falls back to "UnknownProduct". Fixed: the iPod touch 5G entry
+`N78` is now `N10` (file offset 0x20d3e2), so its rules apply. The AirPods Max show up and are picked,
+and a muted file plays, pauses and resumes on `BluetoothA2DPOutput`; recording and ringtones now have a route
+too. Not yet heard by the user; microphone and headphone jack not tested. Here nothing hung, but a similar change made
 mediaserverd hang and SpringBoard restart in Skeuse until codec calls were patched as well
 (`tools/patch_standalone_r6.py`).
