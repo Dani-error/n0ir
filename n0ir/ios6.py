@@ -104,6 +104,8 @@ REMOVED = (
     "System/Library/LaunchDaemons/com.apple.itdbprep.server.plist",     # these three only fail and restart
     "System/Library/LaunchDaemons/com.apple.lskdrl.plist",
     "System/Library/LaunchDaemons/com.apple.nfsconf.plist",
+    # "Erase All Content" and "Erase Data" after ten wrong codes: it reformats Data, where the GPU compiler lives.
+    "System/Library/LaunchDaemons/com.apple.mobile.obliteration.plist",
 )
 # Optional SSH. libz, libiconv, libgcc_s and libncurses.5.4 are in iOS 6's shared cache; these libraries are not.
 SSH_FILES = (

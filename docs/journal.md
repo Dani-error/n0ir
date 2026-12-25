@@ -1002,3 +1002,25 @@ publishes the state under a notify name only root can change (checked on the iPo
 **It is a screen lock. It encrypts nothing**, and short codes can be guessed from a copy of the file. If the library cannot
 load, the answer is "no passcode", never a lock nobody can open. `n0ir clear-passcode` empties the file, over SSH or from DFU.
 Shared-cache edits need a restart: before one, the running system kept the old code.
+**Confirmed by the user on the lock screen** after a DFU boot.
+
+**Erasing is switched off.** "Erase Data" (ten wrong codes) and Reset -> Erase All Content both ask `mobile_obliterator`, which
+reformats Data. `n0ir64` (the GPU compiler) is there, so the interface would fall back to software drawing.
+Its launchd job is in `REMOVED`. Read from the program, not tried: what the interface shows when the request fails is unknown.
+`n0ir install` is the way to erase.
+
+### Battery (Dec 25)
+
+One night unplugged with the screen off, Wi-Fi on: 1073 -> 1041 mAh in 7.5 hours, about 4 mA (3% of the charge). It sleeps properly.
+In use, 13 awake minutes at the set brightness took about 60 mAh, so very roughly 4 hours of screen time. That is too
+short to trust: the gauge jumps by tens of mAh between minutes.
+
+### Crashes in normal use (Dec 25)
+
+About eight hours after the fresh install, one each, none reproduced or fixed:
+
+- `Preferences`, Settings -> Keyboard: `userWordSortDescriptors` -> `managedObjectModel`, a message to a freed object.
+- `mediaserverd`: its system-sound player used a freed sound; the restarted one aborted once within a second, then stayed up.
+- `MobileSlideShow` (Photos): a trap in libobjc while a dispatch worker thread emptied its autorelease pool.
+
+Report registers are shifted by two (`r0`/`r1` hold the flavor and count), so `r2` in a report is really `r0`.
