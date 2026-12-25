@@ -1,333 +1,106 @@
-# n0ir - checkm8/PongoOS boot framework for the iPod touch 6G.
+# n0ir - iOS 6 on the iPod touch 6G.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Stage 1: turn a stock IPSW into a bootable, patched IMG4 chain.
+"""Patched, bootable images from the iOS 10.2.1 IPSW.
 
-Given a user-supplied IPSW and an APTicket (a generic per-chip IM4M, or an SHSH
-blob), this produces the four images a checkm8 tethered boot sends: a patched
-iBSS and iBEC, the DeviceTree, and the kernelcache — each stitched to the IM4M
-as IMG4. On a pwned device the signature is not enforced, so a generic A8 IM4M
-suffices (see n0ir.apticket). The result is a ``boot.BootImages`` the framework
-already knows how to send.
-
-The pipeline mirrors the established checkm8 boot flow (Legacy iOS Kit /
-SSHRD_Script):
-
-    im4p ──decrypt──▶ raw ──iBoot64Patcher──▶ patched ──img4(stitch)──▶ .img4
-
-Decryption is done locally from published keys when they are known (see keys.py),
-so this whole stage runs offline; only sending the result to the device needs
-hardware. A dry run prints every command without touching any tool, which is how
-the pipeline is exercised without the device present.
+A tethered checkm8 boot sends iBSS and iBEC (patched to accept unsigned images and our boot-args),
+the device tree and the patched kernel, each stitched to a generic A8 ticket: on a pwned iPod the
+signature does not matter, but iBoot still wants to see a ticket. All of it is made offline.
 """
 from __future__ import annotations
 
 import os
-import subprocess
-from dataclasses import dataclass, field
 
 from . import apticket, console, firmware, keys, toolchain
 from .boot import BootImages
 from .errors import N0irError
 from .targets import Target
 
-
-@dataclass
-class Plan:
-    """Executes the prepared tool commands, or prints them in a dry run."""
-    dry_run: bool = False
-    commands: list[str] = field(default_factory=list)
-
-    def run(self, tool: str, args: list[str], *, desc: str) -> None:
-        exe = toolchain.find(tool, required=not self.dry_run) or tool
-        line = f"{os.path.basename(exe)} {' '.join(args)}"
-        self.commands.append(line)
-        if self.dry_run:
-            console.info(f"{console.GREY}$ {line}{console.RESET}")
-            return
-        console.info(f"· {desc}")
-        toolchain.run(tool, args, timeout=300)
-
-    def shell(self, argv: list[str], *, desc: str, timeout: float = 300) -> None:
-        """Run a plain system command (e.g. hdiutil, gtar), or print it in a dry run."""
-        line = " ".join(argv)
-        self.commands.append(line)
-        if self.dry_run:
-            console.info(f"{console.GREY}$ {line}{console.RESET}")
-            return
-        console.info(f"· {desc}")
-        proc = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
-        if proc.returncode != 0:
-            tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-4:]
-            raise N0irError(f"{argv[0]} failed (exit {proc.returncode}):\n    " + "\n    ".join(tail))
+_COMMON = "debug=0x2014e wdt=-1 amfi_get_out_of_my_way=1 cs_enforcement_disable=1"
 
 
-# Default boot-args for a verbose stage-1 boot of the stock kernel.
-STOCK_BOOT_ARGS = "-v debug=0x2014e wdt=-1"
-
-# The on-disk APFS volume (in the existing container) that holds the staged
-# iOS 6 system tree -- see docs/stage-userland.md. disk0s1s1/s2 are stock iOS 12.
-IOS6_ROOT_DEV = "disk0s1s3"
+def ios6_boot_args(*, verbose: bool = False) -> str:
+    """Boot iOS 6 from its partition. `verbose` shows the console, which covers the iOS 6 screen."""
+    return f"{'-v ' if verbose else ''}{_COMMON} rd=disk0s2"
 
 
-def ios6_boot_args(root: str = IOS6_ROOT_DEV, *, verbose: bool = True) -> str:
-    """Boot-args for booting the iOS 6 userland (stage 4, "boot #2").
-
-    `rd=<root>` points the kernel at the staged iOS 6 APFS volume instead of a
-    ramdisk; amfi/cs relaxations let the old, differently-signed iOS 6 binaries
-    run under the iOS 10 kernel. Verbose + watchdog-off as for every bring-up
-    boot. No -restore here: this is a normal boot, not the staging ramdisk.
-    `verbose=False` drops -v, so the console does not cover the iOS 6 UI.
-    """
-    return (f"{'-v ' if verbose else ''}debug=0x2014e wdt=-1 amfi_get_out_of_my_way=1 "
-            f"cs_enforcement_disable=1 rd={root}")
+def installer_boot_args(*, verbose: bool = False) -> str:
+    """Boot the install ramdisk. The kernel only lets a restore write the partition table and system."""
+    return f"{'-v ' if verbose else ''}{_COMMON} rd=md0 -restore nand-enable-reformat=1"
 
 
 class Preparer:
-    """Builds a BootImages from a firmware source for one target."""
+    """Builds a BootImages from an IPSW into `workdir`."""
 
-    def __init__(self, fw: firmware.Firmware, target: Target, *,
-                 workdir: str, dry_run: bool = False):
-        self.fw = fw
-        self.target = target
-        self.work = workdir
-        self.plan = Plan(dry_run=dry_run)
-        if not dry_run:
-            os.makedirs(workdir, exist_ok=True)
+    def __init__(self, fw: firmware.Firmware, target: Target, *, workdir: str):
+        self.fw, self.target, self.work = fw, target, workdir
+        os.makedirs(workdir, exist_ok=True)
 
-    def _src(self, key: str) -> str:
-        """Local path of a firmware component, extracting it unless this is a dry run."""
-        if self.plan.dry_run:
-            return self.fw.local_path(key, self.target.board, self.work)
-        return self.fw.extract(key, self.target.board, self.work)
+    def _path(self, name: str) -> str:
+        return os.path.join(self.work, name)
 
-    # -------------------------------------------------------------- build id
-    @property
-    def build_version(self) -> str:
-        """The build string (e.g. 12H143), from the manifest."""
-        return self.fw.manifest._plist.get("ProductBuildVersion") or "unknown"
-
-    # -------------------------------------------------------------- APTicket
-    def apticket(self, ticket: str, *, allow_chip_mismatch: bool = False) -> str:
-        """Place the IM4M (APTicket) in the work dir, from an IM4M or SHSH file.
-
-        `ticket` is either a raw IM4M (e.g. a generic per-chip one) or an SHSH
-        blob. The IM4M is read in pure Python and checked against the target's
-        chip before use. No external tool is needed.
-        """
-        im4m_path = os.path.join(self.work, "IM4M")
-        if self.plan.dry_run:
-            console.info(f"{console.GREY}$ (load IM4M from {os.path.basename(ticket) or '<ticket>'}, "
-                         f"verify CHIP={self.target.cpid:#06x}){console.RESET}")
-            self.plan.commands.append("load + verify IM4M (in-process)")
-            return im4m_path
-        if not os.path.isfile(ticket):
-            raise N0irError(f"APTicket not found: {ticket}")
-        im4m = apticket.load_im4m(ticket)
-        apticket.ensure_for_chip(im4m, self.target.cpid, allow_mismatch=allow_chip_mismatch)
-        with open(im4m_path, "wb") as f:
-            f.write(im4m)
-        chip = apticket.chip_id(im4m)
-        console.info(f"· APTicket loaded (IM4M, chip {chip:#06x})" if chip is not None
-                     else "· APTicket loaded (IM4M)")
-        return im4m_path
-
-    # -------------------------------------------------------------- decrypt
-    def _decrypt(self, key: str, im4p_path: str, out_path: str) -> None:
-        """Decrypt one component's IM4P payload to a raw file.
-
-        Uses published keys locally when available (offline), else gaster's
-        on-device AES engine (requires pwned DFU).
-        """
-        kp = keys.key_for(self.build_version, key)
-        if kp is not None and _have_pyimg4():
-            if not self.plan.dry_run:
-                _decrypt_local(im4p_path, out_path, kp.iv, kp.key)
-            else:
-                console.info(f"{console.GREY}$ (local AES decrypt {os.path.basename(im4p_path)} "
-                             f"with published {self.build_version} key){console.RESET}")
-            return
-        # No published key. In dry-run the component may not be extracted yet,
-        # so don't inspect the file — just note the step and move on.
-        if self.plan.dry_run:
-            console.info(f"{console.GREY}$ (decrypt/extract {os.path.basename(im4p_path)}: no "
-                         f"published key — plaintext in iOS 10+, else on-device){console.RESET}")
-            return
-        # From iOS 10 on, Apple ships the DeviceTree, ramdisk and kernelcache
-        # unencrypted (compressed only), so there is nothing to AES-decrypt —
-        # extract the plaintext payload directly instead of running gaster
-        # against a component that has no keybag.
-        if _have_pyimg4() and _im4p_is_plaintext(im4p_path):
-            _extract_plaintext_payload(im4p_path, out_path)
-            return
-        # Fallback: on-device decryption via gaster (needs pwned DFU).
-        self.plan.run("gaster", ["decrypt", im4p_path, out_path],
-                      desc=f"decrypting {os.path.basename(im4p_path)} (on device)")
-
-    # -------------------------------------------------------------- iBoot
-    def _prep_iboot(self, key: str, img4_type: str, out_name: str,
-                    boot_args: str | None) -> str:
-        im4p = self._src(key)
-        dec = os.path.join(self.work, f"{key}.dec")
-        patched = os.path.join(self.work, f"{key}.patched")
-        out = os.path.join(self.work, out_name)
-        im4m = os.path.join(self.work, "IM4M")
-
-        self._decrypt(key, im4p, dec)
-        patch_args = [dec, patched]
-        if boot_args:
-            patch_args += ["-b", boot_args]
-        self.plan.run("iBoot64Patcher", patch_args, desc=f"patching {key}")
-        self.plan.run("img4", ["-i", patched, "-o", out, "-M", im4m, "-A",
-                               "-T", img4_type], desc=f"stitching {out_name}")
+    def _stitch(self, src: str, out: str, kind: str, *, raw: bool = True) -> str:
+        out = self._path(out)
+        toolchain.run("img4", ["-i", src, "-o", out, "-M", self._path("IM4M"), *(["-A"] if raw else []), "-T", kind],
+                      timeout=300)
         return out
 
-    # -------------------------------------------------------------- devicetree
-    def _prep_devicetree(self) -> str:
-        im4p = self._src(firmware.DEVICETREE)
-        out = os.path.join(self.work, "devicetree.img4")
-        im4m = os.path.join(self.work, "IM4M")
-        # The stock DeviceTree (in all_flash) is encrypted. Stitching it raw
-        # shipped ciphertext with no keybag, so iBEC handed the kernel a garbage
-        # DeviceTree and it died in early init (a blank, pre-console hang).
-        # Decrypt it first and stitch the plaintext, exactly as iBSS/iBEC and the
-        # patched kernelcache are handled.
-        dec = os.path.join(self.work, "devicetree.raw")
-        self._decrypt(firmware.DEVICETREE, im4p, dec)
-        self.plan.run("img4", ["-i", dec, "-o", out, "-M", im4m, "-A", "-T", "rdtr"],
-                      desc="stitching DeviceTree")
-        return out
-
-    # -------------------------------------------------------------- kernel
-    def _prep_kernel(self, patch: bool, max_stage: int = 2,
-                     patch_names: set[str] | None = None) -> str:
-        """Decrypt, optionally patch, and re-compress the kernelcache as a
-        PLAINTEXT complzss IM4P (rkrn), reproducing Apple's exact complzss layout.
-
-        `max_stage` selects how far the patcher goes when `patch` is set: 2 (the
-        default) applies only the stage-2 boot/mount relaxations — the known-good
-        SSH-ramdisk kernel — while 3 also applies the stage-3 iOS 6 ABI patches
-        (e.g. the 32-bit commpage rebase). Only an iOS-6-targeted build should
-        pass 3; the arm64 SSH ramdisk never needs it.
-
-        The whole chain ships plaintext, so iBEC never GID-decrypts a component
-        and we never rely on img4's stitch to carry a keybag (it drops them — see
-        _prep_devicetree). The kernelcache MUST keep Apple's complzss format
-        faithfully: a clean decomp_len (the Mach-O alone) followed by Apple's
-        trailer, *after* the lzss stream. Folding the trailer into the stream (a
-        larger decomp_len, which pyimg4's own compress does) yields a kernel that
-        dies before console init — that was the whole early-hang bug; Apple's
-        exact layout boots (verbose). patch=False boots the stock kernel.
-        """
-        im4p = self._src(firmware.KERNELCACHE)
-        out = os.path.join(self.work, "kernelcache.img4")
-        im4m = os.path.join(self.work, "IM4M")
-        im4p_out = os.path.join(self.work, "kernelcache.im4p")
-        if self.plan.dry_run:
-            console.info(f"{console.GREY}$ (decrypt kernelcache, "
-                         f"{'patch, ' if patch else ''}re-compress complzss "
-                         f"with Apple trailer){console.RESET}")
-            self.plan.commands.append("prepare kernelcache (complzss, in-process)")
-            self.plan.run("img4", ["-i", im4p, "-o", out, "-M", im4m, "-T", "rkrn"],
-                          desc=f"stitching {'patched' if patch else 'stock'} kernelcache")
-            return out
-        if not _have_pyimg4():
-            raise N0irError(
-                "preparing the kernelcache needs the [img4] extra (pyimg4); "
-                "install it with: pip install -e '.[img4]'"
-            )
-        import pyimg4
-        payload = self._decrypt_kernel_payload(im4p)
-        kernel, trailer = _split_complzss(payload)
-        if patch:
-            from .kernel import KernelPatcher
-            console.info("· patching kernelcache (n0ir kernel patcher)")
-            kp = KernelPatcher(kernel)
-            kernel = kp.apply(max_stage=max_stage, names=patch_names)
-            console.info(f"  applied (stage<={max_stage}"
-                         f"{', subset' if patch_names else ''}): "
-                         f"{', '.join(kp.last_applied) or 'none'}")
-        new_payload = _build_complzss(kernel, trailer)
-        console.info("· re-compressed kernelcache "
-                     "(complzss, Apple layout: clean decomp_len + trailer)")
-        kobj = pyimg4.IM4P(fourcc="rkrn", payload=new_payload)
-        with open(im4p_out, "wb") as f:
-            f.write(kobj.output())
-        self.plan.run("img4", ["-i", im4p_out, "-o", out, "-M", im4m, "-T", "rkrn"],
-                      desc=f"stitching {'patched' if patch else 'stock'} kernelcache")
-        return out
-
-    def _decrypt_kernel_payload(self, im4p_path: str) -> bytes:
-        """Return the decrypted kernelcache payload, still complzss-compressed.
-
-        Uses the known build key in-process (pyimg4) when available; otherwise
-        falls back to on-device decryption via gaster (needs pwned DFU).
-        """
-        if _have_pyimg4():
-            import pyimg4
-            im4p = pyimg4.IM4P(open(im4p_path, "rb").read())
-            if not im4p.payload.encrypted:
-                # iOS 10+: the kernelcache ships unencrypted (complzss only).
-                # output().data is the still-compressed plaintext payload, which
-                # is exactly what _split_complzss expects — no key, no gaster.
-                return bytes(im4p.payload.output().data)
-            kp = keys.key_for(self.build_version, firmware.KERNELCACHE)
-            if kp is not None:
-                im4p.payload.decrypt(
-                    pyimg4.Keybag(iv=bytes.fromhex(kp.iv), key=bytes.fromhex(kp.key))
-                )
-                return bytes(im4p.payload.output().data)
-        tmp = os.path.join(self.work, "kernelcache.complzss")
-        self.plan.run("gaster", ["decrypt", im4p_path, tmp],
-                      desc="decrypting kernelcache (on device)")
-        return open(tmp, "rb").read()
-
-    # -------------------------------------------------------------- build
-    def core_chain(self, ticket: str, *, boot_args: str, patch_kernel: bool,
-                   kernel_max_stage: int = 2, patch_names: set[str] | None = None,
-                   allow_chip_mismatch: bool = False) -> BootImages:
-        """Build the four core images (iBSS, iBEC, DeviceTree, kernelcache).
-
-        Shared by the stock boot (`build`) and the SSH ramdisk, which only
-        differ in boot-args and whether a ramdisk is attached. `kernel_max_stage`
-        is forwarded to the patcher (2 = stage-2 boot patches; 3 = also the
-        stage-3 iOS 6 ABI patches).
-        """
-        self.apticket(ticket, allow_chip_mismatch=allow_chip_mismatch)
-        return BootImages(
-            ibss=self._prep_iboot(firmware.IBSS, "ibss", "iBSS.img4", None),
-            ibec=self._prep_iboot(firmware.IBEC, "ibec", "iBEC.img4", boot_args),
-            devicetree=self._prep_devicetree(),
-            kernelcache=self._prep_kernel(patch_kernel, max_stage=kernel_max_stage,
-                                          patch_names=patch_names),
-        )
-
-    def build(self, ticket: str, *, boot_args: str = STOCK_BOOT_ARGS,
-              patch_kernel: bool = False, kernel_max_stage: int = 2,
-              patch_names: set[str] | None = None,
-              allow_chip_mismatch: bool = False) -> BootImages:
-        console.step(f"Preparing boot chain ({self.target.product_type}, build {self.build_version})")
-        images = self.core_chain(ticket, boot_args=boot_args, patch_kernel=patch_kernel,
-                                 kernel_max_stage=kernel_max_stage, patch_names=patch_names,
-                                 allow_chip_mismatch=allow_chip_mismatch)
-        if not self.plan.dry_run:
-            images.validate()
-            console.ok(f"Boot chain ready in {self.work}")
+    def payload(self, component: str, out: str) -> str:
+        """One component's plain payload, as a file."""
+        path = self.fw.extract(component, self.target.board, self.work)
+        out = self._path(out)
+        key = keys.key_for(self.fw.build, component)
+        if key is not None:
+            _decrypt_local(path, out, key.iv, key.key)
+        elif _im4p_is_plaintext(path):          # from iOS 10 on, only iBoot is encrypted
+            _extract_plaintext_payload(path, out)
         else:
-            console.ok(f"Dry run: {len(self.plan.commands)} commands planned")
+            raise N0irError(f"{component} of {self.fw.build} is encrypted and its key is not known")
+        return out
+
+    def _iboot(self, component: str, kind: str, boot_args: str | None) -> str:
+        patched = self._path(f"{component}.patched")
+        args = [self.payload(component, f"{component}.dec"), patched]
+        toolchain.run("iBoot64Patcher", args + (["-b", boot_args] if boot_args else []), timeout=60)
+        return self._stitch(patched, f"{component}.img4", kind)
+
+    def _kernel(self, max_stage: int) -> str:
+        """The patched kernel in Apple's exact complzss layout.
+
+        That layout matters: the length in the header covers the Mach-O alone, and Apple's trailer
+        follows the compressed stream. A kernel with the trailer inside the stream dies before the
+        console starts.
+        """
+        import pyimg4
+
+        from .kernel import KernelPatcher
+        path = self.fw.extract(firmware.KERNELCACHE, self.target.board, self.work)
+        with open(path, "rb") as f:
+            kernel, trailer = _split_complzss(bytes(pyimg4.IM4P(f.read()).payload.output().data))
+        patcher = KernelPatcher(kernel)
+        kernel = patcher.apply(max_stage=max_stage)
+        console.info(f"· {len(patcher.last_applied)} kernel patches")
+        im4p = self._path("kernelcache.im4p")
+        with open(im4p, "wb") as f:
+            f.write(pyimg4.IM4P(fourcc="rkrn", payload=_build_complzss(kernel, trailer)).output())
+        return self._stitch(im4p, "kernelcache.img4", "rkrn", raw=False)
+
+    def build(self, ticket: str, *, boot_args: str, max_stage: int) -> BootImages:
+        """`max_stage` 2: only what an unsigned ramdisk needs; 3: also everything iOS 6 needs."""
+        im4m = apticket.load_im4m(ticket)
+        apticket.ensure_for_chip(im4m, self.target.cpid)
+        with open(self._path("IM4M"), "wb") as f:
+            f.write(im4m)
+        images = BootImages(
+            ibss=self._iboot(firmware.IBSS, "ibss", None),
+            ibec=self._iboot(firmware.IBEC, "ibec", boot_args),
+            devicetree=self._stitch(self.payload(firmware.DEVICETREE, "devicetree.raw"), "devicetree.img4", "rdtr"),
+            kernelcache=self._kernel(max_stage))
+        images.validate()
         return images
 
 
 # ---------------------------------------------------------------- helpers
-def _have_pyimg4() -> bool:
-    try:
-        import pyimg4  # noqa: F401
-        from Crypto.Cipher import AES  # noqa: F401
-        return True
-    except ImportError:
-        return False
-
-
 def _split_complzss(payload: bytes):
     """Split an Apple complzss kernelcache payload into (kernel, trailer).
 

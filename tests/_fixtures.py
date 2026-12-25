@@ -1,4 +1,4 @@
-# n0ir - checkm8/PongoOS boot framework for the iPod touch 6G.
+# n0ir - iOS 6 on the iPod touch 6G.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Synthetic fixtures so the kernel tooling is testable without Apple firmware.
@@ -107,23 +107,6 @@ def movk(rd: int, imm16: int, shift: int = 0) -> int:
     """MOVK Xd, #imm16, lsl #shift  (shift in {0,16,32,48})."""
     hw = (shift // 16) & 3
     return 0xF2800000 | (hw << 21) | ((imm16 & 0xFFFF) << 5) | rd
-
-
-# AND (immediate) top-22 bits taken verbatim from the real iOS 8.4 kernel, so
-# the synthetic instructions decode to the genuine immediates and match the
-# finders' register-independent signatures.
-_AND_UPDATE_TOP = 0x12100000   # and Wd, Wn, #0x10000      (MNT_UPDATE)
-_AND_RDONLY_TOP = 0x121F7800   # and Wd, Wn, #0xfffffffe   (clear MNT_RDONLY)
-
-
-def and_update(rd: int, rn: int) -> int:
-    """AND Wd, Wn, #0x10000  (tests flags & MNT_UPDATE)."""
-    return _AND_UPDATE_TOP | (rn << 5) | rd
-
-
-def and_rdonly(rd: int, rn: int) -> int:
-    """AND Wd, Wn, #0xfffffffe  (clears MNT_RDONLY bit 0)."""
-    return _AND_RDONLY_TOP | (rn << 5) | rd
 
 
 NOP = 0xD503201F

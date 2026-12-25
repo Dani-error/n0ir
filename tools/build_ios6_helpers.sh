@@ -43,6 +43,10 @@ exe n0ir_ioreg
 exe n0ir_clpc
 exe n0ir_oscar
 exe n0ir_battery
+# Ordinary C with the SDK's headers.
+xcrun --sdk iphoneos clang -target armv7-apple-ios6.0 -marm -Os -fno-stack-protector -D_FORTIFY_SOURCE=0 -Wall -c n0ir_ui.c -o "$OBJ/ui.o"
+"${LD[@]}" -e _main -o "$OUT/n0ir_ui" "$OBJ/ui.o" ios6_libSystem.tbd
+codesign -f -s - "$OUT/n0ir_ui"
 exe n0ir_chroot
 dylib n0ir_frametrace
 dylib n0ir_crashlog

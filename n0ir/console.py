@@ -1,4 +1,4 @@
-# n0ir - checkm8/PongoOS boot framework for the iPod touch 6G.
+# n0ir - iOS 6 on the iPod touch 6G.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Terminal presentation: the banner, colours, status lines and prompts.
@@ -8,23 +8,16 @@ used only when stdout is a TTY and NO_COLOR is unset; piped output stays plain.
 """
 from __future__ import annotations
 
+import contextlib
 import os
-import subprocess
 import sys
-from pathlib import Path
 
-from ._version import __commit_id__, __version__
+try:
+    from ._version import __version__
+except ImportError:                 # a plain checkout, never installed
+    __version__ = "dev"
 
-_commit = __commit_id__[:8] if __commit_id__ else __version__
-_repo_root = Path(__file__).resolve().parent.parent
-_branch = subprocess.run(
-    ["git", "branch", "--show-current"],
-    cwd=_repo_root,
-    capture_output=True,
-    text=True,
-    check=False,
-).stdout.strip()
-VERSION = f"{_commit}/{_branch}" if _branch else _commit
+VERSION = __version__
 
 _USE_COLOR = sys.stdout.isatty() and os.environ.get("NO_COLOR") is None
 
@@ -43,27 +36,48 @@ BLUE = _c("\033[34m")
 CYAN = _c("\033[36m")
 GREY = _c("\033[90m")
 
-_BANNER = r"""
-                 █████     ███           
-               ███░░░███  ░░░            
-   ████████   ███   ░░███ ████  ████████ 
-  ░░███░░███ ░███    ░███░░███ ░░███░░███
-   ░███ ░███ ░███    ░███ ░███  ░███ ░░░ 
-   ░███ ░███ ░░███   ███  ░███  ░███     
-   ████ █████ ░░░█████░   █████ █████    
-  ░░░░ ░░░░░    ░░░░░░   ░░░░░ ░░░░░     
-"""
+# The install screen's logo (tools/installer/screen.h).
+LOGO = """\
+.......XXXXX....XXXXX.......
+......XXXXXXXXXXXXXXXX......
+......XXXXXXXXXXXXXXXX......
+......XXXXXXXXXXXXXXXX......
+......oooooooooooooooo......
+......oooooooooooooooo......
+.XX..XXXXXXXXXXXXXXXXXX..XX.
+..XXXXXXXXXXXXXXXXXXXXXXXX..
+....XXXXXXXXXXXXXXXXXXXX....
+............................
+............................
+...........XXXXX...XX.......
+..........XXXXXXX..XX.......
+..........XX...XX...........
+XXXXXX....XX..XXX..XX..XX.XX
+XXXXXXX...XX.XXXX..XX..XXXXX
+XX...XX...XXXX.XX..XX..XXX..
+XX...XX...XXX..XX..XX..XX...
+XX...XX...XX...XX..XX..XX...
+XX...XX...XXXXXXX..XX..XX...
+XX...XX....XXXXX...XX..XX...
+""".splitlines()
+
+
+def logo_lines() -> list[str]:
+    """Two pixels per character, one above the other."""
+    rows = [""] + [r.replace(".", " ") for r in LOGO]
+    rows = [r.ljust(len(LOGO[0])) for r in rows + [""] * (len(rows) % 2)]
+    out = []
+    for top, low in zip(rows[::2], rows[1::2]):
+        out.append("".join("\u2592" if "o" in pair else " \u2580\u2584\u2588"[(pair[0] == "X") + 2 * (pair[1] == "X")]
+                           for pair in zip(top, low)).rstrip())
+    return out
 
 
 def banner() -> None:
-    """Print the ASCII header, Apple-tool style: logo, tagline, version."""
-    sys.stdout.write(CYAN + BOLD + _BANNER + RESET)
     print()
-    sys.stdout.write(
-        f"  {DIM}checkm8 boot framework for the iPod touch 6G"
-        f"  ·  toward native iOS 6{RESET}\n"
-    )
-    sys.stdout.write(f"  {GREY}{VERSION}  ·  iPod7,1 (N102AP, A8/T7000){RESET}\n\n")
+    for line in logo_lines():
+        print(f"   {CYAN}{line}{RESET}")
+    print(f"\n   iOS 6 on the iPod touch 6G  {GREY}{VERSION}{RESET}\n")
 
 
 # ---------------------------------------------------------------- status lines
@@ -92,6 +106,51 @@ def field(name: str, value: str, width: int = 10) -> None:
     print(f"  {GREY}{name.rjust(width)}{RESET}  {value}")
 
 
+# ---------------------------------------------------------------- progress
+_shown = None
+
+
+def progress(label: str, fraction: float) -> None:
+    """A bar that redraws itself in place; when piped, one line every quarter."""
+    global _shown
+    pc = max(0, min(100, int(fraction * 100)))
+    if (label, pc) == _shown:
+        return
+    if _USE_COLOR:
+        print(f"\r  {label}  {CYAN}{chr(0x2588) * (pc // 4)}{GREY}{chr(0x2591) * (25 - pc // 4)}{RESET} {pc:3d}%",
+              end="", flush=True)
+    elif pc % 25 == 0:
+        print(f"  {label}: {pc}%", flush=True)
+    _shown = (label, pc)
+
+
+def progress_end() -> None:
+    global _shown
+    if _shown and _USE_COLOR:
+        print()
+    _shown = None
+
+
+@contextlib.contextmanager
+def progress_bar(label: str, total: int):
+    """Gives a function that wraps a file and shows how much was written to it."""
+    class Counted:
+        done = 0
+
+        def __init__(self, out):
+            self.out = out
+
+        def write(self, data) -> int:
+            self.out.write(data)
+            self.done += len(data)
+            progress(label, self.done / total if total else 1)
+            return len(data)
+    try:
+        yield Counted
+    finally:
+        progress_end()
+
+
 # ---------------------------------------------------------------- prompts
 def ask(prompt: str, default: bool = True) -> bool:
     """Yes/no question. Non-interactive stdin returns the default."""
@@ -106,11 +165,3 @@ def ask(prompt: str, default: bool = True) -> bool:
     if not reply:
         return default
     return reply[0] == "y"
-
-
-def pause(prompt: str = "Press Enter to continue") -> None:
-    if sys.stdin.isatty():
-        try:
-            input(f"  {DIM}{prompt}…{RESET} ")
-        except (EOFError, KeyboardInterrupt):
-            print()

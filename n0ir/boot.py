@@ -1,21 +1,17 @@
-# n0ir - checkm8/PongoOS boot framework for the iPod touch 6G.
+# n0ir - iOS 6 on the iPod touch 6G.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Boot pipelines on top of checkm8.
 
 Two routes, both starting from pwned DFU:
 
-  send_pongo()   upload a PongoOS image and start it. This is the foundation
-                 everything else builds on, and needs no APTicket — checkm8
-                 loads the image directly. Dropping to the PongoOS shell is how
-                 the iOS 6 bring-up stage will install its kernel-patch module.
+  send_pongo()   upload a PongoOS image and start it. Needs no APTicket: checkm8
+                 loads the image directly. iOS 6 does not need it.
 
   boot_images()  the classic tethered chain: send a patched iBSS, iBEC,
                  DeviceTree and kernelcache through irecovery and `bootx`. This
-                 is how a full OS is booted once its images are prepared (the
-                 iOS 6 host kernel; see docs/ios6-bringup.md). The image
-                 preparation itself (IMG4 stitching, iBoot/kernel patches) is
-                 the bring-up work and lives behind a documented BootImages set.
+                 is how iOS 6 and the installer start. n0ir/images.py makes the
+                 images.
 """
 from __future__ import annotations
 
@@ -66,9 +62,16 @@ class BootImages:
     ibec: str
     devicetree: str
     kernelcache: str
-    trustcache: str | None = None
     ramdisk: str | None = None
     logo: str | None = None
+
+    @classmethod
+    def from_dir(cls, folder: str) -> "BootImages":
+        """The images `n0ir prepare` left in a folder; ramdisk and logo only if they are there."""
+        def at(name: str) -> str:
+            return os.path.join(folder, name + ".img4")
+        extra = {n: at(f) for n, f in (("ramdisk", "ramdisk"), ("logo", "applelogo")) if os.path.isfile(at(f))}
+        return cls(at("iBSS"), at("iBEC"), at("devicetree"), at("kernelcache"), **extra)
 
     def validate(self) -> None:
         for name in ("ibss", "ibec", "devicetree", "kernelcache"):
@@ -81,7 +84,7 @@ def boot_images(images: BootImages) -> None:
     """Send a patched IMG4 chain through irecovery and execute `bootx`.
 
     Mirrors the standard checkm8 tethered boot: pwn, send iBSS, send iBEC,
-    hand over the DeviceTree, optional ramdisk/trustcache, then the kernel.
+    hand over the DeviceTree, optional logo and ramdisk, then the kernel.
     """
     images.validate()
     dev = detect()
@@ -113,9 +116,6 @@ def boot_images(images: BootImages) -> None:
     send(images.devicetree)
     cmd("devicetree")
 
-    if images.trustcache:
-        send(images.trustcache)
-        cmd("firmware")
     if images.ramdisk:
         send(images.ramdisk)
         cmd("ramdisk")

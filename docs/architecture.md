@@ -1,64 +1,47 @@
 # Architecture
 
-n0ir is a small Python package with a clear seam between **the boot framework**
-(done, reversible, device-agnostic within A8) and **the iOS 6 bring-up** (the
-research target that sits on top).
-
-## Layers
+n0ir is a Python package that builds and drives, and a few C programs that run on the iPod.
 
 ```
-            ┌──────────────────────────────────────────────┐
-  CLI       │  cli.py — banner, guided menu, subcommands    │
-            └──────────────────────────────────────────────┘
-            ┌──────────────────────────────────────────────┐
-  boot      │  boot.py — send_pongo(), boot_images()        │
-  pipeline  │  checkm8.py — gaster pwn, retries             │
-            └──────────────────────────────────────────────┘
-            ┌───────────────┬───────────────┬──────────────┐
-  device    │  dfu.py       │  device.py    │  pongo.py     │
-  I/O       │  (wizard)     │  (detect)     │  (USB client) │
-            └───────────────┴───────────────┴──────────────┘
-            ┌───────────────┬───────────────┬──────────────┐
-  platform  │  usb.py       │  toolchain.py │  targets.py   │
-            │  (libusb)     │  (gaster…)    │  (iPod7,1)    │
-            └───────────────┴───────────────┴──────────────┘
+n0ir install
+  ├─ sources.py    find, download and check the IPSWs and sources; decrypt and mount
+  ├─ prepare()     work/ios6_helpers  tools/build_*.sh        our armv7 programs and plug-ins
+  │                work/ios6_gpu      tools/a8gpu             iOS 10's GPU stack, moved to iOS 6
+  │                work/ios6_adapted  ios6.py                 every file that differs from stock
+  │                work/boot          images.py, kernel/      patched boot chain for iOS 6
+  │                work/installer     images.py + ramdisk     patched boot chain for the installer
+  └─ install()     boot.py ─▶ iPod runs tools/installer ◀─USB─ agent.py
+                   gpt.py (partitions), flash.py (the files as a stream)
 ```
 
-## Module responsibilities
-
-| Module | Responsibility |
+| Module | Does |
 |---|---|
-| `console.py` | All terminal output: banner, colours, prompts. One voice. |
-| `errors.py` | `N0irError` and friends; the CLI prints these without a traceback. |
-| `usb.py` | Minimal ctypes libusb binding: enumerate Apple devices, control/bulk I/O. No third-party dependency. |
-| `toolchain.py` | Find external tools (`gaster`, `irecovery`, `img4`) via env → vendor → PATH. |
-| `targets.py` | Device + firmware facts for `iPod7,1` (extensible to other A8/A8X boards). |
-| `device.py` | Detect mode (DFU/Recovery/PongoOS/normal) and parse identity from the USB serial. |
-| `dfu.py` | The guided Home+Power DFU wizard; `require_dfu()`. |
-| `checkm8.py` | Drive gaster to reach pwned DFU, with retries and model checks. |
-| `pongo.py` | Speak the PongoOS USB protocol: upload modules, run commands, read output. |
-| `boot.py` | `send_pongo()` (foundation) and `boot_images()` (tethered IMG4 chain). |
-| `cli.py` | argparse + interactive menu. |
+| `cli.py`, `console.py`, `errors.py` | commands, menu, all terminal output |
+| `install.py` | the steps above; `work/prepared.json` remembers a fingerprint of each step's inputs |
+| `sources.py`, `vfdecrypt.py` | the input files and disk images |
+| `images.py`, `firmware.py`, `keys.py`, `apticket.py`, `bootlogo.py` | signed-looking, patched images from an IPSW |
+| `kernel/` | finds each patch site by its instructions and checks every word it replaces |
+| `ios6.py`, `data/` | the iOS 6 recipe; `Live` compares and updates a running iPod |
+| `agent.py`, `usbmux.py` | the connection to the installer |
+| `gpt.py`, `flash.py` | partition table; the two volumes as tar streams |
+| `device.py`, `usb.py`, `dfu.py`, `checkm8.py`, `boot.py`, `pongo.py` | what is on USB, DFU, exploit, sending images |
 
-## Design choices
+## The installer
 
-- **Drive proven tools, don't reimplement.** checkm8 and the IMG4 stack are
-  reference-implemented elsewhere and carry the A8 heap/keybag specifics. n0ir
-  orchestrates them; the one thing it speaks natively is the PongoOS protocol,
-  because scripting it is the whole point of the pre-boot stage.
-- **No hard dependencies.** The core CLI imports only the standard library;
-  libusb is loaded at runtime and IMG4 helpers are an optional extra. The tool
-  runs on a fresh machine and tells you precisely what to install.
-- **Everything is reversible.** checkm8 is RAM-only; nothing here writes to the
-  device's flash. A plain DFU restore always recovers the iPod.
-- **One seam for the hard part.** `boot.BootImages` is the interface the iOS 6
-  bring-up produces: a set of patched, stitched IMG4 files. The framework knows
-  how to send them; preparing them is the research work in
-  [ios6-bringup.md](ios6-bringup.md).
+The installer is one arm64 program. It takes the place of the restore program on Apple's own
+10.2.1 restore ramdisk, which brings `newfs_hfs`, `fsck_hfs` and USB. It draws the screen and offers
+a handful of requests on TCP port 1337 over the cable: read and write blocks, run a program, mount,
+unpack a tar, restart. All decisions are made on the Mac, where they can be tested: the tests run
+the whole install against a pretend iPod.
 
-## Extending to other A8 devices
+A request is a line of tab-separated words and the answer is `ok ...` or `err ...`. The list is at
+the top of `tools/installer/installer.c`. It only accepts `disk0`.
 
-Add a `Target` to `targets.py` with the board's CPID/BDID and firmware. The
-exploit, PongoOS and boot paths are shared; only firmware and board specifics
-differ. The iOS 6 kernel patches, however, are per-kernel and do not carry over
-for free.
+## Rules
+
+- **No Apple code in the repository.** Byte edits are stored as an offset, new bytes and a hash of
+  the original. A file that does not match is refused.
+- **Nothing is guessed on the iPod.** Another model is refused before the first write, the partition
+  table is read back, and both volumes are checked at the end.
+- **No shell on the iPod.** Stock iOS 6 has none, so everything installed is a program.
+- **Files are cut from a stock image**, so permissions and owners are set explicitly (`flash.owner`).

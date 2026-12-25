@@ -1,0 +1,357 @@
+# n0ir - iOS 6 on the iPod touch 6G.
+# Copyright (C) 2026  n0ir contributors
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""The installer's computer side, against a pretend iPod. No Apple files or device needed."""
+import contextlib
+import io
+import os
+import re
+import shutil
+import socket
+import stat
+import struct
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+import unittest
+from unittest import mock
+
+from n0ir import agent, cli, console, flash, gpt, install, ios6, sources
+from n0ir.errors import N0irError
+
+DISK = gpt.Disk(4096, 7812500)          # the 32 GB iPod touch 6G
+
+
+def quiet(test):
+    def run(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            test(self)
+    return run
+
+
+class TestGpt(unittest.TestCase):
+    def test_layout_and_round_trip(self):
+        parts = gpt.layout(DISK)
+        self.assertEqual([(p.first, p.last) for p in parts], [(786438, 7812494), (6, 786437)])
+        mbr, primary, backup = gpt.build(DISK, parts)
+        self.assertEqual((len(mbr), len(primary), len(backup)), (4096, 5 * 4096, 5 * 4096))
+        self.assertEqual(gpt.parse(DISK, primary), parts)
+        self.assertTrue(gpt.is_ios6(DISK, gpt.parse(DISK, primary)))
+        self.assertEqual(DISK.backup, 7812495)
+        self.assertEqual(primary[4096:], backup[:4 * 4096])
+        own, other = struct.unpack_from("<QQ", backup, 4 * 4096 + 24)
+        self.assertEqual((own, other), (7812499, 1))
+
+    def test_stock_layout_is_not_ios6_and_damage_is_noticed(self):
+        apfs = [gpt.Partition(gpt.APFS, 6, 7812494, "Container")]
+        table = gpt.build(DISK, apfs)[1]
+        self.assertEqual(gpt.parse(DISK, table), apfs)
+        self.assertFalse(gpt.is_ios6(DISK, apfs))
+        for at in (40, 4096 + 40):
+            bad = bytearray(table)
+            bad[at] ^= 1
+            with self.assertRaises(N0irError):
+                gpt.parse(DISK, bytes(bad))
+
+    def test_unexpected_storage_is_refused(self):
+        for disk in (gpt.Disk(512, 62500000), gpt.Disk(4096, 1000000)):
+            with self.assertRaises(N0irError):
+                gpt.layout(disk)
+
+
+class Trees(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+        for rel, data, mode in (
+                ("stock/Applications/A.app/A", b"app", 0o755), ("stock/usr/lib/x", b"old", 0o644),
+                ("stock/private/var/mobile/m", b"m", 0o600), ("stock/private/var/Keychains/k", b"k", 0o600),
+                ("stock/dev/null", b"", 0o666), ("stock/.file", b"", 0), ("stock/.fseventsd/z", b"", 0o600),
+                ("stock/" + ios6.REMOVED[0], b"no", 0o755),
+                ("new/usr/lib/x", b"patched", 0o755), ("new/usr/libexec/ours", b"p", 0o755),
+                ("new/private/var/root/.ssh/authorized_keys", b"key", 0o600)):
+            path = os.path.join(self.dir, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as f:
+                f.write(data)
+            os.chmod(path, mode)
+        os.symlink("private/var", os.path.join(self.dir, "stock/var"))
+        os.link(os.path.join(self.dir, "new/usr/libexec/ours"), os.path.join(self.dir, "new/usr/libexec/twin"))
+        self.system, self.data = flash.items(os.path.join(self.dir, "stock"), os.path.join(self.dir, "new"))
+
+
+class TestFlash(Trees):
+    def test_what_goes_where(self):
+        system = {i.name: i for i in self.system}
+        data = {i.name: i for i in self.data}
+        self.assertEqual(set(system), {
+            ".file", "Applications", "Applications/A.app", "Applications/A.app/A", "dev", "private", "private/var", "usr",
+            "usr/lib", "usr/lib/x", "usr/libexec", "usr/libexec/ours", "usr/libexec/twin", "var"})
+        self.assertEqual(set(data), {"mobile", "mobile/m", "Keychains", "Keychains/k", "root", "root/.ssh",
+                                     "root/.ssh/authorized_keys"})
+        self.assertEqual(system["Applications/A.app/A"].owner, (0, 80))
+        self.assertEqual(system["usr/lib/x"].owner, (0, 0))
+        self.assertEqual(system["usr/lib/x"].mode, 0o644)       # replaced files keep the stock permissions
+        self.assertEqual(system["usr/libexec/ours"].mode, 0o755)
+        self.assertEqual((data["mobile/m"].owner, data["Keychains/k"].owner), ((501, 501), (64, 0)))
+
+    def test_stream(self):
+        out = io.BytesIO()
+        flash.write(self.system, out)
+        with tarfile.open(fileobj=io.BytesIO(out.getvalue())) as tar:
+            self.assertEqual(tar.extractfile("./usr/lib/x").read(), b"patched")
+            self.assertEqual(tar.extractfile("./usr/libexec/twin").read(), b"p")
+            self.assertEqual(tar.getmember("./var").linkname, "private/var")
+            self.assertFalse([m for m in tar if m.islnk()])
+            names = tar.getnames()
+        self.assertLess(names.index("./usr"), names.index("./usr/lib/x"))
+        self.assertLess(abs(len(out.getvalue()) - flash.size(self.system)), 1 << 19)
+
+
+class FakeIpod(threading.Thread):
+    """Speaks the installer's protocol over a socket and keeps the storage in memory."""
+
+    def __init__(self, sock, state):
+        super().__init__(daemon=True)
+        self.f, self.state = sock.makefile("rwb"), state
+
+    def line(self, text, data=b""):
+        self.f.write(text.encode() + b"\n" + data)
+        self.f.flush()
+
+    def table(self):
+        raw = b"".join(self.state["blocks"].get(b, bytes(4096)) for b in range(1, 6))
+        return gpt.parse(DISK, raw)
+
+    def run(self):
+        with contextlib.suppress(OSError, ValueError):
+            for raw in self.f:
+                word, *a = raw.decode().rstrip("\n").split("\t")
+                self.state["log"].append((word, *a))
+                getattr(self, "do_" + word)(*a)
+
+    def do_hello(self):
+        self.line("ok 1\t%s\tN102AP\te1ccb7\te1e4e3\tdirect" % self.state.get("model", "iPod7,1"))
+
+    def do_blocks(self, dev):
+        if dev == "disk0":
+            return self.line("ok 4096 7812500")
+        i = int(dev[-1]) - 1
+        shown = self.state["shown"]
+        self.line(f"ok 4096 {shown[i].blocks}" if i < len(shown) else "err no such device")
+
+    def do_read(self, dev, off, n):
+        first = int(off) // 4096
+        self.line(f"ok {n}", b"".join(self.state["blocks"].get(first + i, bytes(4096)) for i in range(int(n) // 4096)))
+
+    def do_write(self, dev, off, n):
+        data = self.f.read(int(n))
+        if dev == "disk0":
+            for i in range(0, len(data), 4096):
+                self.state["blocks"][(int(off) + i) // 4096] = data[i:i + 4096]
+        self.line("ok")
+
+    def do_probe(self):
+        if self.state["probe_works"]:
+            self.state["shown"] = self.table()
+        self.line("ok")
+
+    def do_run(self, *argv):
+        out = b"done\n"
+        status = 8 if argv[0] == self.state.get("fails") else 0
+        self.line(f"ok {status} {len(out)}", out)
+
+    def do_mount(self, dev, folder):
+        self.state["mounted"].add(folder)
+        self.line("ok")
+
+    def do_umount(self, folder):
+        self.line("ok" if folder in self.state["mounted"] else "err not mounted")
+        self.state["mounted"].discard(folder)
+
+    def do_untar(self, folder, total):
+        data = b""
+        while n := struct.unpack("<I", self.f.read(4))[0]:
+            data += self.f.read(n)
+        with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+            self.state["files"][folder] = tar.getnames()
+        self.line("ok 1 2 3")
+
+    def do_other(self, *a):
+        self.line("ok")
+
+    do_screen = do_sync = do_reboot = do_other
+
+
+class TestInstall(Trees):
+    def setUp(self):
+        super().setUp()
+        stock = gpt.build(DISK, [gpt.Partition(gpt.APFS, 6, 7812494, "Container")])[1]
+        self.state = {"blocks": {1 + i: stock[i * 4096:(i + 1) * 4096] for i in range(5)}, "probe_works": True,
+                      "shown": gpt.parse(DISK, stock), "log": [], "files": {},
+                      "mounted": set()}
+
+    def link(self):
+        ours, theirs = socket.socketpair()
+        FakeIpod(theirs, self.state).start()
+        link = agent.Installer(ours)
+        self.addCleanup(link.close)
+        self.addCleanup(theirs.close)
+        return link
+
+    @quiet
+    def test_partition_format_copy_check(self):
+        link = self.link()
+        self.assertTrue(install.partition(link))
+        writes = [int(e[2]) // 4096 for e in self.state["log"] if e[0] == "write"]
+        self.assertEqual(writes, [0, DISK.backup, 1])       # the copy at the end first, the live table last
+        install.fill(link, self.system, self.data)
+        self.assertIn("./usr/lib/x", self.state["files"]["/mnt1"])
+        self.assertIn("./mobile/m", self.state["files"]["/mnt2"])
+        ran = [e[1:] for e in self.state["log"] if e[0] == "run"]
+        self.assertEqual([r[0] for r in ran], ["/sbin/newfs_hfs"] * 2 + ["/sbin/fsck_hfs"] * 2)
+        self.assertEqual([r[-1] for r in ran], ["/dev/rdisk0s2", "/dev/rdisk0s1"] * 2)
+        self.assertEqual(self.state["mounted"], set())
+
+    @quiet
+    def test_needs_a_second_start_then_resumes(self):
+        self.state["probe_works"] = False
+        self.assertFalse(install.partition(self.link(), wait=0))
+        self.state["shown"] = gpt.layout(DISK)              # what the next start sees
+        self.state["log"].clear()
+        self.assertTrue(install.partition(self.link(), wait=0))
+        self.assertNotIn("write", [e[0] for e in self.state["log"]])
+
+    @quiet
+    def test_failures_are_reported(self):
+        link = self.link()
+        install.partition(link)
+        self.state["fails"] = "/sbin/newfs_hfs"
+        with self.assertRaisesRegex(N0irError, "newfs_hfs failed"):
+            install.fill(link, self.system, self.data)
+        self.assertEqual(self.state["files"], {})
+
+    @quiet
+    def test_another_model_is_refused_before_any_write(self):
+        self.state["model"] = "iPhone7,2"
+        link = self.link()
+        with mock.patch.object(install.boot, "boot_images"), mock.patch.object(install.boot.BootImages, "from_dir"), \
+                mock.patch.object(agent, "find", return_value=(link, link.hello())):
+            with self.assertRaisesRegex(N0irError, "nothing was changed"):
+                install.start_installer()
+        self.assertEqual([e[0] for e in self.state["log"]], ["hello"])
+
+    @quiet
+    def test_test_mode_writes_nothing(self):
+        link = self.link()
+        with mock.patch.object(install, "ready", return_value=True), mock.patch.object(install.time, "sleep"), \
+                mock.patch.object(install, "start_installer", return_value=(link, link.hello())):
+            install.try_installer(install.Options())
+        self.assertLessEqual({e[0] for e in self.state["log"]}, {"hello", "blocks", "read", "screen"})
+
+    @quiet
+    def test_erasing_needs_the_word(self):
+        with mock.patch.object(install.sys.stdin, "isatty", return_value=True, create=True):
+            for typed, stops in (("y", True), ("", True), ("erase", False)):
+                with mock.patch("builtins.input", return_value=typed):
+                    if stops:
+                        with self.assertRaises(N0irError):
+                            install.confirm(False)
+                    else:
+                        install.confirm(False)
+        with mock.patch.object(install.sys.stdin, "isatty", return_value=False, create=True):
+            with self.assertRaises(N0irError):
+                install.confirm(False)
+
+
+HARNESS = """
+#include <CoreFoundation/CoreFoundation.h>
+#include <unistd.h>
+#define chown(p, u, g) 0
+#define lchown(p, u, g) 0
+#define fchown(p, u, g) 0
+#define main installer_main
+#include "%s"
+#undef main
+int main(int argc, char **argv) {
+    char line[4096];
+    conn = 0;                       /* a socket on stdin */
+    for (int i = 0; i < 4096; i++) {
+        if (!get(line + i, 1)) return 1;
+        if (line[i] == '\\n') break;
+    }
+    do_untar(argv[1], 1);
+    return 0;
+}
+"""
+
+
+@unittest.skipUnless(sys.platform == "darwin" and shutil.which("cc"), "needs a Mac with a C compiler")
+class TestUnpackingCode(Trees):
+    """The iPod's own unpacking code, compiled for this computer. Owners are left out: they need root."""
+
+    def test_round_trip(self):
+        long = "usr/lib/" + "/".join(["a long folder name"] * 9) + "/" + "f" * 120
+        path = os.path.join(self.dir, "new", long)
+        os.makedirs(os.path.dirname(path))
+        with open(path, "wb") as f:
+            f.write(b"z" * 700001)
+        what, _ = flash.items(os.path.join(self.dir, "stock"), os.path.join(self.dir, "new"))
+        code = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools/installer/installer.c")
+        src, prog, out = (os.path.join(self.dir, n) for n in ("t.c", "t", "out"))
+        with open(src, "w", encoding="utf-8") as f:
+            f.write(HARNESS % code)
+        subprocess.run(["cc", "-w", src, "-o", prog, "-framework", "CoreFoundation"], check=True)
+        os.mkdir(out)
+        ours, theirs = socket.socketpair()
+        with subprocess.Popen([prog, out], stdin=theirs, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL):
+            theirs.close()
+            link = agent.Installer(ours)
+            self.addCleanup(link.close)
+            counts = link.untar(out, flash.size(what), lambda f: flash.write(what, f))
+        self.assertEqual(sum(map(int, counts.split())), len(what))
+        for item in what:
+            got = os.lstat(os.path.join(out, item.name))
+            want = os.lstat(item.source)
+            if stat.S_ISLNK(want.st_mode):
+                self.assertEqual(os.readlink(os.path.join(out, item.name)), os.readlink(item.source))
+                continue
+            self.assertEqual(stat.S_IMODE(got.st_mode), item.mode, item.name)
+            if stat.S_ISREG(want.st_mode) and want.st_size:
+                self.assertEqual(int(got.st_mtime), int(want.st_mtime))
+                with open(item.source, "rb") as a, open(os.path.join(out, item.name), "rb") as b:
+                    self.assertEqual(a.read(), b.read(), item.name)
+
+
+class TestSources(unittest.TestCase):
+    @quiet
+    def test_wrong_files_are_not_used_and_nothing_downloads_unasked(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"N0IR_HOME": d}):
+            with open(os.path.join(d, sources.TICKET.name), "wb") as f:
+                f.write(b"x" * sources.TICKET.size)
+            memory = sources.Memory(os.path.join(d, "m.json"))
+            self.assertIsNone(sources.locate(sources.TICKET, memory, [d]))
+            with mock.patch.object(sources, "locate", return_value=None), \
+                    mock.patch.object(console, "ask", return_value=False), \
+                    mock.patch.object(sources, "download") as download:
+                with self.assertRaises(N0irError):
+                    sources.collect(memory, [])
+                download.assert_not_called()
+
+
+class TestLooks(unittest.TestCase):
+    def test_terminal_and_ipod_share_the_logo(self):
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools/installer/screen.h")
+        with open(path, encoding="utf-8") as f:
+            body = re.search(r"LOGO\[[^=]*=\s*\{(.*?)\};", f.read(), re.S).group(1)
+        self.assertEqual(re.findall(r'"([^"]*)"', body), console.LOGO)
+
+    def test_every_menu_entry_is_a_command(self):
+        for _, argv in cli._MENU:
+            self.assertTrue(cli.build_parser().parse_args(argv).func)
+
+
+if __name__ == "__main__":
+    unittest.main()

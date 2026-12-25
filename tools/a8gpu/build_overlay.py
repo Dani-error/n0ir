@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # n0ir - iOS 6 on iPod touch 6G. SPDX-License-Identifier: GPL-2.0-or-later
 # Assisted-by: Claude Code
-"""Everything GPU drawing needs on the iPod, as one tree for `n0ir ios6 build --gpu`.
+"""Everything GPU drawing needs on the iPod, as one tree for `n0ir prepare`.
 
 usage: build_overlay.py <mounted iOS 10.2.1 (14D27) iPod7,1 root filesystem> <helpers dir> <new output directory>
 
@@ -42,7 +42,10 @@ def main():
     put(f"{out}/shim/agx_compilerd", out, f"{ARM64}/usr/libexec/agx_compilerd")
     shutil.rmtree(f"{out}/shim")
     # The arm64 side: iOS 10's dyld, shared cache and shader compiler, run in a chroot.
-    put(f"{root}/usr/lib/dyld", out, f"{ARM64}/usr/lib/dyld")
+    # The kernel is patched to prefer 32-bit code in a file that holds both, so dyld goes in as arm64 only.
+    os.makedirs(f"{out}/{ARM64}/usr/lib", exist_ok=True)
+    subprocess.run(["lipo", "-thin", "arm64", f"{root}/usr/lib/dyld", "-output", f"{out}/{ARM64}/usr/lib/dyld"], check=True)
+    os.chmod(f"{out}/{ARM64}/usr/lib/dyld", 0o755)
     put(need[1], out, f"{ARM64}/{CACHES}/dyld_shared_cache_arm64", 0o644)
     for name in os.listdir(f"{root}/{CORE}"):
         if name == "AGXCompilerCore" or name.endswith((".tds", ".plist")):

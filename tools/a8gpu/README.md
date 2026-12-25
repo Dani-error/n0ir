@@ -11,13 +11,8 @@ host kernel is based on, and which natively drives this A8) back under iOS 6, th
 same approach Skeuse uses for the A9 iPhone SE. These tools are adapted from
 Skeuse (GPL-2.0; `KiwiOnGit`), retargeted from A9 to A8.
 
-> **Status (honest).** Proven off screen, after a normal boot: `n0ir_gltest 6` draws
-> with shaders, and `n0ir_catest` runs iOS 6's own QuartzCore renderer on the GPU into
-> an IOSurface with exact pixels, at about 3 ms per full-screen frame. The compiler
-> starts at boot. `gpu_ui.sh on` then switched the live UI: backboardd stayed up, 359 swaps went
-> through without an error, and the captured lock screen is clean. The user confirmed the
-> physical screen: smooth, no glitches. GPU drawing is now the default (`n0ir_ui`); that
-> default has booted once and picked the GPU by itself.
+`n0ir prepare` runs all of this. The result draws the whole iOS 6 interface; checked on the iPod's
+screen and by pixel tests (`n0ir_gltest`, `n0ir_catest`), at about 3 ms per full-screen frame.
 
 ## Why A8 differs from A9 (the useful part)
 
@@ -55,23 +50,20 @@ iOS 6 QuartzCore gives bitmap strides through `GL_APPLE_row_bytes`, which iOS 10
 GLEngine rejects, so images with padded rows come out sheared (400 of 472 test pixels
 wrong before, 0 after). The shim wraps the upload calls, and also converts xRGB1555.
 
-### Switching the UI (`gpu_ui.sh on|off|status`, runs on the iPod)
+### Choosing GPU or software
 
-launchd starts `/usr/libexec/n0ir_ui` (`n0ir/data/n0ir_ui.sh`) as the backboardd job. It runs
+launchd starts `/usr/libexec/n0ir_ui` (`tools/n0ir_ui.c`) as the backboardd job. It runs
 `n0ir_gltest 6` first and becomes backboardd with GPU drawing only if that passes; otherwise,
-or after more than 3 quick restarts, it uses software. `gpu_ui.sh off` forces software.
+or after more than 3 quick restarts, it uses software. A file `/var/mobile/Library/Logs/ui_software` on the iPod forces software.
 `DYLD_FRAMEWORK_PATH=/usr/lib/n0irgl`, a folder that holds only our OpenGLES redirector,
-gives one process the new GL, so the shared cache does not need the `OpenGLES` → `OpenGL6S`
-edit described under "Device wiring".
+gives that one process the new GL. Every other process keeps iOS 6's.
 
 ## Coexistence renaming
 
 Only the sub-libraries that also exist in iOS 6's cache are renamed (same length,
 to keep Mach-O load commands valid): `GLEngine→GLEngin1`,
 `libGFXShared→libGFXShar10`, `libGLProgrammability→libGLProgrammabilit1`,
-`IOAccelerator→IOAccelerat10`. `OpenGLES` itself is **not** renamed in the final
-tree — instead the cache's OpenGLES `LC_ID` is flipped so dyld loads our on-disk
-OpenGLES redirector (below). `AGXGLDriver` / `AGXCompilerConnection` keep their
+`IOAccelerator→IOAccelerat10`. `OpenGLES` itself becomes `OpenGLE1`, which the redirector re-exports. `AGXGLDriver` / `AGXCompilerConnection` keep their
 names (no iOS 6 collision).
 
 ## Pipeline
@@ -80,6 +72,8 @@ Inputs (never committed — Apple binaries; see repo `.gitignore` / `AI_POLICY.m
 - `N0IR_DSC10` — `dyld_shared_cache_armv7s` from the iOS 10.2.1 (14D27) iPod7,1 IPSW
 - `N0IR_GPU_OUT` — staging rootfs the rebuilt dylibs land in (`…/se_hardware`)
 
+`build_overlay.py` runs these in order:
+
 ```sh
 python3 tools/a8gpu/build_stack.py <dyld_shared_cache_armv7s> <new out dir>  # extract, bind, rebuild, pack, sign
 tools/a8gpu/build_shim.sh <out dir>      # libn0irGPUCompat.dylib + agx_compilerd
@@ -87,25 +81,6 @@ bash tools/a8gpu/build_redirector.sh     # OpenGLES redirector (re-exports OpenG
 ```
 
 Test without touching the UI: `n0ir_gltest 6` (add `t` to log every IOKit call).
-
-## Device wiring (`ios6_gpu_push.sh`)
-
-1. Untar the GL tree to `/` on disk0s2 (persists to next boot), fix exec perms.
-2. **Flip the cache OpenGLES `LC_ID` → `OpenGL6S`** so dyld loads our on-disk
-   OpenGLES redirector instead of the cached OpenGLES. The redirector
-   (`build_redirector.sh`) re-exports `OpenGLE1`, forwarding QuartzCore's
-   "from OpenGLES" imports into the renamed stack. Offsets are cache-specific;
-   for this project's iPod7,1 6.1.4 adapted cache they are `0x25d8719` /
-   `0x25d872c` (both `0x45 'E'` → `0x36 '6'`, 19 bytes apart). Recompute for any
-   other cache with `find_opengles_lcid.py`.
-3. Set `com.apple.backboardd.plist` `EnvironmentVariables`:
-   `CA_NO_ACCEL=0 CA_ENABLE_OGL=1 CA_ENABLE_TILING=0 CA_DISABLE_DETACHED=1`
-   (`CA_DISABLE_DETACHED` stops striped garbage from detached CAEAGLLayer
-   surfaces under the p26 `iomfb_pa` scanout patch). Device has no `plutil`, so
-   pull the plist, edit host-side, push it back.
-
-Everything is backed up to `.pre_gpu` (cache + backboardd plist) and is
-revertible (flip `6→E`, restore the plists).
 
 ## Gotchas already paid for
 
@@ -120,7 +95,6 @@ revertible (flip `6→E`, restore the plists).
   redirector defaults to 0.0.0 and makes backboardd crash-loop in dyld
   (`Incompatible library version … OpenGLES provides 0.0.0`). Stamp
   `-compatibility_version 1.0.0 -current_version 1.0.0`.
-- **No gzip on device.** `/bin/tar` cannot exec `gzip`; push an uncompressed tar.
 - **Rebind order.** `patch_binary` (adds the compat `LC_LOAD_DYLIB`) must run
   *after* `rebuild_a8.py`, and codesigning must happen exactly once at the very
   end (patch_binary appends past any existing signature superblob).
@@ -140,8 +114,5 @@ revertible (flip `6→E`, restore the plists).
 | `agx_compilerd.c`       | n0ir | arm64 shader compiler daemon |
 | `n0ir_gpucompat.c`      | Skeuse (GPL-2.0), A8-adapted | `libn0irGPUCompat.dylib` shim source |
 | `n0ir_gl_rowbytes.c`   | Skeuse (GPL-2.0), adapted | texture upload fix, part of the shim |
-| `build_overlay.py`      | n0ir | everything above as one tree for `n0ir ios6 build --gpu` |
-| `gpu_ui.sh`             | n0ir | force software drawing, or go back to the GPU |
+| `build_overlay.py`      | n0ir | everything above as one tree for `n0ir prepare` |
 | `build_redirector.sh`   | n0ir | OpenGLES→OpenGLE1 redirector (compat 1.0.0) |
-| `find_opengles_lcid.py` | n0ir | compute the cache LC_ID flip offsets |
-| `ios6_gpu_push.sh`      | n0ir | device push: tree + cache flip + env, revertible |

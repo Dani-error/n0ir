@@ -1,4 +1,4 @@
-# n0ir - checkm8/PongoOS boot framework for the iPod touch 6G.
+# n0ir - iOS 6 on the iPod touch 6G.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Tests for the iOS 6 userland recipe (n0ir/ios6.py). No Apple files needed."""
@@ -149,6 +149,8 @@ class Device:
                 d[o:o + len(new) // 2] = bytes.fromhex(new)
                 self.files[path] = bytes(d)
             return 0, b""
+        if "[ ! -e" in cmd:
+            return 0, "".join(n + "\n" for n in cmd[9:cmd.index(";")].split() if n in self.files).encode()
         if cmd.startswith("for f in "):
             names = cmd[9:cmd.index(";")].split()
             return 0, "".join(n + "\n" for n in names if n in self.no_exec or n not in self.files).encode()
@@ -169,14 +171,18 @@ class TestBuildTree(Tmp):
         self.file(root + sb + "/N41AP.plist", plistlib.dumps(IPHONE5_CAPS))
         self.file(root + ios6.BACKBOARDD_PLIST, plistlib.dumps(
             {"Label": "com.apple.backboardd", "ProgramArguments": ["/usr/libexec/backboardd"]}))
+        self.file(root + ios6.USB_PLIST, plistlib.dumps({"configurations": {"standardMuxOnly": {"x": 1}}}))
         for rel in ios6.realign_list():
             self.file(root + rel, macho32(0x3000))
+        for name in ("n0ir_ui", "n0ir_gltest"):
+            self.file("helpers/" + name, b"program")
+        self.helpers = os.path.join(self.dir, "helpers")
         patcher = mock.patch.object(ios6, "load_edits", return_value={})
         patcher.start()
         self.addCleanup(patcher.stop)
 
     def build(self, **kw):
-        return ios6.build_tree(os.path.join(self.dir, "root"), os.path.join(self.dir, "out"), **kw)
+        return ios6.build_tree(os.path.join(self.dir, "root"), os.path.join(self.dir, "out"), **{"helpers": self.helpers, **kw})
 
     def test_plugins_are_realigned_and_the_launcher_starts_the_ui(self):
         done = self.build()
@@ -187,6 +193,27 @@ class TestBuildTree(Tmp):
         job = plistlib.loads(self.read("out/" + ios6.BACKBOARDD_PLIST))
         self.assertEqual(job["ProgramArguments"], ["/usr/libexec/n0ir_ui"])
         self.assertTrue(os.access(os.path.join(self.dir, "out", ios6.UI_LAUNCHER), os.X_OK))
+        usb = plistlib.loads(self.read("out/" + ios6.USB_PLIST))["configurations"]
+        self.assertEqual(usb, {"standardMuxOnly": {"x": 1}, "stdMuxPTPEthValIDA": {"x": 1}})
+
+    def test_touch_survives_the_screen_lock(self):
+        pl = plistlib.loads(ios6.touch_settings(plistlib.dumps({"C1F58,1": {"ResetInterval": 1}})))
+        self.assertEqual(pl, {"C1F58,1": {"ResetInterval": 1, "DisablePowerForUILock": True}})
+
+    def test_nothing_needs_a_shell(self):
+        """Stock iOS 6 has none, so a script would not start on a fresh install."""
+        self.file("gpu/" + ios6.GPU_MARKER, b"gl")
+        for rel in self.build(gpu=os.path.join(self.dir, "gpu")):
+            self.assertNotEqual(self.read("out/" + rel)[:2], b"#!", rel)
+
+    def test_ssh_is_opt_in_and_key_only(self):
+        self.assertFalse([r for r in self.build() if "ssh" in r])
+        for rel in ios6.SSH_FILES:
+            self.file("boot/" + rel, b"tool")
+        done = self.build(ssh=(os.path.join(self.dir, "boot"), os.path.join(self.dir, "keys")))
+        self.assertIn("usr/sbin/sshd", done)
+        self.assertEqual(self.read("out/private/var/root/.ssh/authorized_keys"), self.read("keys/id_ed25519.pub"))
+        self.assertIn(b"PasswordAuthentication no", self.read("out/private/etc/ssh/sshd_config"))
 
     def test_gpu_overlay_is_merged_and_checked(self):
         with self.assertRaises(N0irError):
@@ -202,11 +229,11 @@ class TestBuildTree(Tmp):
         self.file(root + ios6.CAPTIVE_PLIST, plistlib.dumps({"Enabled": True, "x": 1}))
         self.file("fw/bacchus.trx", b"fw")
         self.file("fw/notes.md", b"no")
-        fw, helpers = os.path.join(self.dir, "fw"), os.path.join(self.dir, "helpers")
+        fw, helpers = os.path.join(self.dir, "fw"), self.helpers
         with self.assertRaises(N0irError):
-            self.build(wifi=fw, helpers=helpers)
+            ios6._add_wifi(os.path.join(self.dir, "root"), os.path.join(self.dir, "out"), fw, helpers)
         self.file("helpers/n0ir_wifiloader", b"loader")
-        done = self.build(wifi=fw, helpers=helpers)
+        done = ios6._add_wifi(os.path.join(self.dir, "root"), os.path.join(self.dir, "out"), fw, helpers)
         self.assertIn(ios6.WIFI_FIRMWARE + "/bacchus.trx", done)
         self.assertNotIn(ios6.WIFI_FIRMWARE + "/notes.md", done)
         self.assertEqual(plistlib.loads(self.read("out/" + ios6.WIFI_JOB))["ProgramArguments"],
@@ -218,9 +245,9 @@ class TestBuildTree(Tmp):
         self.file("root/" + ios6.SECURITYD_JOB, plistlib.dumps({"UserName": "_securityd"}))
         self.assertNotIn(ios6.KEYWRAP_LIB, self.build())
         with self.assertRaises(N0irError):
-            self.build(keychain=True, helpers=self.dir)
+            self.build(keychain=True)
         self.file("helpers/n0ir_keywrap.dylib", b"lib")
-        done = self.build(keychain=True, helpers=os.path.join(self.dir, "helpers"))
+        done = self.build(keychain=True)
         self.assertIn(ios6.KEYWRAP_LIB, done)
         self.assertEqual(plistlib.loads(self.read("out/" + ios6.SECURITYD_JOB)),
                          {"UserName": "_securityd",
@@ -237,7 +264,7 @@ class TestBuildTree(Tmp):
         with self.assertRaises(N0irError):
             ios6.bluetooth_firmware(tool.replace(b"Bacchus USI", b"Bacchus MUR"))
         path = self.file("BlueTool", tool)
-        done = self.build(bluetooth=path or os.path.join(self.dir, "BlueTool"))
+        done = ios6._add_bluetooth(os.path.join(self.dir, "out"), path)
         boot = f"{ios6.BT_DIR}/{ios6.BT_PRODUCT_ID}.boot.script"
         self.assertIn(boot, done)
         self.assertIn(f"bcm -w /etc/bluetool/{ios6.BT_HCD}\n".encode(), self.read("out/" + boot))
@@ -245,14 +272,24 @@ class TestBuildTree(Tmp):
 
 
 class TestLauncher(Tmp):
-    """n0ir_ui.sh picks software drawing whenever the GPU cannot be proven to work."""
+    """tools/n0ir_ui.c picks software drawing whenever the GPU cannot be proven to work."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.bin = tempfile.mkdtemp()
+        cls.addClassCleanup(shutil.rmtree, cls.bin)
+        cc = shutil.which("cc") or shutil.which("clang")
+        if not cc:
+            raise unittest.SkipTest("no C compiler")
+        src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "n0ir_ui.c")
+        subprocess.run([cc, "-w", src, "-o", os.path.join(cls.bin, "ui")], check=True)
 
     def launch(self, **files):
         for name, data in files.items():
             self.file(name, data)
         env = {"PATH": os.environ["PATH"], "N0IR_LOGS": self.dir, "N0IR_BACKBOARDD": "/usr/bin/env",
                "N0IR_GLTEST": os.path.join(self.dir, "missing")}
-        subprocess.run(["sh", ios6.UI_SCRIPT], env=env, check=True)
+        subprocess.run([os.path.join(self.bin, "ui")], env=env, check=True)
         return self.read("bb.log").decode()
 
     def test_no_gl_stack_means_software(self):
@@ -278,7 +315,7 @@ class TestLive(Tmp):
         self.file("h/n0ir_poke", b"p")
         self.file("h/n0ir_stackshot", b"s")
         self.file("h/n0ir_prof", b"r")
-        for name in ("n0ir_gltest", "n0ir_catest", "n0ir_ioreg", "n0ir_chroot"):
+        for name in ("n0ir_catest", "n0ir_ioreg", "n0ir_chroot"):
             self.file("h/" + name, b"x")
         dev = Device({"/" + ios6.CACHE: cache, "/etc/a": b"old"})
         long_old, long_new = b"L" * 70, b"M" * 70
@@ -302,6 +339,16 @@ class TestLive(Tmp):
         self.assertEqual(dev.files["/etc/a"], b"new")
         self.assertEqual(dev.files["/" + ios6.CACHE], b"..xx......" + b"M" * 70 + b"." * 20)
         self.assertEqual(live.sync(write=False), 0)
+
+    def test_parked_services_are_moved_aside(self):
+        dev, live = self.live(b"..AA......" + b"L" * 70 + b"." * 20)
+        live.sync(write=True)
+        ubd = "/" + ios6.REMOVED[1]
+        dev.files[ubd] = b"job"
+        self.assertEqual(live.sync(write=False), 1)
+        self.assertEqual(live.sync(write=True), 0)
+        self.assertNotIn(ubd, dev.files)
+        self.assertEqual(dev.files[ubd + ".stock"], b"job")
 
     def test_lost_run_permission_is_found_and_repaired(self):
         dev, live = self.live(b"..AA......" + b"L" * 70 + b"." * 20)
@@ -344,8 +391,11 @@ class TestMisc(unittest.TestCase):
         self.assertFalse(ios6.same_content("a.bin", a, b))
 
     def test_quiet_boot_args(self):
-        self.assertTrue(images.ios6_boot_args("disk0s2").startswith("-v "))
-        self.assertNotIn("-v", images.ios6_boot_args("disk0s2", verbose=False).split())
+        self.assertTrue(images.ios6_boot_args(verbose=True).startswith("-v "))
+        self.assertNotIn("-v", images.ios6_boot_args().split())
+        self.assertIn("rd=disk0s2", images.ios6_boot_args().split())
+        self.assertNotIn("-restore", images.ios6_boot_args().split())
+        self.assertIn("-restore", images.installer_boot_args().split())
 
     def _kernel(self, words):
         code = struct.pack("<%dI" % len(words), *words)

@@ -1,11 +1,11 @@
-# n0ir - checkm8/PongoOS boot framework for the iPod touch 6G.
+# n0ir - iOS 6 on the iPod touch 6G.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 """The iOS 6 userland recipe: everything that differs from a stock 6.1.4 tree.
 
 `build_tree` turns a mounted stock iPhone5,1 6.1.4 (10B350) root filesystem into an
-"adapted" tree holding only the files that change. tools/build_hfs_flash.py lays that
-tree over the stock one for a fresh flash, and `Live` compares it with (and installs
+"adapted" tree holding only the files that change. n0ir/flash.py lays that
+tree over the stock one for a fresh install, and `Live` compares it with (and installs
 it on) an iPod that is already running iOS 6, over SSH.
 
 The big binaries are described by n0ir/data/ios6_10B350.json: offset, new bytes and a
@@ -32,10 +32,12 @@ from .errors import N0irError
 _HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 DATA = os.path.join(_HERE, "ios6_10B350.json")
 REALIGN = os.path.join(_HERE, "ios6_realign16k.txt")
-UI_SCRIPT = os.path.join(_HERE, "n0ir_ui.sh")
 CACHE = "System/Library/Caches/com.apple.dyld/dyld_shared_cache_armv7s"
 BACKBOARDD_PLIST = "System/Library/LaunchDaemons/com.apple.backboardd.plist"
 UI_LAUNCHER = "usr/libexec/n0ir_ui"
+GL_TEST = "usr/libexec/n0ir_gltest"
+USB_PLIST = "System/Library/AppleUSBDevice/USBDeviceConfiguration.plist"
+USB_CONFIG = "stdMuxPTPEthValIDA"        # what the N102AP device tree asks for
 CPU_SPEED_TOOL = "usr/libexec/n0ir_clpc"
 MOTION_TOOL = "usr/libexec/n0ir_oscar"
 MOTION_JOB = "System/Library/LaunchDaemons/com.n0ir.oscar.plist"
@@ -91,6 +93,36 @@ CAMERA_PLISTS = ("AVCaptureSession.plist", "CameraRollValidator.plist", "CameraS
                  "MediaValidator.plist", "PassthroughTrimValidator.plist")
 KEYWRAP_LIB = "usr/lib/n0ir_keywrap.dylib"
 SECURITYD_JOB = "System/Library/LaunchDaemons/com.apple.securityd.plist"
+# Stock files that are left out, as in Skeuse:
+REMOVED = (
+    "usr/libexec/cc_fips_test",                                         # fails on this kernel and stops the boot
+    "System/Library/LaunchDaemons/com.apple.ubd.plist",                 # iCloud documents: spins without a network
+    "System/Library/LaunchDaemons/com.apple.itdbprep.server.plist",     # these three only fail and restart
+    "System/Library/LaunchDaemons/com.apple.lskdrl.plist",
+    "System/Library/LaunchDaemons/com.apple.nfsconf.plist",
+)
+# Optional SSH. libz, libiconv, libgcc_s and libncurses.5.4 are in iOS 6's shared cache; these libraries are not.
+SSH_FILES = (
+    "usr/sbin/sshd", "usr/bin/ssh-keygen", "usr/lib/libcrypto.0.9.8.dylib", "usr/lib/libncurses.5.dylib",
+    "usr/lib/libreadline.6.0.dylib", "usr/lib/libhistory.6.0.dylib", "bin/bash", "bin/sh", "bin/cat", "bin/chmod",
+    "bin/cp", "bin/date", "bin/grep", "bin/kill", "bin/ln", "bin/ls", "bin/mkdir", "bin/mv", "bin/rm", "bin/sleep",
+    "bin/tar", "sbin/dmesg", "usr/bin/env", "usr/bin/find", "usr/bin/head", "usr/bin/killall", "usr/bin/tail",
+    "usr/bin/which")
+SSHD_CONFIG = b"""\
+Protocol 2
+HostKey /etc/ssh/ssh_host_ed25519_key
+PermitRootLogin without-password
+PubkeyAuthentication yes
+AuthorizedKeysFile .ssh/authorized_keys
+PasswordAuthentication no
+ChallengeResponseAuthentication no
+UsePrivilegeSeparation no
+StrictModes no
+UseDNS no
+"""
+SSHD_JOB = {"Label": "com.openssh.sshd", "ProgramArguments": ["/usr/sbin/sshd", "-i"], "SessionCreate": True,
+            "Sockets": {"Listeners": {"SockServiceName": "ssh"}}, "inetdCompatibility": {"Wait": False},
+            "StandardErrorPath": "/dev/null"}
 GPU_MARKER = "usr/lib/n0irgl/OpenGLES.framework/OpenGLES"
 BIG = 64 << 20               # compared by size only: reading one back takes minutes
 
@@ -231,20 +263,23 @@ def ipod_capabilities(iphone5: bytes) -> bytes:
     return plistlib.dumps(pl, fmt=plistlib.FMT_BINARY)
 
 
-def build_tree(rootfs: str, out: str, mtprops: str | None = None,
-               gpu: str | None = None, wifi: str | None = None,
-               helpers: str | None = None, keychain: bool = False,
-               bluetooth: str | None = None, camera: str | None = None,
-               motion: str | None = None) -> list[str]:
+def _helper(helpers: str | None, name: str) -> bytes:
+    path = os.path.join(helpers or "", name)
+    if not os.path.isfile(path):
+        raise N0irError(f"no {path}; run tools/build_ios6_helpers.sh first")
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def build_tree(rootfs: str, out: str, *, helpers: str, ios10: str | None = None, gpu: str | None = None,
+               keychain: bool = False, ssh: tuple[str, str] | None = None) -> list[str]:
     """Write the adapted files under `out`; returns their relative paths.
 
-    `gpu` is a directory made by tools/a8gpu/build_overlay.py. Without it the UI is
-    drawn in software. `wifi` is C-4345__s-B1 from an iPod7,1 iOS root (firmware/wifi);
-    it also needs `helpers` for the firmware loader. `keychain` lets iOS 6 save passwords
-    under a random key kept on the iPod (from `helpers`), weaker than Apple's hardware keys.
-    `bluetooth` is iOS 10's usr/sbin/BlueTool, which carries the chip's firmware.
-    `camera` is a mounted iPod7,1 10.2.1 root (firmware and calibration); it needs `helpers` too.
-    `motion` is its usr/standalone/firmware/oscar; it needs `helpers` too.
+    `rootfs` is the mounted stock 6.1.4 root and `helpers` the output of tools/build_ios6_helpers.sh.
+    `ios10` is the mounted iPod7,1 10.2.1 root: firmware for touch, Wi-Fi, Bluetooth, cameras and motion.
+    `gpu` is a directory made by tools/a8gpu/build_overlay.py; without it the UI is drawn in software.
+    `keychain` lets iOS 6 save passwords under a random key kept on the iPod, weaker than Apple's
+    hardware keys. `ssh` is (root with armv7 OpenSSH and bash, folder for the login key).
     """
     console.step("Building the adapted iOS 6 files")
     recipe = load_edits()
@@ -273,46 +308,83 @@ def build_tree(rootfs: str, out: str, mtprops: str | None = None,
     pl = plistlib.loads(_read(rootfs, BACKBOARDD_PLIST))
     pl["ProgramArguments"] = ["/" + UI_LAUNCHER]        # picks GPU or software drawing
     _write(out, BACKBOARDD_PLIST, plistlib.dumps(pl, fmt=plistlib.FMT_BINARY))
-    with open(UI_SCRIPT, "rb") as f:
-        _write(out, UI_LAUNCHER, f.read(), 0o755)
+    _write(out, UI_LAUNCHER, _helper(helpers, os.path.basename(UI_LAUNCHER)), 0o755)
+    _write(out, USB_PLIST, usb_settings(_read(rootfs, USB_PLIST)))
     _write(out, FSTAB, FSTAB_DATA)
     _write(out, SETUP_PREFS, plistlib.dumps(SETUP_DONE, fmt=plistlib.FMT_BINARY))
-    done += [f"{SPRINGBOARD}/N102AP.plist", BACKBOARDD_PLIST, UI_LAUNCHER, FSTAB, SETUP_PREFS]
-    if mtprops:
-        with open(mtprops, "rb") as f:
-            _write(out, MTPROPS, f.read())
+    done += [f"{SPRINGBOARD}/N102AP.plist", BACKBOARDD_PLIST, UI_LAUNCHER, USB_PLIST, FSTAB, SETUP_PREFS]
+    if ios10:
+        _write(out, MTPROPS, touch_settings(_read(ios10, MTPROPS)))
         done.append(MTPROPS)
+        done += _add_wifi(rootfs, out, os.path.join(ios10, WIFI_FIRMWARE), helpers)
+        done += _add_bluetooth(out, os.path.join(ios10, "usr/sbin/BlueTool"))
+        done += _add_camera(rootfs, out, ios10, helpers)
+        done += _add_motion(out, os.path.join(ios10, "usr/standalone/firmware/oscar"), helpers)
     else:
-        console.warn("no --mtprops: touch needs N102.mtprops from an iPod7,1 iOS root filesystem")
-    if wifi:
-        done += _add_wifi(rootfs, out, wifi, helpers)
-    else:
-        console.warn("no --wifi: Wi-Fi needs the C-4345__s-B1 firmware from an iPod7,1 iOS root filesystem")
-    if bluetooth:
-        done += _add_bluetooth(out, bluetooth)
-    else:
-        console.warn("no --bluetooth: Bluetooth needs usr/sbin/BlueTool from an iPod7,1 iOS 10 root filesystem")
-    if camera:
-        done += _add_camera(rootfs, out, camera, helpers)
-    else:
-        console.warn("no --camera: the cameras need files from a mounted iPod7,1 iOS 10.2.1 root filesystem")
-    if motion:
-        done += _add_motion(out, motion, helpers)
-    else:
-        console.warn("no --motion: the screen cannot rotate without usr/standalone/firmware/oscar from an iPod7,1 iOS 10.2.1 root")
+        console.warn("no iOS 10.2.1 root: touch, Wi-Fi, Bluetooth, the cameras and rotation will not work")
     done += _add_video(out, helpers) + _add_cpu_speed(out, helpers)
     if keychain:
         done += _add_keychain(rootfs, out, helpers)
-    else:
-        console.warn("no --keychain: nothing can be saved in the keychain, so protected Wi-Fi networks cannot be joined")
     if gpu:
         done += _add_gpu(gpu, out)
-    else:
-        console.warn("no --gpu: the UI will be drawn in software (see tools/a8gpu/README.md)")
-    for rel in done:
-        console.info(f"  /{rel}")
+        _write(out, GL_TEST, _helper(helpers, os.path.basename(GL_TEST)), 0o755)
+        done.append(GL_TEST)
+    if ssh:
+        done += _add_ssh(rootfs, out, *ssh)
     console.ok(f"{len(done)} files and {len(plugins)} realigned plug-ins in {out}")
     return done + plugins
+
+
+def usb_settings(stock: bytes) -> bytes:
+    """USBDeviceConfiguration.plist with the entry this iPod's device tree asks for.
+
+    Without it iOS 6 never starts USB. As in Skeuse, it is a copy of the plain usbmux entry: the
+    photo-import interface the name promises needs a service that cannot run on the iOS 10 kernel.
+    """
+    pl = plistlib.loads(stock)
+    pl["configurations"][USB_CONFIG] = pl["configurations"]["standardMuxOnly"]
+    return plistlib.dumps(pl, fmt=plistlib.FMT_BINARY)
+
+
+def touch_settings(stock: bytes) -> bytes:
+    """N102.mtprops, with the screen lock not cutting the touch chip's power: iOS 6 does not start
+    it again, so touch would be dead after the first sleep. As in Skeuse."""
+    pl = plistlib.loads(stock)
+    for chip in pl.values():
+        if isinstance(chip, dict):
+            chip["DisablePowerForUILock"] = True
+    return plistlib.dumps(pl, fmt=plistlib.FMT_XML)
+
+
+def _add_ssh(rootfs: str, out: str, bootstrap: str, keys: str) -> list[str]:
+    """OpenSSH and bash (armv7) with key-only login, for `n0ir ssh` and `n0ir ios6`."""
+    missing = [r for r in SSH_FILES if not os.path.lexists(os.path.join(bootstrap, r))]
+    if missing:
+        raise N0irError(f"{bootstrap} has no " + ", ".join(missing))
+    os.makedirs(keys, mode=0o700, exist_ok=True)
+    made = {}
+    for name in ("ssh_host_ed25519_key", "id_ed25519"):
+        path = os.path.join(keys, name)
+        if not os.path.exists(path):
+            subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "n0ir", "-f", path], check=True)
+        made[name], made[name + ".pub"] = _read(keys, name), _read(keys, name + ".pub")
+    for rel in SSH_FILES:
+        src, dst = os.path.join(bootstrap, rel), os.path.join(out, rel)
+        if os.path.lexists(os.path.join(rootfs, rel)):
+            raise N0irError(f"/{rel} is part of stock iOS 6; refusing to replace it")
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        if os.path.lexists(dst):
+            os.remove(dst)
+        shutil.copy2(src, dst, follow_symlinks=False)
+    files = {"private/etc/ssh/sshd_config": (SSHD_CONFIG, 0o644),
+             "private/etc/ssh/ssh_host_ed25519_key": (made["ssh_host_ed25519_key"], 0o600),
+             "private/etc/ssh/ssh_host_ed25519_key.pub": (made["ssh_host_ed25519_key.pub"], 0o644),
+             "Library/LaunchDaemons/com.openssh.sshd.plist": (plistlib.dumps(SSHD_JOB), 0o644),
+             "private/var/root/.ssh/authorized_keys": (made["id_ed25519.pub"], 0o600)}
+    for rel, (data, mode) in files.items():
+        _write(out, rel, data, mode)
+    os.chmod(os.path.join(out, "private/var/root/.ssh"), 0o700)
+    return [*SSH_FILES, *files]
 
 
 def bluetooth_firmware(bluetool: bytes, module: bytes = BT_MODULE) -> bytes:
@@ -441,7 +513,6 @@ def _add_keychain(rootfs: str, out: str, helpers: str | None) -> list[str]:
     job = plistlib.loads(_read(rootfs, SECURITYD_JOB))
     job.setdefault("EnvironmentVariables", {})["DYLD_INSERT_LIBRARIES"] = "/" + KEYWRAP_LIB
     _write(out, SECURITYD_JOB, plistlib.dumps(job, fmt=plistlib.FMT_BINARY))
-    console.warn("--keychain: anyone who can read the iPod's whole disk can read saved passwords")
     return [KEYWRAP_LIB, SECURITYD_JOB]
 
 
@@ -505,7 +576,7 @@ class Live:
                  port: int = 2223, runner=None):
         self.tree, self.helpers, self.port = tree, helpers, port
         if not os.path.isdir(tree):
-            raise N0irError(f"no adapted tree at {tree}; run `n0ir ios6 build` first")
+            raise N0irError(f"no adapted tree at {tree}; run `n0ir prepare` first")
         self._runner = runner or self._ssh
         self.key = key
         self._tunnel = None
@@ -513,7 +584,7 @@ class Live:
     def __enter__(self):
         if self._runner == self._ssh:
             if not os.path.isfile(self.key):
-                raise N0irError(f"no SSH key at {self.key} (made by tools/build_ios6_overlay.py)")
+                raise N0irError(f"no SSH key at {self.key} (see docs/installing.md, SSH)")
             self._tunnel = subprocess.Popen(
                 [toolchain.find("iproxy"), str(self.port), "22"],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -525,16 +596,21 @@ class Live:
             self._tunnel.send_signal(signal.SIGTERM)
             self._tunnel.wait()
 
+    def _login(self) -> list[str]:
+        return ["-i", self.key, "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=no",
+                "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR", "-p", str(self.port), "root@127.0.0.1"]
+
     def _ssh(self, command: str, stdin: bytes = b"") -> tuple[int, bytes]:
         proc = subprocess.run(
-            ["ssh", "-i", self.key, "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
-             "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
-             "-o", "LogLevel=ERROR", "-p", str(self.port), "root@127.0.0.1", command],
+            ["ssh", *self._login(), command],
             input=stdin, capture_output=True, timeout=300)
         if proc.returncode == 255:
             raise N0irError("cannot reach iOS 6 over SSH; is the iPod booted and plugged in? "
                             + proc.stderr.decode("utf-8", "replace").strip())
         return proc.returncode, proc.stdout
+
+    def shell(self, command: str | None = None) -> int:
+        return subprocess.call(["ssh", *self._login(), *([command] if command else [])])
 
     def run(self, command: str, stdin: bytes = b"") -> bytes:
         rc, out = self._runner(command, stdin)
@@ -569,7 +645,7 @@ class Live:
         lines = self.run(f"/var/root/n0ir_poke -r /{CACHE} {spans}").split()
         if len(lines) != len(edits):
             raise N0irError("could not read the shared cache; push the helpers first "
-                            "(tools/build_ios6_helpers.sh, then `n0ir ios6 apply`)")
+                            "(tools/build_ios6_helpers.sh, then `n0ir ios6 update`)")
         out: dict[str, list[tuple[ByteEdit, bytes]]] = {"done": [], "todo": [], "unknown": []}
         for e, hexed in zip(edits, lines):
             cur = bytes.fromhex(hexed.decode())
@@ -580,10 +656,11 @@ class Live:
         out = []
         for base, _dirs, names in os.walk(self.tree):
             out += [os.path.relpath(os.path.join(base, n), self.tree) for n in names]
-        return sorted(r for r in out if r != CACHE and not r.endswith(".tmp"))
+        return sorted(r for r in out if r != CACHE and not r.endswith(".tmp")
+                      and not os.path.islink(os.path.join(self.tree, r)))
 
     def push_helpers(self) -> None:
-        for name in ("n0ir_poke", "n0ir_stackshot", "n0ir_prof", "n0ir_gltest", "n0ir_catest", "n0ir_ioreg", "n0ir_chroot"):
+        for name in ("n0ir_poke", "n0ir_stackshot", "n0ir_prof", "n0ir_catest", "n0ir_ioreg", "n0ir_chroot"):
             path = os.path.join(self.helpers or "", name)
             if not os.path.isfile(path):
                 raise N0irError(f"no {path}; run tools/build_ios6_helpers.sh")
@@ -628,6 +705,15 @@ class Live:
                 changed += 1
             else:
                 console.warn(f"/{rel} {'differs' if rc == 0 else 'is missing'}")
+                left += 1
+        present = self.run("for f in " + " ".join("/" + r for r in REMOVED) + '; do [ ! -e "$f" ] || echo "$f"; done')
+        for path in present.decode().split():
+            if write:
+                self.run(f"mv {path} {path}.stock")
+                console.ok(f"{path} (parked)")
+                changed += 1
+            else:
+                console.warn(f"{path} should not be there")
                 left += 1
         st = self.cache_state()
         if st["unknown"]:

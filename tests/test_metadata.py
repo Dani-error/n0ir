@@ -1,4 +1,4 @@
-# n0ir - checkm8/PongoOS boot framework for the iPod touch 6G.
+# n0ir - iOS 6 on the iPod touch 6G.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Tests for keys, targets and BuildManifest/Firmware parsing (no firmware)."""
@@ -13,14 +13,14 @@ from n0ir.errors import N0irError
 
 class TestKeys(unittest.TestCase):
     def test_known_key(self):
-        kp = keys.key_for("12H143", "KernelCache")
+        kp = keys.key_for("14D27", "iBEC")
         self.assertIsNotNone(kp)
         self.assertEqual(len(bytes.fromhex(kp.iv)), 16)
         self.assertEqual(len(bytes.fromhex(kp.key)), 32)
 
     def test_unknown_key_is_none(self):
         self.assertIsNone(keys.key_for("99Z999", "KernelCache"))
-        self.assertIsNone(keys.key_for("12H143", "NoSuchComponent"))
+        self.assertIsNone(keys.key_for("14D27", "NoSuchComponent"))
 
 
 class TestTargets(unittest.TestCase):
@@ -78,14 +78,20 @@ class TestManifest(unittest.TestCase):
 
 
 class TestFirmwareDir(unittest.TestCase):
-    def test_local_path_no_io(self):
+    def test_extract_and_build_number(self):
         with tempfile.TemporaryDirectory() as d:
             with open(os.path.join(d, "BuildManifest.plist"), "wb") as f:
                 f.write(_manifest_plist())
             fw = firmware.Firmware(d)
-            # local_path resolves to the component's basename in dest_dir, no I/O
-            lp = fw.local_path("KernelCache", "n102ap", "/tmp/work")
-            self.assertEqual(lp, os.path.join("/tmp/work", "kernelcache.release.n102"))
+            rel = fw.manifest.identity_for("n102ap").path("KernelCache")
+            os.makedirs(os.path.dirname(os.path.join(d, rel)), exist_ok=True)
+            with open(os.path.join(d, rel), "wb") as f:
+                f.write(b"kernel")
+            out = fw.extract("KernelCache", "n102ap", os.path.join(d, "out"))
+            self.assertEqual(os.path.basename(out), "kernelcache.release.n102")
+            with open(out, "rb") as f:
+                self.assertEqual(f.read(), b"kernel")
+            self.assertTrue(fw.build)
 
     def test_missing_source_raises(self):
         with self.assertRaises(N0irError):

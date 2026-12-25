@@ -5,7 +5,7 @@
 # "OpenGLE1" (so GLEngine/libGFXShared/etc. can coexist with iOS 6's cached
 # copies). But iOS 6's QuartzCore imports two-level from "OpenGLES". So we drop a
 # tiny redirector at the real OpenGLES path whose only job is to re-export
-# OpenGLE1: dyld loads it (once the cache LC_ID is flipped, see ios6_gpu_push.sh)
+# OpenGLE1: dyld loads it (from /usr/lib/n0irgl, for backboardd only)
 # and forwards every "from OpenGLES" import into our stack.
 #
 # CRITICAL: stamp compatibility_version 1.0.0. QuartzCore's LC_LOAD_DYLIB for

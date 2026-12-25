@@ -1,4 +1,4 @@
-# n0ir - checkm8/PongoOS boot framework for the iPod touch 6G.
+# n0ir - iOS 6 on the iPod touch 6G.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Detecting the connected device and reading its identity.
@@ -86,8 +86,7 @@ def _identify_normal(serial: str) -> Device:
         return Device(
             Mode.NORMAL, raw=serial,
             identity_warning="install libimobiledevice to read the model in normal iOS mode "
-                             "(brew install libimobiledevice / "
-                             "apt install libimobiledevice-utils)",
+                             "(brew install libimobiledevice)",
         )
 
     try:

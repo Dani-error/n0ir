@@ -1,4 +1,4 @@
-# n0ir - checkm8/PongoOS boot framework for the iPod touch 6G.
+# n0ir - iOS 6 on the iPod touch 6G.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 """The kernelcache complzss layout must match Apple's exactly: a clean
@@ -17,7 +17,7 @@ except ImportError:
 from n0ir.images import _build_complzss, _split_complzss
 
 
-@unittest.skipUnless(_HAVE_LZSS, "needs the lzss module (ships with the [img4] extra)")
+@unittest.skipUnless(_HAVE_LZSS, "needs the lzss module (a dependency of n0ir)")
 class ComplzssLayoutTest(unittest.TestCase):
     # Compressible, Mach-O-ish payload plus a distinct trailer.
     KERNEL = (b"\xcf\xfa\xed\xfe" + b"n0ir kernelcache body " * 4096)

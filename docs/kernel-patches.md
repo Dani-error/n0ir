@@ -1,4 +1,7 @@
-# Porting the Skeuse / retrora1n patch set to n0ir (iPod7,1, 14D27)
+# Kernel patches
+
+How the Skeuse and retrora1n patches were carried over to the iPod touch 6G's 14D27 kernel. `n0ir kernel <file>`
+lists what applies to a decompressed kernel. All of it is in use; the sections are in the order it was done.
 
 Goal: genuine iOS 6 armv7 userland on an iOS 10.2.1 (14D27) host kernel, A8 /
 T7000, matching what Skeuse does on the A9 (iPhone SE, same 14D27 /
@@ -49,7 +52,7 @@ a unique signature + masked instruction-compare against the SE binary.
 | `load_machfile_resid` | <16 KB Mach-O header resid bypass | **done** |
 | `machfile_cs_hdr` (`hdr_cs_valid`+`hdr_cs_tainted`) | NOP the CS_VALID/CS_TAINTED header gates | **done** |
 | `pthread_t_offset` | bsdthread_create PTHREAD_T_OFFSET 0x3000→0 (pthread kext; located device-agnostically by the alloc/place pair 0x164 apart) | **done** |
-| `commpage_mirror` | 32-bit commpage mirror at 0xFFFF1000 (map1/map2/hook + cave) | **done** (supersedes the 8.4-era `commpage_base_32bit`, which stays `located` on 14D27) |
+| `commpage_mirror` | 32-bit commpage mirror at 0xFFFF1000 (map1/map2/hook + cave) | **done** |
 | `mprotect_compat` | sub-16 KB permission-restricting mprotect no-op | **done** |
 | `ustk_align` | 16 KB user_stack alignment in exec_mach_imgact | **done** |
 | `mmap_fourk` | 4 KB mmap on a 16 KB kernel (2 caves, ~167 words) | **done** |
@@ -131,7 +134,7 @@ Skeuse changes in those areas are covered. On the iPod the IOMFB kext delta is
 
 The sandbox "seatbelt" edit (`0xfffffff006bbb6c0`, `bl` -> `mov x0,#0`), once made by
 hand, now has a finder (`sandbox_seatbelt`). A kernel built from stock by
-`n0ir prepare --ios6` is byte-identical to the one that boots to the home screen.
+`n0ir prepare` is byte-identical to the one that boots to the home screen.
 
 ## p27 SEP-less AppleKeyStore stand-in — ported & built (Dec 23)
 

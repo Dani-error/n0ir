@@ -1,4 +1,4 @@
-# n0ir - checkm8/PongoOS boot framework for the iPod touch 6G.
+# n0ir - iOS 6 on the iPod touch 6G.
 # Copyright (C) 2026  n0ir contributors; patches (C) 2026 KiwiOnGit (Skeuse)
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Skeuse's Apple80211 patches (p28 #8-#10, wlan_scanreq, GET 103) as words.

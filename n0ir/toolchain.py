@@ -1,4 +1,4 @@
-# n0ir - checkm8/PongoOS boot framework for the iPod touch 6G.
+# n0ir - iOS 6 on the iPod touch 6G.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Locating the external tools n0ir drives.
@@ -48,7 +48,7 @@ TOOLS = {
     "irecovery": Tool(
         "irecovery", "N0IR_IRECOVERY",
         "sends images and commands to DFU/Recovery over USB",
-        "brew install libirecovery (macOS) / apt install libirecovery-common (Linux)",
+        "brew install libirecovery",
     ),
     "img4": Tool(
         "img4", "N0IR_IMG4",
@@ -66,12 +66,12 @@ TOOLS = {
     "iproxy": Tool(
         "iproxy", "N0IR_IPROXY",
         "tunnels the device's SSH port over USB (usbmux)",
-        "brew install libusbmuxd (macOS) / apt install libusbmuxd-tools (Linux)",
+        "brew install libusbmuxd",
     ),
     "ideviceinfo": Tool(
         "ideviceinfo", "N0IR_IDEVICEINFO",
         "reads device identity from booted iOS over Lockdown/usbmux",
-        "brew install libimobiledevice (macOS) / apt install libimobiledevice-utils (Linux)",
+        "brew install libimobiledevice",
     ),
 }
 

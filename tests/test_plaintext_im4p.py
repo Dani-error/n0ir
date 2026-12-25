@@ -1,4 +1,4 @@
-# n0ir - checkm8/PongoOS boot framework for the iPod touch 6G.
+# n0ir - iOS 6 on the iPod touch 6G.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 """From iOS 10 on, Apple ships the kernelcache, DeviceTree and ramdisks
@@ -18,7 +18,7 @@ except ImportError:
 from n0ir.images import _extract_plaintext_payload, _im4p_is_plaintext
 
 
-@unittest.skipUnless(_HAVE_PYIMG4, "needs pyimg4 (ships with the [img4] extra)")
+@unittest.skipUnless(_HAVE_PYIMG4, "needs pyimg4 (a dependency of n0ir)")
 class PlaintextIM4PTest(unittest.TestCase):
     def _write_im4p(self, path, payload, fourcc="rdtr"):
         obj = pyimg4.IM4P(fourcc=fourcc, payload=payload)

@@ -1,4 +1,13 @@
-# Staging the iOS 6 userland (stage 4)
+# Journal
+
+How iOS 6 was brought up on the iPod touch 6G, in the order it happened, wrong turns included. It is a
+record, not instructions: commands, options and tools named here may be gone (`n0ir rootfs`, `n0ir ramdisk`,
+`--ios6`, `apply`, `build_hfs_flash.py`, the shell launcher). The first attempt used iOS 8.4's kernel; it was
+dropped for iOS 10.2.1 because Skeuse's patches fit that one. The result is summed up in
+[how-it-works.md](how-it-works.md).
+
+## Staging the iOS 6 userland
+
 
 The kernel side is done: 17 boot-critical patches + 2 portable feature patches
 apply to the 14D27 kernelcache, and the SSH ramdisk boots. Stage 4 is getting a
@@ -954,3 +963,19 @@ chip started by itself and the screen rotated (user-confirmed).
 `tools/n0ir_battery.c` writes charge (mAh), voltage, screen state, CPU use and the busiest programs to
 `/var/mobile/Library/Logs/battery.log` every minute; the header explains the columns. It is a measuring tool, not part of
 `n0ir ios6 build`: copy it to `/usr/libexec` with a `com.n0ir.battery` job (RunAtLoad, KeepAlive), and delete both afterwards.
+
+## One-command install (Dec 25)
+
+Before this, setting up an iPod took a dozen commands and two overlays. `n0ir install` does all of it; the
+iOS 8.4 code and tools are gone. Building everything from the IPSWs and comparing it with the files on the
+working iPod turned up what the recipe had been missing:
+
+- `n0ir_ui` was a shell script, but stock iOS 6 has no shell: a fresh install would have stayed black. Now C.
+- `DisablePowerForUILock` in `N102.mtprops` had been added by hand.
+- the chroot's `dyld` has to be arm64 only; the kernel is patched to prefer 32-bit code.
+- five stock files had been moved away by hand (`REMOVED`), and the USB configuration came from an overlay.
+- `installd` and `lsd` on that iPod are wrappers left from debugging; a new install keeps Apple's.
+
+The kernel, iBSS, device tree and logo built this way are byte-identical to the ones in use. All 53,579 files and
+folders of an install were streamed once and read back in order. **Not yet done on hardware:** starting the
+installer, its screen, rescanning the new partitions without a restart, and a full install.

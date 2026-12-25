@@ -1,4 +1,4 @@
-# n0ir - checkm8/PongoOS boot framework for the iPod touch 6G.
+# n0ir - iOS 6 on the iPod touch 6G.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Tests for the kernel patch finders, on a synthetic kernel carrying the exact
@@ -15,22 +15,19 @@ DATA = 0x40000
 AMFI = b"amfi_get_out_of_my_way\0"
 CS = b"cs_enforcement_disable\0"
 PANIC = b'"mount_common(): mount of %s filesystem failed\0'
-COMMPAGE = b'"commpage cpus==0"\0'
 
 
 def _data_layout():
     amfi_va = DATA
     cs_va = amfi_va + len(AMFI)
     panic_va = cs_va + len(CS)
-    commpage_va = panic_va + len(PANIC)
-    blob = AMFI + CS + PANIC + COMMPAGE
-    return blob, amfi_va, cs_va, panic_va, commpage_va
+    return AMFI + CS + PANIC, amfi_va, cs_va, panic_va
 
 
 def _build():
     """A three-function __TEXT with the AMFI, cs_enforcement and mount_common
     patterns, plus a __DATA holding their anchor strings."""
-    blob, amfi_va, cs_va, panic_va, commpage_va = _data_layout()
+    blob, amfi_va, cs_va, panic_va = _data_layout()
     w = fx.words
 
     # Function A — AMFI gate: adr x0,amfi ; 6x nop ; cbnz w8,+0xc ; ret
@@ -51,48 +48,16 @@ def _build():
               fx.RET)
     cs_gate = b + 0x1C
 
-    # Function C — mount_common: adr x8,panic ; and_update ; cbz x8,apply ; nops ; and_rdonly ; ret
+    # Function C — mount_common's rootfs gate: ldr x8,[x23,#0xd8] ; ldrb w8,[x8,#0x71]
+    # <- patched ; tbz w8,#6 ; plus the panic string the finder checks it against.
     c = b + len(funcB)
-    #   c+0x00 adr x8,panic
-    #   c+0x04 and w24,w28,#0x10000
-    #   c+0x08 cbz x8, (apply = c+0x10)   <- patched to B
-    #   c+0x0c nop
-    #   c+0x10 nop            (apply block)
-    #   c+0x14 and w9,w9,#0xfffffffe   (clears MNT_RDONLY -> pins the block)
-    #   c+0x18 ret
-    funcC = w(fx.adr(c, 8, panic_va),
-              fx.and_update(24, 28),
-              fx.cbz_x(8, 0x8),                # target = c+0x10
-              fx.NOP,
-              fx.NOP,
-              fx.and_rdonly(9, 9),
-              fx.RET)
+    funcC = w(fx.adr(c, 8, panic_va), 0xF9406EE8, 0x3941C508, 0x36300048, fx.NOP, fx.NOP, fx.RET)
     mount_gate = c + 0x08
-
-    # Function D — commpage init (stage 3): two `movz x1,#0xffff0000; movk
-    # x1,#0x4000` pairs (the 32-bit commpage base 0xFFFF4000) plus a reference
-    # to the "commpage cpus==0" panic string the finder anchors on.
-    #   d+0x00 movz x1,#0xffff,lsl#16
-    #   d+0x04 movk x1,#0x4000        <- edit 1
-    #   d+0x08 movz x1,#0xffff,lsl#16
-    #   d+0x0c movk x1,#0x4000        <- edit 2
-    #   d+0x10 adr x0, commpage_str   (the xref anchor)
-    #   d+0x14 nop                    (stands in for the panic bl)
-    #   d+0x18 ret
-    d = c + len(funcC)
-    funcD = w(fx.movz(1, 0xFFFF, 16),
-              fx.movk(1, 0x4000),
-              fx.movz(1, 0xFFFF, 16),
-              fx.movk(1, 0x4000),
-              fx.adr(d + 0x10, 0, commpage_va),
-              fx.NOP,
-              fx.RET)
-    commpage_sites = (d + 0x04, d + 0x0C)
 
     # Function E — bsdthread_register shim (stage 3): the unique w5/w6/w7 uap
     # marshalling triple the finder keys on (ldr w5,[x1,#0x20]; ldr w6,[x1,#0x28];
     # ldr w7,[x1,#0x30]). The w7 load is rewritten to `mov w7,#0`.
-    e = d + len(funcD)
+    e = c + len(funcC)
     funcE = w(fx.ldr_w(5, 1, 0x20),
               fx.ldr_w(6, 1, 0x28),
               fx.ldr_w(7, 1, 0x30),   # e+0x08  <- edit (tsd_offset=0)
@@ -132,10 +97,10 @@ def _build():
     funcH = _poke(0x398, {0x00: 0x35003876, 0x394: 0x34000848})
     csops_sites = (h, h + 0x394)
 
-    text = funcA + funcB + funcC + funcD + funcE + funcF + funcG + funcH
+    text = funcA + funcB + funcC + funcE + funcF + funcG + funcH
     img = fx.build_macho([("__TEXT", TEXT, text), ("__DATA", DATA, blob)])
     return img, {"amfi": amfi_gate, "cs": cs_gate, "mount": mount_gate,
-                 "commpage": commpage_sites, "bsdthread": bsdthread_site,
+                 "bsdthread": bsdthread_site,
                  "sr": sr_sites, "posix_spawn_anchor": g_anchor, "csops": csops_sites}
 
 
@@ -165,50 +130,21 @@ class TestPatchFinders(unittest.TestCase):
         self.assertEqual(e.va, self.sites["cs"])
         self.assertEqual(e.new, fx.NOP)
 
-    def test_mount_edit_targets_cbz(self):
+    def test_mount_gate_reads_zero(self):
         res = self._by_name(KernelPatcher(self.img).scan())
         e = res["root_mount_rw"].edits[0]
         self.assertEqual(e.va, self.sites["mount"])
-        self.assertEqual(e.old, fx.cbz_x(8, 0x8))
-        self.assertEqual(e.new & 0xFC000000, 0x14000000)   # unconditional B
+        self.assertEqual((e.old, e.new), (0x3941C508, 0xAA1F03E8))   # ldrb w8,[x8,#0x71] -> mov x8,xzr
+        self.assertEqual(res["root_mount_rw"].stage, 3)
 
-    def test_apply_changes_three_words_idempotent(self):
+    def test_default_apply_changes_two_words_and_is_idempotent(self):
         kp = KernelPatcher(self.img)
         out = kp.apply()
-        self.assertEqual(sorted(kp.last_applied),
-                         ["amfi_get_out_of_my_way", "cs_enforcement_disable", "root_mount_rw"])
+        self.assertEqual(sorted(kp.last_applied), ["amfi_get_out_of_my_way", "cs_enforcement_disable"])
         changed = [i for i in range(0, len(self.img), 4)
                    if self.img[i:i + 4] != out[i:i + 4]]
-        self.assertEqual(len(changed), 3)
-        self.assertEqual(KernelPatcher(out).apply(), out)   # idempotent
-
-    def test_commpage_applied_stage3_two_edits(self):
-        res = self._by_name(KernelPatcher(self.img).scan())
-        cp = res["commpage_base_32bit"]
-        self.assertEqual(cp.status, "applied")
-        self.assertEqual(cp.stage, 3)
-        self.assertEqual([e.va for e in cp.edits], list(self.sites["commpage"]))
-        for e in cp.edits:
-            self.assertEqual(e.old, fx.movk(1, 0x4000))   # 0xF2880001
-            self.assertEqual(e.new, fx.movk(1, 0x1000))   # 0xF2820001
-
-    def test_commpage_gated_out_of_default_apply(self):
-        # Default apply() is max_stage=2: the stage-3 commpage edit must NOT land.
-        kp = KernelPatcher(self.img)
-        kp.apply()
-        self.assertNotIn("commpage_base_32bit", kp.last_applied)
-        off = KernelCache(self.img).va_to_off(self.sites["commpage"][0])
-        self.assertEqual(KernelPatcher(self.img).apply()[off:off + 4],
-                         struct.pack("<I", fx.movk(1, 0x4000)))
-
-    def test_commpage_applied_when_stage3_opted_in(self):
-        kp = KernelPatcher(self.img)
-        out = kp.apply(max_stage=3)
-        self.assertIn("commpage_base_32bit", kp.last_applied)
-        for va in self.sites["commpage"]:
-            off = KernelCache(self.img).va_to_off(va)
-            self.assertEqual(out[off:off + 4], struct.pack("<I", fx.movk(1, 0x1000)))
-        self.assertEqual(KernelPatcher(out).apply(max_stage=3), out)   # idempotent
+        self.assertEqual(len(changed), 2)
+        self.assertEqual(KernelPatcher(out).apply(), out)
 
     def test_bsdthread_applied_stage3(self):
         res = self._by_name(KernelPatcher(self.img).scan())

@@ -1,74 +1,37 @@
 # n0ir tools
 
-Small auxiliary sources that aren't part of the Python package.
+C programs that run on the iPod and the scripts that build them. `n0ir prepare` builds all of them;
+nothing here has to be run by hand. Needs Xcode.
 
-## `n0ir_sh.c` — minimal arm64 shell for the SSH ramdisk
+| Folder or script | Builds |
+|---|---|
+| `installer/` | the program that installs iOS 6 (arm64, runs on Apple's restore ramdisk). `preview.c` draws its screens on the Mac |
+| `a8gpu/` | the A8 GPU stack for iOS 6, see its [README](a8gpu/README.md) |
+| `build_ios6_helpers.sh` | everything in the two tables below |
+| `build_ios6_x264.sh`, `build_ios6_h264dec.sh` | the video encoder and decoder plug-ins |
 
-A tiny (~50KB) replacement `/bin/sh` for stage-2.1 SSH ramdisks on A8. The
-"full" arm64 SSH payloads in circulation (e.g. SSHRD_Script's `sshtars`) ship a
-`/bin/sh` that links against `libiconv.2.dylib`; the libiconv target either
-doesn't exist (symlink dangles without a dyld_shared_cache) or, when supplied
-from `dsc_extractor`, is 8KB-aligned and fails to mmap on A8's 16KB pages. This
-shell depends only on `/usr/lib/libSystem.B.dylib` (which ships on the stock
-restore ramdisk) and is 16KB-page-aligned.
-
-Grammar is intentionally minimal but covers everything `n0ir rootfs --probe` /
-`--stage` need: `-c "cmdline"`, simple exec, `;`, `&&`, `||`, pipelines, input
-and output redirects (`<`, `>`, `>>`, `2>`), `cd` and `exit` builtins. Not
-supported: quoting beyond simple double-quotes, variable expansion, globbing,
-backticks, heredocs.
-
-### Build
-
-```
-xcrun -sdk iphoneos clang -arch arm64 -mios-version-min=8.0 \
-  -Os -Wl,-no_adhoc_codesign -o n0ir_sh n0ir_sh.c
-codesign -f -s - n0ir_sh                # ad-hoc, needed for iOS exec
-```
-
-Then drop at `./bin/sh` in the ramdisk SSH-payload tar.
-
-## `n0ir_untar.c` — minimal tar-stream extractor for staging
-
-Stage-4 staging copies the ~865 MB iOS 6 root tree onto the new APFS volume over
-the ssh exec channel. The payload's `/usr/bin/tar` is dynamic and needs
-`libiconv.2.dylib`; the cache-extracted dylib can't be ad-hoc signed cleanly
-(`codesign` strict-validation fails on it, the host `ldid` is broken), so dyld
-rejects it. Same libiconv trap as the shell — so, same fix: a freshly-compiled
-static binary (libSystem only) that signs cleanly. `n0ir_untar` reads a tar
-archive from stdin and extracts it under a destination dir, handling the ustar
-prefix field and GNU long-name/long-link entries (deep iOS framework paths),
-regular files, directories and symlinks.
-
-```
-xcrun -sdk iphoneos clang -arch arm64 -mios-version-min=8.0 \
-  -Os -Wl,-no_adhoc_codesign -o n0ir_untar n0ir_untar.c
-codesign -f -s - n0ir_untar             # ad-hoc, needed for iOS exec
-```
-
-Drop at `./bin/untar` in the payload tar, then stream onto the device:
-
-```
-gtar -cf - -C <src> . | ssh root@device "untar /mnt/iOS6"
-```
-
-## iOS 6 userland tools
+## Installed on the iPod
 
 | File | Purpose |
 |---|---|
-| `build_ios6_helpers.sh` | builds the armv7 helpers below into `work/ios6_helpers` |
-| `n0ir_poke.c` | read (`-r`) or checked in-place write of file bytes |
-| `n0ir_stackshot.c` | thread stacks of a running process |
-| `n0ir_prof.c` | sampling profiler: stacks of running threads only |
-| `n0ir_gltest.c` | off-screen test of the A8 GPU stack, in its own process |
-| `n0ir_catest.c` | off-screen test of QuartzCore's own GPU renderer: IOSurface target, blending, padded and 16-bit images, speed |
-| `n0ir_ioreg.c` | print IORegistry entries of a class |
-| `n0ir_chroot.c` | run a program with another root (arm64 helpers) |
-| `n0ir_frametrace.c` | injected into backboardd: swap counts and saved frames |
-| `n0ir_crashlog.c` | injected into SpringBoard: registers and stack on a crash |
-| `n0ir_wifiloader.c` | loads the BCM4345 Wi-Fi firmware at boot (from Skeuse) |
-| `n0ir_keywrap.c` | inserted into securityd: wraps keychain keys with a random key kept on the iPod (opt-in) |
-| `build_ios6_overlay.py`, `push_ios6_overlay.sh` | USB and SSH overlay for a new flash |
-| `build_hfs_flash.py` | flash image from the stock tree and `n0ir ios6 build` output |
+| `n0ir_ui.c` | started instead of backboardd: tests the GPU, then starts backboardd with GPU or software drawing |
+| `n0ir_gltest.c` | that GPU test |
+| `n0ir_chroot.c` | runs the 64-bit shader compiler in its own root |
+| `n0ir_wifiloader.c` | loads the Wi-Fi firmware at boot (from Skeuse) |
+| `n0ir_oscar.c` | loads the motion chip's firmware at boot |
+| `n0ir_clpc.c` | keeps the CPU fast while the screen moves |
+| `n0ir_h6isp.c` | camera plug-in (after Skeuse) |
+| `n0ir_h264enc.c`, `n0ir_h264dec.c` | video plug-ins on x264 and FFmpeg |
+| `n0ir_keywrap.c` | in securityd: protects saved passwords with a random key kept on the iPod (opt-in) |
 
-See `docs/ios6-setup.md` for the order to run them in.
+## For debugging
+
+| File | Purpose |
+|---|---|
+| `n0ir_poke.c` | read (`-r`) or checked in-place write of file bytes; `-s` flushes to storage |
+| `n0ir_stackshot.c`, `n0ir_prof.c` | thread stacks of a process; sampling profiler |
+| `n0ir_ioreg.c` | print IORegistry entries of a class |
+| `n0ir_catest.c` | off-screen test of QuartzCore's GPU renderer |
+| `n0ir_frametrace.c` | in backboardd: swap counts and saved frames |
+| `n0ir_crashlog.c` | in SpringBoard: registers and stack on a crash |
+| `n0ir_battery.c` | a battery line every minute |

@@ -1,4 +1,4 @@
-# n0ir - checkm8/PongoOS boot framework for the iPod touch 6G.
+# n0ir - iOS 6 on the iPod touch 6G.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Tests for offline VFDecrypt (encrcdsa v2)."""
@@ -10,7 +10,7 @@ import tempfile
 import unittest
 
 from n0ir.errors import N0irError
-from n0ir import rootfs
+from n0ir import vfdecrypt
 
 try:
     from Crypto.Cipher import AES
@@ -47,7 +47,7 @@ class TestVFHeader(unittest.TestCase):
             with open(p, "wb") as f:
                 f.write(b"not-encrcdsa" + b"\0" * 64)
             with self.assertRaises(N0irError):
-                rootfs.read_vfheader(p)
+                vfdecrypt.read_vfheader(p)
 
     @unittest.skipUnless(HAVE_CRYPTO, "pycryptodome not installed")
     def test_header_fields(self):
@@ -56,7 +56,7 @@ class TestVFHeader(unittest.TestCase):
             p = os.path.join(d, "x.dmg")
             with open(p, "wb") as f:
                 f.write(_make_encrcdsa(b"A" * 2000, key))
-            h = rootfs.read_vfheader(p)
+            h = vfdecrypt.read_vfheader(p)
             self.assertEqual((h.version, h.blocksize, h.datasize), (2, 512, 2000))
 
 
@@ -69,7 +69,7 @@ class TestVFDecrypt(unittest.TestCase):
             out = os.path.join(d, "dec.bin")
             with open(enc, "wb") as f:
                 f.write(_make_encrcdsa(payload, key, blocksize))
-            rootfs.decrypt_rootfs(enc, key.hex(), out, quiet=True)
+            vfdecrypt.decrypt_rootfs(enc, key.hex(), out)
             with open(out, "rb") as f:
                 return f.read()
 
@@ -91,7 +91,7 @@ class TestVFDecrypt(unittest.TestCase):
             with open(enc, "wb") as f:
                 f.write(_make_encrcdsa(b"x" * 600, os.urandom(36)))
             with self.assertRaises(N0irError):
-                rootfs.decrypt_rootfs(enc, "aabbcc", os.path.join(d, "o"), quiet=True)
+                vfdecrypt.decrypt_rootfs(enc, "aabbcc", os.path.join(d, "o"))
 
 
 if __name__ == "__main__":

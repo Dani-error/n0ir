@@ -1,4 +1,4 @@
-# n0ir - checkm8/PongoOS boot framework for the iPod touch 6G.
+# n0ir - iOS 6 on the iPod touch 6G.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Reading an IPSW: the BuildManifest and the firmware components in it.
@@ -94,6 +94,11 @@ class Firmware:
         self.is_zip = os.path.isfile(source) and zipfile.is_zipfile(source)
         self.manifest = BuildManifest(self._read("BuildManifest.plist"))
 
+    @property
+    def build(self) -> str:
+        """The build number, e.g. 14D27."""
+        return self.manifest._plist.get("ProductBuildVersion") or "unknown"
+
     def _read(self, rel_path: str) -> bytes:
         if self.is_zip:
             with zipfile.ZipFile(self.source) as z:
@@ -112,14 +117,10 @@ class Firmware:
         rel = self.manifest.identity_for(board).path(key)
         return self._read(rel)
 
-    def local_path(self, key: str, board: str, dest_dir: str) -> str:
-        """Where ``extract`` would write this component — no I/O, for planning."""
-        rel = self.manifest.identity_for(board).path(key)
-        return os.path.join(dest_dir, os.path.basename(rel))
-
     def extract(self, key: str, board: str, dest_dir: str) -> str:
-        out = self.local_path(key, board, dest_dir)
+        rel = self.manifest.identity_for(board).path(key)
+        out = os.path.join(dest_dir, os.path.basename(rel))
         os.makedirs(dest_dir, exist_ok=True)
         with open(out, "wb") as f:
-            f.write(self._read(self.manifest.identity_for(board).path(key)))
+            f.write(self._read(rel))
         return out

@@ -5,29 +5,20 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "n0ir"
 dynamic = ["version"]
-description = "checkm8/PongoOS boot framework for the iPod touch 6G, toward native iOS 6"
+description = "Genuine iOS 6 on the iPod touch 6G, installed with one command"
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "GPL-2.0-or-later" }
 authors = [{ name = "n0ir contributors" }]
-keywords = ["checkm8", "pongoOS", "ipod", "ios", "dfu", "a8", "t7000"]
+keywords = ["ios6", "ipod", "checkm8", "dfu", "a8"]
 classifiers = [
     "Environment :: Console",
     "Operating System :: MacOS",
-    "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
 ]
 
-# No hard third-party dependencies: the CLI drives on-disk tools (gaster,
-# irecovery) and talks to PongoOS over USB through libusb, loaded at runtime.
-dependencies = []
-
-[project.optional-dependencies]
-# Image4 parsing / kernel work for the iOS 6 bring-up stage (see docs/ios6-bringup.md).
-img4 = ["pyimg4>=0.8", "pycryptodome>=3.20"]
-# The test suite runs on the stdlib (python -m unittest); pycryptodome unlocks
-# the VFDecrypt crypto tests (otherwise skipped).
-test = ["pycryptodome>=3.20"]
+# Image4 files, Apple's old disk image encryption and kernel compression.
+dependencies = ["pyimg4>=0.8", "pycryptodome>=3.20"]
 
 [project.scripts]
 n0ir = "n0ir.cli:main"

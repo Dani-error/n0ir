@@ -80,5 +80,5 @@ def build(rootfs: str, bootdir: str) -> str:
     with open(raw, "wb") as f:
         f.write(image)
     toolchain.run("img4", ["-i", raw, "-o", out, "-M", ticket, "-A", "-T", "logo"], timeout=60)
-    console.ok(f"{out}; `n0ir boot --from {bootdir}` shows it")
+    console.info("· the Apple logo of iOS 6")
     return out

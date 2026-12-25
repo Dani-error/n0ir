@@ -1,7 +1,7 @@
-# n0ir - checkm8/PongoOS boot framework for the iPod touch 6G.
+# n0ir - iOS 6 on the iPod touch 6G.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Kernel patch finders for the iOS 8.4 T7000 kernelcache.
+"""Kernel patch finders for the iPod7,1 iOS 10.2.1 (14D27) kernelcache.
 
 Each patch locates its site by cross-referencing a stable C-string (see
 arm64.py), never a fixed offset, so it survives rebuilds and fails loudly on
@@ -15,7 +15,7 @@ the wrong kernel. A finder returns a ``PatchResult``:
 
 Locating a site is verified here against the real kernel. Whether an applied
 edit achieves its *semantic* goal (e.g. a modified ramdisk boots) is confirmed
-only on hardware — see AI_POLICY.md and docs/stage2-plan.md.
+only on hardware.
 """
 from __future__ import annotations
 
@@ -332,67 +332,10 @@ def root_mount_rw(kc: KernelCache) -> PatchResult:
                        note="mount_common rootfs rw-gate signature not found; needs review")
 
 
-def commpage_base_32bit(kc: KernelCache) -> PatchResult:
-    """Stage 3: map the 32-bit ARM commpage where iOS 6 reads it (0xFFFF1000).
-
-    iOS 8.4 maps the 32-bit commpage at user base 0xFFFF4000, but iOS 6 armv7
-    dyld/libSystem read it at 0xFFFF1000 (both measured — docs/stage3-abi.md).
-    The commpage init (the function that panics `"commpage cpus==0"`) builds the
-    32-bit base into x1 twice and hands it to the commpage mappers:
-
-        movz x1, #0xffff, lsl #16   ; 0xD2BFFFE1  (shown as mov x1, #0xffff0000)
-        movk x1, #0x4000            ; 0xF2880001  -> x1 = 0xFFFF4000
-
-    Rewriting each `movk x1, #0x4000` to `movk x1, #0x1000` relocates the 32-bit
-    commpage to 0xFFFF1000, where iOS 6 reads it. Our only 32-bit userland *is*
-    iOS 6 (the 8.4 ramdisk and its processes are arm64), so nothing else depends
-    on 0xFFFF4000.
-
-    The field offsets are the shared ABI, so a base rebase is enough: iOS 6
-    reads CPU_CAPABILITIES at base+0x20 and the 8.4 kernel writes VERSION at
-    base+0x1e (both the standard cpu_capabilities.h layout) — only the base
-    differs. See docs/stage3-abi.md.
-
-    stage=3 — not applied to the stage-2 ramdisk boot (apply(max_stage=2)). The
-    byte edit is asserted here; whether moving the base alone is *semantically*
-    sufficient (and iOS 6 userland then runs) is confirmed only on hardware,
-    once iOS 6 can be exec'd.
-    """
-    name = "commpage_base_32bit"
-    desc = "map the 32-bit commpage at 0xFFFF1000 (iOS 6 armv7 ABI)"
-    MOVZ_X1_FFFF0000 = 0xD2BFFFE1   # movz x1, #0xffff, lsl #16
-    MOVK_X1_4000 = 0xF2880001       # movk x1, #0x4000  (x1 = 0xFFFF4000)
-    MOVK_X1_1000 = 0xF2820001       # movk x1, #0x1000  (x1 = 0xFFFF1000)
-    sva = arm64.find_cstring_prefix(kc, b'"commpage cpus==0')
-    if sva is None:
-        return PatchResult(name, "not_found", desc, stage=3)
-    refs = arm64.xrefs_to_va(kc, sva, limit=4)
-    if not refs:
-        return PatchResult(name, "not_found", desc, anchor_va=sva, stage=3,
-                           note="panic string present but unreferenced")
-    start, end = _func_bounds(kc, refs[0])
-    edits: list[Edit] = []
-    va = start
-    while va < end:
-        if kc.u32(va) == MOVZ_X1_FFFF0000 and kc.u32(va + 4) == MOVK_X1_4000:
-            edits.append(Edit(va + 4, MOVK_X1_4000, MOVK_X1_1000,
-                              "movk x1,#0x4000 -> #0x1000 (32-bit commpage base)"))
-            va += 8
-            continue
-        va += 4
-    if edits:
-        return PatchResult(name, "applied", desc, anchor_va=start, edits=edits, stage=3,
-                           note=f"{len(edits)} commpage-base site(s) rebased to 0xFFFF1000; "
-                                "field-offset match and iOS 6 exec still to verify on hardware")
-    return PatchResult(name, "located", desc, anchor_va=start, stage=3,
-                       note="commpage init found but the 0xFFFF4000 base pattern "
-                            "did not match; needs review")
-
-
 def bsdthread_register_legacy(kc: KernelCache) -> PatchResult:
     """Stage 3: accept iOS 6's legacy 6-arg bsdthread_register (syscall 366).
 
-    XNU 2784's bsdthread_register takes 7 args; the 7th, tsd_offset, tells the
+    XNU's bsdthread_register takes 7 args; the 7th, tsd_offset, tells the
     kernel where to place the thread's TSD. iOS 6 libSystem issues the pre-kext
     6-arg form (it sets up TSD itself via a mach trap: `mov r12,#0x80000000;
     svc #0x80`), so uap->tsd_offset (uap+0x30) is never written — it is stack
@@ -408,7 +351,7 @@ def bsdthread_register_legacy(kc: KernelCache) -> PatchResult:
 
     Rewriting `ldr w7,[x1,#0x30]` to `mov w7,#0` (0x52800007) forces
     tsd_offset = 0 — Skeuse's A9/iOS 10.2.1 fix (patch_kernelcache_p28.py #2),
-    redone here for the A8 iOS 8.4 kernel. The three consecutive w5/w6/w7 uap
+    redone here for the A8. The three consecutive w5/w6/w7 uap
     loads are a unique signature in this kernel (a bare `ldr w7,[x1,#0x30]`
     occurs elsewhere), so the finder cannot latch onto the wrong site. This
     stage-3 kernel hosts only iOS 6, so forcing tsd_offset=0 for every caller is
@@ -557,7 +500,7 @@ def commpage_mirror(kc: KernelCache) -> PatchResult:
     The mapper (pmap_enter, 0x71887d8 on 14D27) installs a SINGLE 4 KB page at
     the user VA in w1 (its page-table walk indexes L3 at bit 12 = a 4 KB granule;
     confirmed on-device: mapping at 0xFFFF0000 left user 0xFFFF1020 UNMAPPED, so
-    the commpage is one 4 KB page, not 16 KB). iOS 8.4/10 map it at 0xFFFF4000;
+    the commpage is one 4 KB page, not 16 KB). iOS 10 maps it at 0xFFFF4000;
     iOS 6 armv7 reads the *data* commpage at 0xFFFF1000. So the data page must be
     mapped AT 0xFFFF1000 exactly — mapping at 0xFFFF0000 (+content offset) can't
     work, because the one 4 KB data page would sit at the wrong 4 KB slot.
@@ -1736,7 +1679,7 @@ def iosurface_scaler(kc: KernelCache) -> PatchResult:
 # Order matters only for display. Stage 3 entries are gated out of the default
 # apply() by KernelPatcher.apply(max_stage=...); scan() always reports them.
 ALL_PATCHES = (amfi_get_out_of_my_way, cs_enforcement_disable, root_mount_rw,
-               commpage_base_32bit, bsdthread_register_legacy,
+               bsdthread_register_legacy,
                shared_region_base_arm, posix_spawn_compat, csops_bypass,
                commpage_mirror, mprotect_compat, ustk_align,
                shared_region_map_bypass, cs_kill_bypass, load_machfile_resid,
