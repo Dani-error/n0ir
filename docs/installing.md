@@ -60,6 +60,9 @@ n0ir ssh
 
 DFU, then `n0ir boot`. Every time the iPod was off or restarted.
 
+With the jailbreak, `n0ir boot --no-tweaks` loads no tweaks for that one start. Use it when a tweak breaks the home screen:
+remove the tweak in Cydia, then start as usual.
+
 ## Going back to iOS 12
 
 Enter DFU and restore with Finder or iTunes, like any other iPod.

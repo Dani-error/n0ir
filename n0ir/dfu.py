@@ -17,7 +17,7 @@ def guide(timeout: float = 600) -> Device:
     """Explain the buttons and wait for DFU, however many tries it takes."""
     console.step("Put the iPod in DFU mode")
     b, r = console.BOLD, console.RESET
-    console.info("Plug it straight into this computer, not into a hub.")
+    console.info("Plug it into this computer with a USB-A cable. A USB-C hub or adapter is fine.")
     console.info(f"  1. Hold {b}Home and Power{r} together. Keep holding when the screen goes black.")
     console.info(f"  2. About 8 seconds after that, let go of {b}Power{r} only.")
     console.info(f"  3. Keep holding {b}Home{r} for 10 more seconds. The screen has to stay black.")

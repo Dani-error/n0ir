@@ -1095,3 +1095,16 @@ installer does not ask for it yet. Cydia 1.1.30, Substrate 0.9.6301 and 30 packa
 - Cydia's other default repos (ModMyi, ZodTTD, ultrasn0w) are gone, so only BigBoss and Saurik are set.
 
 Not tried yet: installing a package in Cydia's own screens, a DFU boot with the jailbreak, WinterBoard's settings.
+
+### Starting without tweaks (Dec 25)
+
+`n0ir boot --no-tweaks` sends a second iBEC, made from the prepared one, with `n0ir_no_tweaks=1` added to its boot-args. Every
+program can read `kern.bootargs`, sandboxed apps too, and `n0ir_tweaks.dylib` then does not load Substrate. Nothing on the iPod is
+changed, so the next `n0ir boot` has tweaks again. Tested with a test tweak for all of UIKit: after a DFU boot with the option it
+loaded nowhere (SpringBoard, Mail, App Store, Safari, Cydia running). Also the first DFU boot with the jailbreak installed. What it
+does not switch off: launch daemons a package brings along.
+
+**DFU wait that never ended:** `detect()` made and closed a libusb context every half second, and `libusb_exit` hung for good as the
+iPod entered DFU (stack: `darwin_exit` -> `pthread_cond_wait`). Now there is one context per process, never closed.
+
+A USB-C hub is fine for checkm8 and the whole boot (all boots here went through one). The old advice against hubs came from PongoOS.

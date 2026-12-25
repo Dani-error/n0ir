@@ -15,8 +15,6 @@ import ctypes as C
 import functools
 import glob
 import time
-from contextlib import contextmanager
-from typing import Iterator
 
 from .errors import USBError
 
@@ -94,16 +92,17 @@ class _Descriptor(C.Structure):
     ]
 
 
-@contextmanager
-def _context() -> Iterator[C.c_void_p]:
-    lib = _lib()
+@functools.lru_cache(maxsize=1)
+def _context() -> C.c_void_p:
+    """The one libusb context of this process, never closed.
+
+    detect() runs twice a second while waiting for DFU. With a context per call, libusb_exit
+    once hung for good on macOS, just as the iPod changed mode.
+    """
     ctx = C.c_void_p()
-    if lib.libusb_init(C.byref(ctx)):
+    if _lib().libusb_init(C.byref(ctx)):
         raise USBError("libusb failed to initialise")
-    try:
-        yield ctx
-    finally:
-        lib.libusb_exit(ctx)
+    return ctx
 
 
 def enumerate_apple() -> list[tuple[int, str]]:
@@ -114,33 +113,33 @@ def enumerate_apple() -> list[tuple[int, str]]:
     """
     lib = _lib()
     found: list[tuple[int, str]] = []
-    with _context() as ctx:
-        lst = C.POINTER(C.c_void_p)()
-        n = lib.libusb_get_device_list(ctx, C.byref(lst))
-        if n < 0:
-            raise USBError("libusb could not list devices")
-        try:
-            for i in range(n):
-                dev = lst[i]
-                desc = _Descriptor()
-                if lib.libusb_get_device_descriptor(dev, C.byref(desc)):
-                    continue
-                if desc.idVendor != APPLE_VID:
-                    continue
-                serial = ""
-                handle = C.c_void_p()
-                if lib.libusb_open(dev, C.byref(handle)) == 0:
-                    try:
-                        buf = C.create_string_buffer(256)
-                        got = lib.libusb_get_string_descriptor_ascii(
-                            handle, desc.iSerialNumber, buf, len(buf))
-                        if got > 0:
-                            serial = buf.raw[:got].decode("ascii", "replace")
-                    finally:
-                        lib.libusb_close(handle)
-                found.append((desc.idProduct, serial))
-        finally:
-            lib.libusb_free_device_list(lst, 1)
+    ctx = _context()
+    lst = C.POINTER(C.c_void_p)()
+    n = lib.libusb_get_device_list(ctx, C.byref(lst))
+    if n < 0:
+        raise USBError("libusb could not list devices")
+    try:
+        for i in range(n):
+            dev = lst[i]
+            desc = _Descriptor()
+            if lib.libusb_get_device_descriptor(dev, C.byref(desc)):
+                continue
+            if desc.idVendor != APPLE_VID:
+                continue
+            serial = ""
+            handle = C.c_void_p()
+            if lib.libusb_open(dev, C.byref(handle)) == 0:
+                try:
+                    buf = C.create_string_buffer(256)
+                    got = lib.libusb_get_string_descriptor_ascii(
+                        handle, desc.iSerialNumber, buf, len(buf))
+                    if got > 0:
+                        serial = buf.raw[:got].decode("ascii", "replace")
+                finally:
+                    lib.libusb_close(handle)
+            found.append((desc.idProduct, serial))
+    finally:
+        lib.libusb_free_device_list(lst, 1)
     return found
 
 
@@ -153,11 +152,9 @@ class USBHandle:
 
     def __init__(self, pid: int, *, interface: int = 0):
         self._lib = _lib()
-        self._ctx = C.c_void_p()
+        self._ctx = _context()
         self._handle = None
         self._interface = interface
-        if self._lib.libusb_init(C.byref(self._ctx)):
-            raise USBError("libusb failed to initialise")
         self._pid = pid
 
     def open(self, timeout: float = 10.0) -> "USBHandle":
@@ -203,9 +200,6 @@ class USBHandle:
             self._lib.libusb_release_interface(self._handle, self._interface)
             self._lib.libusb_close(self._handle)
             self._handle = None
-        if self._ctx:
-            self._lib.libusb_exit(self._ctx)
-            self._ctx = C.c_void_p()
 
     def __enter__(self) -> "USBHandle":
         return self.open()

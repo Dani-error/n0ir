@@ -21,8 +21,8 @@ Apple never made it for. n0ir installs it with one command and starts it with an
 
 ## Install
 
-You need a Mac with Xcode, an iPod touch 6G on any iOS version, and a cable straight into the Mac
-(not through a hub).
+You need a Mac with Xcode, an iPod touch 6G on any iOS version, and a USB-A cable (a USB-C hub or
+adapter is fine).
 
 ```bash
 pip install -e .
