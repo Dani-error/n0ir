@@ -27,7 +27,8 @@ tools/build_ios6_helpers.sh
 python3 tools/a8gpu/build_overlay.py <mounted 10.2.1> work/ios6_helpers work/ios6_gpu
 python3 -m n0ir ios6 build --rootfs <mounted 6.1.4> --mtprops N102.mtprops \
     --wifi C-4345__s-B1 --gpu work/ios6_gpu --keychain \
-    --bluetooth <mounted 10.2.1>/usr/sbin/BlueTool
+    --bluetooth <mounted 10.2.1>/usr/sbin/BlueTool \
+    --camera <mounted 10.2.1>
 ```
 
 Leave out `build_overlay.py` and `--gpu` to draw in software (much slower).
@@ -46,6 +47,7 @@ Output goes to `work/ios6_adapted`:
 | `VirtualAudio` plug-in: `N78` entry matches `N102AP` | iOS 6 does not know this model and offers only the speaker: no Bluetooth sound |
 | `Weather`: no `container-required` entitlement | iOS 10's kernel kills it at launch, since iOS 6 has no containermanagerd. It then runs without its sandbox container, like most stock iOS 6 apps |
 | `/etc/bluetool/` firmware and scripts (`--bluetooth`) | iOS 6 has no firmware for this Bluetooth chip, so `BTServer` crashed about every 12 s |
+| `H6ISP.mediacapture`, `H6ISP/`, `MediaToolbox.framework/N102/` (`--camera`) | iOS 6 has no driver plug-in for the A8 camera chip; also its firmware, sensor calibration and capture settings (no HDR or stabilisation) |
 | `N102.mtprops` | touch controller settings |
 | `fstab`, `com.apple.purplebuddy.plist` | disk layout, skip Setup |
 

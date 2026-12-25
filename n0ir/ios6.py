@@ -13,6 +13,7 @@ hash of each accepted original. Nothing is written unless the original matches.
 """
 from __future__ import annotations
 
+import gzip
 import hashlib
 import json
 import os
@@ -66,6 +67,20 @@ BT_SCRIPTS = {
     "init": ["quit"],
     "deepsleep": ["device -D -S", "wake on", "hci reset", _BT_SLEEP, "wake off", "quit"],
 }
+CAMERA_PLUGIN = "System/Library/MediaCapture/H6ISP.mediacapture"
+CAMERA_DIR = "System/Library/MediaCapture/H6ISP"
+CAMERA_FIRMWARE = "System/Library/PrivateFrameworks/H6ISPServices.framework/adc-athena.bin.gz"
+# Sensor calibration inside iOS 10.2.1's own plug-in: name, offset, size, truncated SHA-256.
+# IMX229 is the rear sensor, IMX190 the front one; two module makers each.
+CAMERA_SETFILES = (
+    ("IMX229_setfile_8521_01XX.bin", 0x8c000, 0xa2a0, "5000ad1a63ec267b"),
+    ("IMX229_setfile_8522_01XX.bin", 0x97000, 0xa2a0, "a06f928a5b7286f4"),
+    ("IMX190_setfile_1421_01XX.bin", 0x76000, 0xa710, "393aeccfc7d4f273"),
+    ("IMX190_setfile_1422_01XX.bin", 0x81000, 0xa710, "84504ac2f0ebbdfc"),
+)
+MEDIATOOLBOX = "System/Library/Frameworks/MediaToolbox.framework"
+CAMERA_PLISTS = ("AVCaptureSession.plist", "CameraRollValidator.plist", "CameraSetup.plist",
+                 "MediaValidator.plist", "PassthroughTrimValidator.plist")
 KEYWRAP_LIB = "usr/lib/n0ir_keywrap.dylib"
 SECURITYD_JOB = "System/Library/LaunchDaemons/com.apple.securityd.plist"
 GPU_MARKER = "usr/lib/n0irgl/OpenGLES.framework/OpenGLES"
@@ -211,7 +226,7 @@ def ipod_capabilities(iphone5: bytes) -> bytes:
 def build_tree(rootfs: str, out: str, mtprops: str | None = None,
                gpu: str | None = None, wifi: str | None = None,
                helpers: str | None = None, keychain: bool = False,
-               bluetooth: str | None = None) -> list[str]:
+               bluetooth: str | None = None, camera: str | None = None) -> list[str]:
     """Write the adapted files under `out`; returns their relative paths.
 
     `gpu` is a directory made by tools/a8gpu/build_overlay.py. Without it the UI is
@@ -219,6 +234,7 @@ def build_tree(rootfs: str, out: str, mtprops: str | None = None,
     it also needs `helpers` for the firmware loader. `keychain` lets iOS 6 save passwords
     under a random key kept on the iPod (from `helpers`), weaker than Apple's hardware keys.
     `bluetooth` is iOS 10's usr/sbin/BlueTool, which carries the chip's firmware.
+    `camera` is a mounted iPod7,1 10.2.1 root (firmware and calibration); it needs `helpers` too.
     """
     console.step("Building the adapted iOS 6 files")
     recipe = load_edits()
@@ -266,6 +282,10 @@ def build_tree(rootfs: str, out: str, mtprops: str | None = None,
         done += _add_bluetooth(out, bluetooth)
     else:
         console.warn("no --bluetooth: Bluetooth needs usr/sbin/BlueTool from an iPod7,1 iOS 10 root filesystem")
+    if camera:
+        done += _add_camera(rootfs, out, camera, helpers)
+    else:
+        console.warn("no --camera: the cameras need files from a mounted iPod7,1 iOS 10.2.1 root filesystem")
     if keychain:
         done += _add_keychain(rootfs, out, helpers)
     else:
@@ -307,6 +327,40 @@ def _add_bluetooth(out: str, bluetool: str) -> list[str]:
     for name, data in files.items():
         _write(out, f"{BT_DIR}/{name}", data)
     return [f"{BT_DIR}/{name}" for name in files]
+
+
+def capture_settings(iphone5: bytes) -> bytes:
+    """AVCaptureSession.plist without HDR and stabilisation, which need the iPhone 5's own camera driver."""
+    def strip(obj):
+        if isinstance(obj, dict):
+            return {k: False if k in ("HDR", "hdrSupported", "stabilizationSupported") else strip(v)
+                    for k, v in obj.items() if k != "SupportedStabilizationMethod"}
+        return [strip(v) for v in obj] if isinstance(obj, list) else obj
+    return plistlib.dumps(strip(plistlib.loads(iphone5)), fmt=plistlib.FMT_BINARY)
+
+
+def _add_camera(rootfs: str, out: str, camera: str, helpers: str | None) -> list[str]:
+    plugin = os.path.join(helpers or "", os.path.basename(CAMERA_PLUGIN))
+    if not os.path.isfile(plugin):
+        raise N0irError(f"no {plugin}; run tools/build_ios6_helpers.sh first")
+    apple = _read(camera, CAMERA_PLUGIN)
+    files = {f"{CAMERA_DIR}/adc-athena.bin": gzip.decompress(_read(camera, CAMERA_FIRMWARE))}
+    for name, off, size, want in CAMERA_SETFILES:
+        data = apple[off:off + size]
+        if digest(data) != want:
+            raise N0irError(f"{name} not found in {camera}; it must be an iPod7,1 iOS 10.2.1 root")
+        files[f"{CAMERA_DIR}/{name}"] = data
+    # Settings are looked up by model: keep the defaults in use today (volume limits are in the
+    # same folder) and take only the camera's from the iPhone 5.
+    base = os.path.join(rootfs, MEDIATOOLBOX, "Default")
+    for name in sorted(n for n in os.listdir(base) if n.endswith(".plist")):
+        data = _read(rootfs, f"{MEDIATOOLBOX}/{'N41' if name in CAMERA_PLISTS else 'Default'}/{name}")
+        files[f"{MEDIATOOLBOX}/N102/{name}"] = capture_settings(data) if name == CAMERA_PLISTS[0] else data
+    for rel, data in files.items():
+        _write(out, rel, data)
+    with open(plugin, "rb") as f:
+        _write(out, CAMERA_PLUGIN, f.read(), 0o755)
+    return [*files, CAMERA_PLUGIN]
 
 
 def _add_keychain(rootfs: str, out: str, helpers: str | None) -> list[str]:

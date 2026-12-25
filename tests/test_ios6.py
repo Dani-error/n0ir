@@ -17,6 +17,7 @@ from n0ir import images, ios6
 from n0ir.errors import N0irError
 from n0ir.kernel import KernelCache
 from n0ir.kernel import _apple80211 as wlan
+from n0ir.kernel import _camera as cam
 from n0ir.kernel import patches
 
 from ._fixtures import build_macho
@@ -388,6 +389,61 @@ class TestMisc(unittest.TestCase):
         for i, w in enumerate(wlan.CAVE_WORDS):
             if not isinstance(w, int):
                 self.assertEqual(target(cave + 4 * i), h + w[1])
+
+    def _camera(self, spoil=None):
+        """A kernel holding only what the two camera patches check, plus an empty cave."""
+        text, h = 0xFFFFFFF006000000, 0x1000
+        user, xfer, filt = h, h + 0x800, h + 0x900
+        code = [0xD503201F] * 0x8000 + [0] * 0x400
+        code[0x40:0x43] = [cam.PLANES[0], 0x91006D29, 0x91018C2A]
+        for off, w in ((xfer, 0x52BC0000), (xfer + 4, 0x728058E0), (user + 0x40, cam.ACCEL[0]),
+                       (user + 0x44, 0x54000101), (user + 0x60, 0x140001E1), (user + 0x8C, 0xD10083BF),
+                       (filt, cam.ACCEL[46])):
+            code[off // 4] = 0 if off == spoil else w
+        rows = [(0, text + xfer, 0, 3, 0xFFFFFFFF, 0), (0, text + user, 0, 3, 0xC8, 0), (0, text, 0, 0, 0, 0),
+                (0, text, 0, 0, 0, 0), (0, text + filt, 0, 3, 0x20, 0), (0, text, 0, 0, 0, 1)]
+        body = struct.pack("<%dI" % len(code), *code)
+        kc = KernelCache(build_macho([
+            ("__TEXT_EXEC", text + 0x1000000, bytes(0x4000)), ("__PLK_TEXT_EXEC", text, body),
+            ("__PLK_DATA_CONST", 0xFFFFFFF007800000, b"".join(struct.pack("<6Q", *r) for r in rows))]))
+        return kc, text + user, text + xfer, text + filt
+
+    def test_camera_scaler_patch_branches_land_where_they_should(self):
+        kc, user, xfer, filt = self._camera()
+        r = patches.iosurface_scaler(kc)
+        self.assertEqual((r.status, r.note), ("applied", ""))
+        new = {e.va: e.new for e in r.edits}
+        self.assertEqual(len(new), len(r.edits))
+        target = lambda va: va + 4 * (((new[va] & 0x3FFFFFF) ^ 0x2000000) - 0x2000000)  # noqa: E731
+        cave = target(user + 0x40)
+        self.assertEqual((target(filt), target(xfer)), (cave + 4 * cam.SEL4, cave + 4 * cam.SEL0))
+        got = [target(cave + 4 * i) for i, w in enumerate(cam.ACCEL) if not isinstance(w, int)]
+        self.assertEqual(got, [user + 0x48, user + 0x64, user + 0x7E4, user + 0x8C, user, filt + 4, user])
+        self.assertEqual(new[0xFFFFFFF007800000 + 0x30 * 4 + 0x20], 0xFFFFFFFF)
+
+    def test_camera_patches_refuse_other_code(self):
+        self.assertEqual(patches.iosurface_scaler(self._camera(spoil=0x1060)[0]).status, "located")
+        self.assertEqual(patches.iosurface_planes(self._kernel([0xD503201F])).status, "not_found")
+
+    def test_camera_planes_patch_and_caves_do_not_overlap(self):
+        kc = self._camera()[0]
+        spans = []
+        for fn in (patches.iosurface_planes, patches.iosurface_scaler):
+            r = fn(kc)
+            self.assertEqual(r.status, "applied")
+            va = [e.va for e in r.edits if e.old == 0]
+            spans.append((min(va), max(va) + 4))
+        wifi = patches._cave_base(kc, "apple80211_ios6")
+        spans.sort()
+        self.assertLessEqual(spans[0][1], spans[1][0])
+        self.assertLessEqual(spans[1][1], wifi)
+
+    def test_capture_settings_drop_hdr_and_stabilisation(self):
+        src = {"AVCaptureDevices": [{"Photo": {"HDR": True, "Width": 3264}, "hdrSupported": True,
+                                     "p": {"SupportedStabilizationMethod": 2}}]}
+        got = plistlib.loads(ios6.capture_settings(plistlib.dumps(src)))
+        self.assertEqual(got, {"AVCaptureDevices": [{"Photo": {"HDR": False, "Width": 3264},
+                                                     "hdrSupported": False, "p": {}}]})
 
     def test_wifi_patch_refuses_other_code(self):
         last = max(range(len(wlan.EDITS)), key=lambda i: wlan.EDITS[i][0])

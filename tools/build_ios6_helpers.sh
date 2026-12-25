@@ -46,4 +46,11 @@ dylib n0ir_crashlog
 xcrun clang "${CFLAGS[@]}" -c n0ir_keywrap.c -o "$OBJ/kw.o"
 "${LD[@]}" -dylib -install_name /usr/lib/n0ir_keywrap.dylib -o "$OUT/n0ir_keywrap.dylib" "$OBJ/kw.o" "$OBJ/IOKit.tbd" ios6_libSystem.tbd
 codesign -f -s - "$OUT/n0ir_keywrap.dylib"
+# The camera plug-in is ordinary C; armv7s because it needs hardware division.
+sed 's/armv7-ios/armv7s-ios/' ios6_libSystem.tbd > "$OBJ/sys7s.tbd"
+xcrun clang -target armv7s-apple-ios6.0 -marm -O2 -fno-stack-protector -Wall -Wno-unused-function -Wno-incompatible-sysroot \
+    -c n0ir_h6isp.c -o "$OBJ/cam.o"
+xcrun ld -arch armv7s -platform_version ios 6.0 6.0 -dylib -install_name /System/Library/MediaCapture/H6ISP.mediacapture \
+    -exported_symbol _H6ISPCaptureDeviceCreate -o "$OUT/H6ISP.mediacapture" "$OBJ/cam.o" "$OBJ/sys7s.tbd"
+codesign -f -s - "$OUT/H6ISP.mediacapture"
 ls -l "$OUT"

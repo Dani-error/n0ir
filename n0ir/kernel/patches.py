@@ -23,6 +23,7 @@ import struct
 from dataclasses import dataclass, field
 
 from . import _apple80211 as wlan
+from . import _camera as cam
 from . import arm64
 from .macho import KernelCache
 
@@ -194,6 +195,8 @@ _CAVE_SLOTS = {
     "aks_sepless":     0x570,   # 35 words -> 0x5fc (<= 0x600 reserve)
     "hid_event_format": -0x200, # 59 words -> -0x114; the reserve is full, so this sits below it
     "apple80211_ios6": -0x500,  # 138 words -> -0x2d8
+    "iosurface_planes": -0x560, # 16 words -> -0x520
+    "iosurface_scaler": -0x6C0, # 73 words -> -0x59c
 }
 
 
@@ -1664,6 +1667,72 @@ def apple80211_ios6(kc: KernelCache) -> PatchResult:
     return PatchResult(name, "applied", desc, anchor_va=h, stage=3, edits=edits)
 
 
+def iosurface_planes(kc: KernelCache) -> PatchResult:
+    """Stage 3 (Skeuse p28 iosurf_planes): multi-plane (YUV) surfaces in iOS 6's layout.
+
+    IOSurfaceClient::get_info lists each plane in 0x1c bytes; iOS 6 reads 0x28 (a pointer to the
+    surface's shared page, the same 0x1c bytes, 4 bytes of padding). Unpatched, every
+    IOSurfaceGet...OfPlane call returns nonsense: camera and video buffers are unusable.
+    """
+    name = "iosurface_planes"
+    desc = "IOSurfaceClient::get_info: 0x28-byte plane entries (camera and video buffers)"
+    hits = _find_sig(kc, [cam.PLANES[0], 0x91006D29, 0x91018C2A])      # ldr planes; +0x1b; out+0x63
+    if len(hits) != 1:
+        return PatchResult(name, "not_found" if not hits else "located", desc, stage=3,
+                           note=f"{len(hits)} plane loops match")
+    cave = _cave_base(kc, name)
+    return PatchResult(name, "applied", desc, anchor_va=hits[0], stage=3,
+                       edits=_cave_fill(cave, list(cam.PLANES), "planes cave")
+                       + [Edit(hits[0], cam.PLANES[0], _b(hits[0], cave), "ldr planes -> cave")])
+
+
+def iosurface_scaler(kc: KernelCache) -> PatchResult:
+    """Stage 3 (Skeuse p28 iosurf_accel + p29): let iOS 6 use the hardware scaler.
+
+    iOS 6 scales a surface with selector 4 and a 0x68-byte request (selector 0, 0x38 bytes, for
+    VideoToolbox). iOS 10 moved that to selector 1 with 0xc8 bytes, put a filter setting on 4 and
+    dropped 0, so the camera preview is never drawn. The cave converts the requests.
+    """
+    name = "iosurface_scaler"
+    desc = "IOSurfaceAccelerator: iOS 6 scaling requests on selectors 0 and 4 (camera preview)"
+    seg = next((s for s in kc.segments if s.name == "__PLK_DATA_CONST"), None)
+    hits = []
+    if seg is not None:
+        blob = bytes(kc.data[seg.fileoff:seg.fileoff + seg.filesize])
+        i = blob.find(struct.pack("<QQQ", 3, 0xC8, 0))          # selector 1: flags, size in, size out
+        while i >= 0:
+            row = i - 0x18                                      # rows: object, fn, adj, flags, in, out
+            if i % 8 == 0 and row >= 0x30 and row + 0xC0 <= len(blob):
+                r0, r1, r4 = (struct.unpack_from("<6Q", blob, row + d) for d in (-0x30, 0, 0x90))
+                if (r0[0] == r1[0] == r4[0] == 0 and r0[3:5] == (3, 0xFFFFFFFF) and r4[3:5] == (3, 0x20)
+                        and all(_seg_of(kc, r[1]) == "__PLK_TEXT_EXEC" for r in (r0, r1, r4))):
+                    hits.append((seg.vmaddr + row, r0[1], r1[1], r4[1]))
+            i = blob.find(struct.pack("<QQQ", 3, 0xC8, 0), i + 8)
+    if len(hits) != 1:
+        return PatchResult(name, "not_found" if not hits else "located", desc, stage=3,
+                           note=f"{len(hits)} method tables match")
+    table, transfer, user, set_filter = hits[0]
+    want = ((transfer, 0x52BC0000), (transfer + 4, 0x728058E0),      # selector 0: unsupported
+            (user + 0x40, cam.ACCEL[0]), (user + 0x44, 0x54000101),  # cmp x19, #0xc8; b.ne bad
+            (user + 0x60, 0x140001E1),                               # tail call: the real transform
+            (user + 0x8C, 0xD10083BF), (set_filter, cam.ACCEL[46]))  # epilogue; stp x22, x21
+    odd = [f"{va:#x}" for va, w in want if _u32_or_none(kc, va) != w]
+    if odd:
+        return PatchResult(name, "located", desc, anchor_va=table, stage=3,
+                           note="unexpected code at " + ", ".join(odd))
+    to = {"native": user + 0x48, "bad_size": user + 0x64, "transform": user + 0x60 + 4 * 0x1E1,
+          "epilogue": user + 0x8C, "user_transform": user, "set_filter+4": set_filter + 4}
+    cave = _cave_base(kc, name)
+    words = [w if isinstance(w, int) else {"b": _b, "bl": _bl}[w[0]](cave + 4 * i, to[w[1]])
+             for i, w in enumerate(cam.ACCEL)]
+    return PatchResult(name, "applied", desc, anchor_va=table, stage=3,
+                       edits=_cave_fill(cave, words, "scaler cave") + [
+                           Edit(user + 0x40, cam.ACCEL[0], _b(user + 0x40, cave), "size check -> cave"),
+                           Edit(set_filter, cam.ACCEL[46], _b(set_filter, cave + 4 * cam.SEL4), "selector 4 -> cave"),
+                           Edit(transfer, 0x52BC0000, _b(transfer, cave + 4 * cam.SEL0), "selector 0 -> cave"),
+                           Edit(table + 0x90 + 0x20, 0x20, 0xFFFFFFFF, "selector 4: any input size")])
+
+
 # Order matters only for display. Stage 3 entries are gated out of the default
 # apply() by KernelPatcher.apply(max_stage=...); scan() always reports them.
 ALL_PATCHES = (amfi_get_out_of_my_way, cs_enforcement_disable, root_mount_rw,
@@ -1677,7 +1746,7 @@ ALL_PATCHES = (amfi_get_out_of_my_way, cs_enforcement_disable, root_mount_rw,
                iokit_mig_props_xml, apple0_exec_path, iosurface_smethods,
                iomfb_compat, applekeystore_sepless, iomfb_scanout,
                sandbox_seatbelt, chroot_shared_region, iosurface_sendright,
-               apple80211_ios6)
+               apple80211_ios6, iosurface_planes, iosurface_scaler)
 
 
 def scan(kc: KernelCache) -> list[PatchResult]:

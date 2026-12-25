@@ -869,3 +869,23 @@ Yahoo's weather service is gone, so do not expect forecasts without a replacemen
 iPod identity, Bluetooth with the AirPods Max reconnected and picked as the output, and Weather opens and stays open
 (user-confirmed). Still open: the camera (iOS 6 has no plug-in for `AppleH6CamIn`; Skeuse's `h6isp_mediacapture.c`
 is the starting point) and a replacement for Yahoo's weather data.
+
+## Cameras (Dec 25)
+
+iOS 10's `AppleH6CamIn` runs in the kernel but iOS 6 has no plug-in for it. `tools/n0ir_h6isp.c` is
+Skeuse's plug-in changed for this iPod: firmware `adc-athena`, rear IMX229 (0x229, module 0x11), front
+IMX190 (0x190, module 0x17), modes and crops from the preset tables in iOS 10.2.1's own plug-in, and the
+calibration Apple's `H6ISPSetfileSelector` picks for these modules (8521 and 1421). It still tells iOS 6
+that the sensors are the iPhone 5's (0x149, 0x9760), whose tuning iOS 6 has.
+
+Measured with a stand-alone test program (no reboot, old kernel): rear 1024x768, rear 1280x720, rear full
+sensor 3264x2448 shown at 640x480, front 640x480 and 1280x720 all deliver clean frames. The front sensor
+is mounted 180 degrees from the rear one, so its picture is turned.
+
+Two kernel patches, both from Skeuse, sites word-for-word as on the SE:
+- `iosurface_planes`: iOS 10 lists a surface's planes in 0x1c bytes, iOS 6 reads 0x28, so every
+  `IOSurfaceGet...OfPlane` returned nonsense. The plug-in can do without (64-byte header, packed planes).
+- `iosurface_scaler`: iOS 6's scaling requests (selectors 4 and 0), used to draw the preview.
+
+The cache edits (Celestial looks for `AppleH6CamIn`, software JPEG) were already in the recipe.
+Not yet tried: the new kernel, the Camera app, photos, video.
