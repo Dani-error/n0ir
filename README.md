@@ -2,7 +2,10 @@
 
 iOS 6 on the iPod touch 6G.
 
-<img src="docs/install-screen.png" width="220" align="right" alt="The n0ir install screen on the iPod">
+<p align="center">
+  <img src="docs/ipod.jpg" height="420" alt="An iPod touch 6G running iOS 6">
+  <img src="docs/install-screen.png" height="420" alt="The n0ir install screen on the iPod">
+</p>
 
 Apple shipped this iPod (`iPod7,1`, A8) with iOS 8.4. n0ir puts iOS 6.1.4 on it: Apple's own system from the iPhone 5
 firmware, running on the iPod's iOS 10.2.1 kernel, which is patched in memory at every start.
