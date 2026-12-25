@@ -1162,3 +1162,10 @@ stopped answering during the test (SSH and lockdownd both dead, no panic log; ca
 execute bit. Flush after installing files by hand.
 
 User-confirmed: still smooth after changing WinterBoard themes.
+
+**WinterBoard did not change icons.** iOS 6 draws icons in the service `lsd` and keeps them in `Library/Caches/com.apple.IconsCache`; tweaks
+were only loaded into SpringBoard and apps. `/etc/launchd.conf` (`setenv DYLD_INSERT_LIBRARIES`, read by launchctl at start) now gives
+`n0ir_tweaks` to every service. It loads Substrate only where a tweak's filter names the program (or Foundation, CoreFoundation, CFNetwork,
+security), and otherwise removes the variable, so that nothing started from there inherits it: the 64-bit shader compiler could not start with
+a 32-bit library. securityd keeps its own variable (n0ir_keywrap) and gets no tweaks. Checked by comparing cached icons with the theme's.
+`n0ir jailbreak --remove` takes the variable back before it deletes the library, or no service could start any more.

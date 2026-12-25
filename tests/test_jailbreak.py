@@ -80,7 +80,8 @@ class TestPackages(unittest.TestCase):
         self.assertIn(f"/bin/uname\n/bin/uname.cydia\n:\n".encode(), files[jailbreak.DPKG + "/diversions"][1])
         diverted = files[jailbreak.DPKG + "/diversions"][1].decode().split("\n")[::3]
         for path in ("/usr/sbin/sshd", "/etc/ssh/sshd_config", "/private/etc/ssh/sshd_config", "/usr/bin/dpkg",
-                     "/.cydia_no_stash", "/" + jailbreak.APPS_LIBRARY, "/" + ios6.SPRINGBOARD_PLIST, "/" + ios6.TWEAKFIX_TOOL):
+                     "/.cydia_no_stash", "/" + jailbreak.APPS_LIBRARY, "/" + ios6.SPRINGBOARD_PLIST, "/" + ios6.TWEAKFIX_TOOL,
+                     "/etc/launchd.conf"):
             self.assertIn(path, diverted)
         self.assertFalse([p for p in diverted if "mobile" in p or p.endswith(("/bash", "/User", "cydo"))], "not n0ir's")
         self.assertEqual(files[jailbreak.CYDIA][1], b"code\0/etc/notify.n0ir\0more")
@@ -95,6 +96,7 @@ class TestPackages(unittest.TestCase):
         self.assertIn("Package: mobilesubstrate\nStatus: hold ok installed\n", status)
         self.assertEqual(files[jailbreak.APPS_LIBRARY][1], b"loader")
         self.assertIn(".cydia_no_stash", files)
+        self.assertEqual(files[jailbreak.LAUNCHD_CONF][1], b"setenv DYLD_INSERT_LIBRARIES /usr/lib/libgmalloc.dylib\n")
         job = plistlib.loads(files[ios6.SPRINGBOARD_PLIST][1])
         self.assertEqual(job["EnvironmentVariables"]["DYLD_INSERT_LIBRARIES"], "/" + jailbreak.APPS_LIBRARY)
         out = os.path.join(self.dir, "out.tar")

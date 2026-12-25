@@ -29,6 +29,10 @@ REPO = "http://apt.saurik.com/"
 # backboardd, which has a debugging switch of Apple's: with it every app is given the library "guard malloc", which
 # iOS 6 does not contain. Ours is there instead.
 APPS_LIBRARY = "usr/lib/libgmalloc.dylib"
+# Services get it from launchd, which reads this file when it starts. The library itself leaves those alone that no tweak
+# asks for. Example: WinterBoard has to be in lsd, which draws the icons.
+LAUNCHD_CONF = "private/etc/launchd.conf"
+LAUNCHD_CONF_TEXT = f"setenv DYLD_INSERT_LIBRARIES /{APPS_LIBRARY}\n".encode()
 APPS_SWITCH = "BKGuardMallocAlways"
 BACKBOARDD_PREFS = "private/var/mobile/Library/Preferences/com.apple.backboardd.plist"
 DPKG = "private/var/lib/dpkg"
@@ -290,6 +294,7 @@ def build(debs: list[str], rootfs: str, helpers: str, tool: str, protect: list[s
     with tempfile.TemporaryDirectory() as tmp:
         for rel in ios6._add_tweakfix(tmp, helpers):
             tree.add(rel, _file(os.path.join(tmp, rel)), os.stat(os.path.join(tmp, rel)).st_mode & 0o7777)
+    tree.add(LAUNCHD_CONF, LAUNCHD_CONF_TEXT)
     tree.add(ios6.SPRINGBOARD_PLIST, springboard_job(ios6._read(rootfs, ios6.SPRINGBOARD_PLIST)))
     protected |= set(diverted) | (set(tree.files) - packaged)
     tree.add(f"{DPKG}/diversions", diversions(protected))
@@ -319,6 +324,7 @@ def install(live: ios6.Live, tree: Tree) -> None:
         live.run("cd / && tar xpf - --no-overwrite-dir", _file(f.name))
     live.run(f"mv {STATE}/fresh {STATE}/new")
     _settings(live, True)
+    live.run(f"launchctl setenv DYLD_INSERT_LIBRARIES /{APPS_LIBRARY}; killall -9 lsd; true")
     live.run(f"launchctl load /{ios6.TWEAKFIX_JOB} /Library/LaunchDaemons/com.saurik.Cydia.Startup.plist")
     live.flush()
     _restart_ui(live)
@@ -374,6 +380,8 @@ def offline(tree: Tree, system: list[flash.Item], data: list[flash.Item], folder
 
 def remove(live: ios6.Live) -> None:
     """Put everything back as `install` found it; packages added since are removed through dpkg first."""
+    # First of all: a program cannot start with a library that is gone.
+    live.run("launchctl unsetenv DYLD_INSERT_LIBRARIES; killall -9 lsd; true")
     ours = " ".join(shlex.quote(os.path.basename(rel).split("_")[0]) for _, rel in packages())
     live.run(f"[ -e {STATE}/new ]")
     live.run(f'cd / && for l in /{DPKG}/info/*.list; do p=${{l##*/}}; p=${{p%.list}}; case " {ours} " in *" $p "*) ;; '
