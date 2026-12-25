@@ -658,7 +658,7 @@ class Live:
     def __enter__(self):
         if self._runner == self._ssh:
             if not os.path.isfile(self.key):
-                raise N0irError(f"no SSH key at {self.key} (see docs/installing.md, SSH)")
+                raise N0irError(f"no SSH key at {self.key} (see docs/install.md, SSH)")
             self._tunnel = subprocess.Popen(
                 [toolchain.find("iproxy"), str(self.port), "22"],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

@@ -1,0 +1,118 @@
+# System
+
+iOS 6.1.4 (10B350) for the iPhone5,1, the last armv7s build with a 640x1136 screen. `n0ir/data/ios6_10B350.json` lists every edited
+byte, `n0ir/ios6.py` everything that is added, replaced or left out. File offsets below are for `dyld_shared_cache_armv7s`.
+
+## 16 KB pages
+
+**Shared cache.** The third mapping, `__LINKEDIT`, starts on a 4 KB boundary. It is moved up to the next 16 KB boundary, and the
+writable mapping before it grows to fill the gap. Moving it down instead makes live data read-only.
+
+**dyld.** Three edits (0xcb76, 0xcc8a, 0xdbc4) keep write access on segments that share a 16 KB page with another one.
+
+**Plug-ins.** 107 libraries outside the cache have `__LINKEDIT` below 0x4000. Loading one ends in SIGBUS, which shows up far away:
+SpringBoard froze because it waited for configd, which waited for mDNSResponder, which died on `WiFiD2DPlugin`. `realign_linkedit_16k`
+moves the segment. The list is `n0ir/data/ios6_realign16k.txt`.
+
+## This iPod is not in iOS 6's lists
+
+iOS 6 knows no `N102AP`. Several parts look the model up, some by its first letters only.
+
+| Part | Without a fix | Fix |
+|---|---|---|
+| SpringBoard | exits: "Couldn't determine configuration for N102AP" | `N102AP.plist`, from the iPhone 5's without the phone features |
+| USB | the Mac never sees the iPod | `stdMuxPTPEthValIDA` in `USBDeviceConfiguration.plist`, a copy of `standardMuxOnly` |
+| `VirtualAudio.plugin` | speaker only | entry `N78` (iPod touch 5G) becomes `N10` |
+| CoreMotion | no gyroscope or device motion | same |
+| CoreLocation, `locationd` | no position and no error | same, in both |
+| Touch | wrong calibration | `N102.mtprops` from iOS 10, with `DisablePowerForUILock` |
+
+The result matches the iPod touch 5G's own capability file except for `gas-gauge-battery`, kept for the battery percentage.
+
+`PLIsSpringboard()` goes by the process name. Do not rename the SpringBoard binary: the camera then aborts it.
+
+## Firmware for the chips
+
+- **Wi-Fi:** BCM4345 B1, module CORO, vendor u. iOS 6's loader speaks an older protocol; `n0ir_wifiloader` sends iOS 10's
+  `C-4345__s-B1` files.
+- **Bluetooth:** iOS 6's BlueTool runs scripts named after the product ID in the device tree, and has none for this iPod. The firmware is
+  cut out of iOS 10's BlueTool ("BCM4345B0 Bacchus USI", 0x39af64, 88139 bytes). An iPod with a Murata or TDK module would need that
+  maker's firmware (`BT_MODULE`).
+- **Motion:** the M8 starts empty. Its driver names the file it wants in `AppleOscarFirmware`, and `n0ir_oscar` sends it.
+
+## Camera
+
+`n0ir_h6isp.c` is Skeuse's plug-in for `AppleH6CamIn`, changed for this iPod: firmware `adc-athena`, rear sensor IMX229 (0x229, module
+0x11, calibration 8521), front IMX190 (0x190, module 0x17, calibration 1421). It tells iOS 6 that they are the iPhone 5's sensors.
+
+- After `StopCamera`, send `0x0104 ReturnAllUnusedBuffers` and wait for every buffer. Otherwise the next session writes a large picture
+  into a small buffer, and the kernel panics.
+- LED: `0x0603 {channel, level 1..6}` on, `0x0602 {channel}` off.
+- iOS 6 decides about automatic flash from each frame's `SNR`: it fires at 15 dB or less, and a missing value counts as 0. The plug-in
+  derives one from the brightness.
+- Converting NV12 to BGRA one pixel at a time limited video to 17 fps. With NEON it takes 4 ms a frame.
+
+**Torch without a camera.** iOS 6 first caps the light by `OSThermalNotificationCurrentLevel()`, which is -1 until something fills the
+thermal table, and the light silently stays off. `n0ir_thermal` fills it. The states 1 to 9 of that table are limits, not levels:
+set to 0, they bring up the temperature warning. The LED also needs the sensor powered (`ISP_EnableSensorPower(channel, 1, 1)`).
+
+## Video
+
+iOS 6's H.264 plug-ins need the iPhone 5's video hardware. Both are replaced behind the same interface.
+
+| | Speed on the iPod, 720p |
+|---|---|
+| x264 (ultrafast, baseline, two threads) | 9 ms a frame while the camera runs |
+| FFmpeg's decoder | 1.7 ms a frame |
+
+VideoToolbox rejects every property that is missing from `CopySupportedPropertyDictionary` (-12900), the bitrate included.
+
+## CPU speed
+
+Above 25 fps on screen, `AppleT7000CLPC` stops following the CPU load. It goes by the frame rate and by hints that only newer programs
+give, so iOS 6 stays slow exactly while something moves. Encoding one video frame:
+
+| | |
+|---|---|
+| stock | 49 ms |
+| `UIRunningThresholdFPS` at 1000 | 16 ms |
+| `QoSWeightTier0` raised | 49 ms |
+
+`n0ir_clpc` sets the first at every start. Measuring over SSH misses the effect, because the screen is still.
+
+## Passcode
+
+The keystore always answers "no passcode". Every program reads the state from `MKBGetDeviceLockState`, so five functions of MobileKeyBag
+are replaced in the shared cache (0x554b2dc, 0x554b34c, 0x554df90) and call `n0ir_passcode.dylib`. It asks `n0ir_passcoded`, which keeps a
+salted PBKDF2 hash in `/private/var/db/n0ir_passcode`. Nothing is encrypted with it. If the library cannot load, the answer is
+"no passcode", so the iPod can never lock itself for good.
+
+## Smaller edits
+
+- **Black screen, a matter of timing.** SpringBoard asks misd, misd resolves `localhost` through mDNSResponder, that waits for wifid,
+  and wifid asks misd. The name comes from the FTP proxy's launchd job, which now says `127.0.0.1`.
+- **Weather** has the entitlement `container-required`. iOS 10 asks a service iOS 6 does not have and kills the app. The entitlement is
+  renamed and its hash in the signature corrected. WebViewService has it too and is left alone, because it shows web pages.
+- **lockbot** uses `setreuid(501, 0)` instead of `(501, 501)`. Without that, only the first few connections from a Mac work.
+- **ReportCrash:** the two calls to `stack_snapshot` report failure instead of ending it.
+- **lockdownd** reports the iPod as activated (0x1aeae).
+- **SpringBoard's** `ThrottleInterval` is 1 instead of 5. Something starts it before backboardd is ready, backboardd stops it, and
+  launchd made it wait 5 s.
+- **Left out:** `cc_fips_test`, which fails and stops the boot; `ubd`, which spins without a network; `itdbprep`, `lskdrl` and `nfsconf`,
+  which only fail; `obliteration`, which would reformat the data volume; and both software update services.
+
+## Location
+
+`gs-loc.apple.com` still answers, but wants TLS 1.2 with ECDHE, which iOS 6 does not have. A tweak such as TLS Fix adds it. With that,
+Wi-Fi positioning found the iPod to within 65 m.
+
+## Storage
+
+iOS 6 needs two HFS+ partitions in place of iOS 12's single APFS container. Entry 0 (`disk0s1`) is the data volume, and entry 1
+(`disk0s2`) is the 3 GB system volume, which comes first on the storage. The backup table is written before the main one.
+
+## Known problems
+
+- Seen once each and not explained: a crash in Settings > Keyboard, one in mediaserverd's sound player, one in Photos, one in `kbd`.
+- One night with the screen off and Wi-Fi on used 32 of 1073 mAh in 7.5 hours. Battery life in use has not been measured properly.
+- HTTPS sites that want ciphers iOS 6 lacks do not open, even with current certificates.

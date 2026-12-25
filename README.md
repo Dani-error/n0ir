@@ -1,114 +1,82 @@
 # n0ir
 
-**Genuine iOS 6 on the iPod touch 6G.**
+iOS 6 on the iPod touch 6G.
 
-Not a theme: Apple's own iOS 6.1.4 system, running on the iPod touch 6G (`iPod7,1`, A8), a device
-Apple never made it for. n0ir installs it with one command and starts it with another.
+<img src="docs/install-screen.png" width="220" align="right" alt="The n0ir install screen on the iPod">
 
-```
-          ▄▄▄▄▄    ▄▄▄▄▄
-         ████████████████
-         ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒
-    ▄▄  ▄▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▄  ▄▄
-     ▀▀████████████████████▀▀
+Apple shipped this iPod (`iPod7,1`, A8) with iOS 8.4. n0ir puts iOS 6.1.4 on it: Apple's own system from the iPhone 5
+firmware, running on the iPod's iOS 10.2.1 kernel, which is patched in memory at every start.
 
-             ▄█████▄  ██
-   ▄▄▄▄▄▄    ██  ▄██  ▄▄  ▄▄ ▄▄
-   ██▀▀▀██   ██▄█▀██  ██  ███▀▀
-   ██   ██   ██▀  ██  ██  ██
-   ██   ██   ▀█████▀  ██  ██
-```
+It is **tethered**. Whenever the iPod has been off, it needs a Mac to start again.
 
 ## Install
 
-You need a Mac with Xcode, an iPod touch 6G on any iOS version, and a USB-A cable (a USB-C hub or
-adapter is fine).
+You need a Mac with Xcode and Python 3.9 or later, an iPod touch 6G on any iOS version, and a USB-A cable. A USB-C hub is fine.
 
 ```bash
+python3 -m venv .venv && source .venv/bin/activate
 pip install -e .
-n0ir doctor       # says what is still missing on this Mac
+n0ir doctor      # lists the tools that are still missing
 n0ir install
 ```
 
-`n0ir install` finds or downloads the firmware, builds everything, and then guides you into DFU
-mode. The iPod shows its progress in its own colour. **It erases the iPod**, and asks before it does.
+**This erases the iPod.** n0ir asks before it does. Installing takes two trips through DFU mode, and n0ir shows which buttons to hold.
 
-> **Status:** the installer has set up one real iPod, with and without the jailbreak. It already had iOS 6-style partitions. Converting
-> an iPod that still runs iOS 12 has only been tested against a simulated one.
-
-## Start it
-
-iOS 6 on this iPod is *tethered*: every time the iPod was off, it needs the Mac to start.
+To start iOS 6 later, enter DFU mode and run:
 
 ```bash
-n0ir boot         # with the iPod in DFU mode
+n0ir boot
 ```
 
-Run `n0ir` alone for a menu. The full walkthrough, including the way back to iOS 12, is in
-[docs/installing.md](docs/installing.md).
+`n0ir` without a command opens a menu. The details, and the way back to iOS 12, are in [docs/install.md](docs/install.md).
 
 ## What works
 
-| Works | Notes |
-|---|---|
-| Screen, touch, buttons, rotation | drawn by the A8's GPU |
-| Wi-Fi | saving passwords is a choice, see below |
-| Bluetooth, sound, microphone, headphones | tested with AirPods Max |
-| Both cameras, flash | |
-| Video | recorded in 720p at 30 fps, plays back |
+- GPU-drawn interface, touch, buttons, rotation, boot logo
+- Wi-Fi, Bluetooth, speaker, microphone, headphones
+- Both cameras, flash, torch, video recording (720p, 30 fps) and playback
+- Passcode lock, Setup
+- Location, with a tweak that adds newer encryption, such as TLS Fix
+- Cydia and tweaks, if you want them ([jailbreak](docs/install.md#jailbreak))
 
-| Does not | Why |
-|---|---|
-| Starting without a computer | checkm8 has to run at every start |
-| Hotspot login pages opening by themselves | turned off |
-| HDR photos and video stabilisation | not in the camera plug-in |
+What does not:
 
-The passcode is a screen lock only: it does not encrypt the iPod. `n0ir clear-passcode` removes a forgotten one.
-Erasing from iOS 6 (Reset > Erase All Content, or Erase Data after ten wrong codes) is switched off, because it would also delete parts n0ir needs; `n0ir install` starts fresh.
-Location, calls over FaceTime, iMessage and the App Store are untested. Some Apple services no
-longer answer iOS 6 at all; n0ir leaves the system as Apple shipped it and does not imitate them.
+- **Starting without a Mac.**
+- **HDR photos and video stabilisation.** The camera plug-in does not have them.
+- **Wi-Fi login pages** do not open by themselves.
+- **Erase All Content and Software Update** are switched off. The first would delete files n0ir needs, the second would download iOS 12.
+- **Apple services that no longer answer iOS 6.** n0ir does not imitate them.
 
-Software Update is switched off: iOS 6 would otherwise download iOS 12 by itself and offer to install it over the top.
+FaceTime, iMessage and signing in with an Apple ID have not been tried.
 
-## Jailbreak (optional)
+All testing was done on one iPod, and it already had an iOS 6 partition layout. Repartitioning an iPod that still runs iOS 12 has
+only been tested against a simulated one.
 
-`n0ir install` asks whether to add Cydia, tweaks and current root certificates. The default is no, and then iOS 6 stays as Apple made
-it. `n0ir jailbreak` adds it later and erases nothing. Old tweaks are converted for this iPod when they are installed. If one breaks
-the home screen, start with `n0ir boot --no-tweaks` and remove it in Cydia. More in [docs/installing.md](docs/installing.md#jailbreak).
+## Security
 
-**Saved passwords are less protected than on a stock iPod.** iOS 6 cannot use this iPod's hardware
-keys, so it can use a random key that is stored on the iPod. n0ir asks before turning this on;
-without it, only open Wi-Fi networks work.
+This is an old system with its protections reduced. Do not keep anything important on it.
 
-## How it works
+- Code signing is not enforced, and nothing on the iPod is encrypted.
+- The passcode is only a screen lock.
+- Saved passwords are optional. Their key is a file on the iPod.
 
-An iPod touch 6G cannot run iOS 6's kernel, but its processor still runs iOS 6's 32-bit apps. n0ir
-boots Apple's iOS 10.2.1 kernel for this iPod, patched in memory to host the iOS 6 system, the
-method [Skeuse](https://github.com/KiwiOnGit/Skeuse) proved on the iPhone SE. checkm8, a flaw in the
-iPod's read-only boot code, is what allows a patched kernel to start.
+## Documentation
 
-- [docs/how-it-works.md](docs/how-it-works.md): the problems and what solves each of them
-- [docs/architecture.md](docs/architecture.md): the code
-- [docs/kernel-patches.md](docs/kernel-patches.md): the kernel patches
-- [docs/debugging.md](docs/debugging.md): changing a running iOS 6, logs and tools
-- [docs/journal.md](docs/journal.md): how it was worked out, dead ends included
-
-## Tests
-
-```bash
-python -m unittest
-```
-
-They need neither Apple files nor a device.
+- [Installing and using it](docs/install.md)
+- [Working on n0ir](docs/development.md)
+- Research notes: [kernel](docs/research/kernel.md), [system](docs/research/system.md), [GPU](docs/research/gpu.md),
+  [jailbreak](docs/research/jailbreak.md)
 
 ## Credits
 
-checkm8 (axi0mX), [gaster](https://github.com/0x7ff/gaster) (0x7ff),
-[Skeuse](https://github.com/KiwiOnGit/Skeuse) (KiwiOnGit) for the method and many of the patches,
-[Legacy iOS Kit](https://github.com/LukeZGD/Legacy-iOS-Kit) for the boot ticket,
-[PongoOS](https://github.com/checkra1n/PongoOS), whose look the install screen borrows from, x264 and FFmpeg.
+- [Skeuse](https://github.com/KiwiOnGit/Skeuse) by KiwiOnGit did this first, on the iPhone SE. The method, most kernel patches, and
+  the base of the GPU, camera, Wi-Fi and video code come from there.
+- checkm8 by axi0mX, and [gaster](https://github.com/0x7ff/gaster) by 0x7ff
+- [Legacy iOS Kit](https://github.com/LukeZGD/Legacy-iOS-Kit) by LukeZGD, for the boot ticket
+- [PongoOS](https://github.com/checkra1n/PongoOS), for the look of the install screen
+- x264 and FFmpeg, for video
 
 ## License
 
-GPL-2.0-or-later, see [LICENSE](LICENSE). n0ir contains no Apple code and is not affiliated with
-Apple. Use it on your own iPod and at your own risk.
+GPL-2.0-or-later, see [LICENSE](LICENSE). n0ir contains no Apple code; it downloads Apple's firmware from Apple. It is not affiliated
+with Apple. Use it at your own risk.

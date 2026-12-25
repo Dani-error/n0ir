@@ -1,0 +1,79 @@
+# Working on n0ir
+
+## Layout
+
+| | |
+|---|---|
+| `n0ir/` | the command-line tool, in Python |
+| `n0ir/kernel/` | finds and patches the places in the kernel |
+| `n0ir/data/` | edits to iOS 6's files, and the jailbreak's package list |
+| `tools/` | C code that runs on the iPod, and its build scripts ([list](../tools/README.md)) |
+| `tests/` | need neither Apple's files nor an iPod |
+| `work/` | everything downloaded or built; not in git |
+
+`n0ir install` is `prepare()` and `install()` in `n0ir/install.py`.
+
+`prepare()` runs on the Mac only. It fills `work/`:
+
+| Folder | Made by | Contents |
+|---|---|---|
+| `ios6_helpers` | `tools/build.sh`, `tools/media/` | our programs and plug-ins |
+| `ios6_gpu` | `tools/gpu/` | iOS 10's OpenGL ES, changed to load in iOS 6 |
+| `ios6_adapted` | `ios6.py` | every file that differs from stock iOS 6 |
+| `boot`, `installer` | `images.py`, `kernel/` | the two patched boot chains |
+| `jailbreak/debs` | `jailbreak.py` | Cydia's packages |
+
+`prepared.json` holds a fingerprint of each step's inputs, so only what changed is built again. You can delete anything in `work/`
+except `ssh/` (the login key of an installed iPod) and your own files; `n0ir prepare` makes it again.
+
+`install()` boots Apple's 10.2.1 restore ramdisk with our program in place of `restored_external`. That program draws the screen and
+carries out simple requests over USB: read and write blocks, mount, unpack a tar. The Mac makes all decisions. The requests are listed
+at the top of `tools/installer/installer.c`.
+
+## Rules
+
+- No Apple code in the repository. Edits are stored as an offset, the new bytes and a hash of the old ones.
+- Never write over bytes that are not the expected ones. A kernel patch finds its place by the surrounding instructions and checks
+  every word it replaces.
+- Stock iOS 6 has no shell, so everything installed has to be a program.
+- Say what was tested on an iPod and what was not. See [AI_POLICY.md](../AI_POLICY.md) for AI-assisted work.
+
+## Tests
+
+```bash
+python -m unittest
+```
+
+`tests/test_install.py` runs a whole install against a simulated iPod.
+
+## Changing a running iOS 6
+
+This needs an iPod installed with `--ssh`.
+
+```bash
+n0ir prepare            # rebuild after a change
+n0ir ios6 check         # compare the iPod with work/; read-only
+n0ir ios6 update        # install what differs
+n0ir ios6 debug         # log backboardd and SpringBoard from the next start; --off stops it
+n0ir ssh -c "dmesg"
+```
+
+A changed shared cache or kernel needs a new start through DFU mode.
+
+When you copy files by hand:
+
+- Write to a new file and rename it. iOS remembers code signatures per file.
+- Run `/var/root/n0ir_poke -s` afterwards. Entering DFU mode right after a plain copy has lost changes.
+- Do not delete `/var/Keychains/n0ir_keywrap.key`; saved passwords are gone without it.
+- Do not use key `0x7d2` of the AES driver. It hangs the iPod.
+
+Logs are in `/var/mobile/Library/Logs`:
+
+| File | |
+|---|---|
+| `bb.log` | first line: GPU or software drawing |
+| `ui_gltest` | output of the GPU test |
+| `sb.log`, `sb.crash` | SpringBoard, with `n0ir ios6 debug` |
+| `h6isp.log`, `h264enc.log`, `h264dec.log` | camera and video |
+
+`idevicesyslog` on the Mac shows the system log.

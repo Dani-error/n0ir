@@ -408,7 +408,7 @@ def jailbreak(live: ios6.Live | None, *, add: bool = True) -> None:
     """
     if not add:
         if live is None:
-            raise N0irError("removing the jailbreak needs iOS 6 running, with SSH on it (docs/installing.md); "
+            raise N0irError("removing the jailbreak needs iOS 6 running, with SSH on it (docs/install.md); "
                             "without SSH, `n0ir install --no-jailbreak` starts fresh and erases the iPod")
         console.step("Removing the jailbreak")
         jb.remove(live)
