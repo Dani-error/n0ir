@@ -1263,4 +1263,4 @@ recorder that logged CPU load, CPU speed and the time to create and delete one f
 `--no-tweaks` works on the iPod (user-confirmed), but the icons kept WinterBoard's theme: `lsd` draws them once and iOS keeps them in
 `Library/Caches/com.apple.IconsCache`. `n0ir_tweaks` now notes in `Caches/com.n0ir.tweaks` whether the last start had tweaks. The first of
 `lsd` and SpringBoard to start with another setting throws the drawn icons away. Removing the jailbreak does the same.
-Checked with tweaks off: 23 of 26 cached files were drawn anew. The way back, a normal start after it, is not checked yet.
+Checked with tweaks off: 23 of 26 cached files were drawn anew. The next normal start drew the same 23 anew, with the theme on.
