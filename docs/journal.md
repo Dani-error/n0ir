@@ -1251,7 +1251,7 @@ recorder that logged CPU load, CPU speed and the time to create and delete one f
   kernel instead of about 30 s.
 - **The rest of the black screen:** a service asks for SpringBoard while `n0ir_ui` still tests the GPU, so launchd starts it too early.
   `backboardd` stops it ("Found running system app") and may start it only 5.5 s later: `ThrottleInterval` 5 in its job. Now 1.
-  Not yet measured in a start.
+  Measured: the gap is 1 s, and SpringBoard is up for good 11 s after the kernel (17 s before this, about 30 s before both).
 - Not the cause: HFS also trims all free space at every mount while it holds the bitmap lock. A kernel patch that skips that
   changed nothing and was taken out again.
 - `n0ir_tweaks` also remembers which bundles are loaded. Substrate asks for every one a filter names, and CoreFoundation looks
