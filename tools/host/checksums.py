@@ -32,6 +32,8 @@ def content(source) -> str:
         return "-> " + os.readlink(source)
     if stat.S_ISDIR(st.st_mode):
         return "folder"
+    if not st.st_size:              # root can open /.file, others cannot
+        return "empty"
     return sources.sha256(source) if os.access(source, os.R_OK) else f"unreadable, {st.st_size} bytes"
 
 
