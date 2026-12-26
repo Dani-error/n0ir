@@ -100,7 +100,7 @@ nothing about an iPhone6,2.
 | `IPHONE_ONLY` and `ipod_capabilities` in `ios6.py` | iPod profile. The 5s keeps the iPhone's capabilities: done |
 | `ALL_PATCHES` in `kernel/patches.py` | a list per kernel in `kernel/known.py`: done |
 | `work/` | `work/<product type>/` for built files. Firmware stays shared, and an existing iPod `work/` keeps working |
-| `ipod_tools.tar.xz` | shared programs once, plus one folder per device |
+| `ios6_helpers` | shared programs once, plus one folder per device |
 | `gpt`, `hfs`, `agent`, `usbmux`, `dfu`, `checkm8`, `sign`, `jailbreak` | stay; only texts and checks change |
 
 ## Steps
@@ -113,6 +113,7 @@ Everything about the iPod is in `n0ir/devices/ipod7_1.py`, and its hardware is a
 command needs stops it, a kernel of another device is refused, and two parts cannot write the same file.
 
 `tools/python/checksums.py` printed the same total before and after, on a Mac and with `N0IR_PORTABLE=1`, which builds the way Linux does.
+After merging main on 2026-12-26 both branches made the same 54,710 entries and boot images.
 Not checked: a build on a real Linux computer, and a start of the iPod with this version.
 
 Left for the first new device, because only a second one shows what is right:
@@ -120,7 +121,7 @@ Left for the first new device, because only a second one shows what is right:
 - `ios6_10B350.json`: the 6 edits for the iPod's model have `"only": "iPod7,1"`. The others still have to be split into those for every
   device and those for 16 KB pages. Until then `load_edits` gives them to every device.
 - choosing the device (`DEVICE` in `install.py` is the iPod), its own boot-args, and `work/<product type>/`
-- `ipod_tools.tar.xz`: programs per device
+- building the iPod programs per device
 
 ### 2. Make the kernel patches strict: done
 
