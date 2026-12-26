@@ -55,6 +55,9 @@ With `n0ir ios6 debug`, the compiler logs to `/var/log/agx_compilerd.log`.
 iOS 6's QuartzCore describes them with `GL_APPLE_row_bytes`, which iOS 10's engine rejects. They come out sheared: 400 of 472 test
 pixels were wrong. `n0ir_gl_rowbytes.c` wraps the upload calls. It also converts xRGB1555.
 
+CoreVideo asks for the row width before it changes it, and puts it back afterwards. iOS 10's engine does not answer, so the next upload read
+with whatever was on the stack as its width, and My Talking Tom crashed. The wrapper answers that question (`glGetIntegerv`), too.
+
 ## GPU or software
 
 launchd starts `n0ir_ui` in place of backboardd. It runs `n0ir_gltest` and then becomes backboardd, with the new OpenGL ES only if the test

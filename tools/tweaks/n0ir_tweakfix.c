@@ -15,6 +15,11 @@
  * A program with a 32-bit and an arm64 part is killed: the kernel picks arm64, and iOS 6 has nothing to load it with.
  * The arm64 part is relabelled as an unknown processor, which the kernel skips.
  *
+ * A program without any signature is killed (a library is not). It gets one, as `ldid -S` would make it.
+ *
+ * Libraries made for iOS 7 and later may keep their Objective-C lists in __DATA_CONST. iOS 6 looks only in __DATA, so none of
+ * their classes and selectors exist and the first message they send is an exception. That segment is renamed to __DATA, too.
+ *
  * Without arguments: the folders packages put libraries in, and every file dpkg has listed. --watch: convert, then stay and convert again after every
  * change, once nothing has changed for two seconds. (launchd's WatchPaths never fires on this kernel.)
  * --keep-socket: launchctl reads /etc/launchd.conf first and empties /tmp afterwards. The setenv in ours makes launchd
@@ -50,6 +55,7 @@ static const char *folders[] = { "/Library/MobileSubstrate/DynamicLibraries", "/
 static u32 le(const u8 *p) { return p[0] | p[1] << 8 | p[2] << 16 | (u32)p[3] << 24; }
 static u32 be(const u8 *p) { return p[3] | p[2] << 8 | p[1] << 16 | (u32)p[0] << 24; }
 static void put(u8 *p, u32 v) { p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24; }
+static void put_be(u8 *p, u32 v) { p[0] = v >> 24; p[1] = v >> 16; p[2] = v >> 8; p[3] = v; }
 static int inside(u32 off, u32 len, u32 size) { return off <= size && len <= size - off; }
 static int failed;
 
@@ -87,12 +93,26 @@ static int swap(u8 *s, u32 from, u32 len, const void *was, const void *now, u32 
     return hits || done != 1 ? -1 : 0;
 }
 
+/* Does this segment command have Objective-C sections? */
+static int objc(const u8 *seg, u32 len) {
+    u32 n = le(seg + 48);
+    if (n > (len - 56) / 68) return 0;
+    for (u32 i = 0; i < n; i++) if (!strncmp((char *)seg + 56 + 68 * i, "__objc_", 7)) return 1;
+    return 0;
+}
+
+static void rename_segment(u8 *seg) {
+    static const char name[16] = "__DATA";
+    memcpy(seg + 8, name, 16);
+    for (u32 i = 0; i < le(seg + 48); i++) memcpy(seg + 56 + 68 * i + 16, name, 16);
+}
+
 enum { OTHER, LOADER, SUBSTRATE };                                          /* which files get more than the usual */
 
 /* One 32-bit little-endian Mach-O. Returns the number of changes, or -1 when it is not intact. */
 static int thin(u8 *s, u32 size, int which) {
     if (size < 28 || le(s) != 0xfeedface) return 0;                        /* 64-bit code never runs in iOS 6 */
-    u32 type = le(s + 12), n = le(s + 16), off = 28, sig = 0, sigsize = 0, link = 0, code = 0, codesize = 0;
+    u32 type = le(s + 12), n = le(s + 16), off = 28, sig = 0, sigsize = 0, link = 0, constant = 0, code = 0, codesize = 0;
     if (type != 6 && type != 8) return 0;                                   /* only dylibs and bundles */
     if (le(s + 20) > size - 28) return -1;
     for (; n; n--) {
@@ -102,6 +122,7 @@ static int thin(u8 *s, u32 size, int which) {
         if (cmd == 1) {
             if (len < 56 || !inside(le(s + off + 32), le(s + off + 36), size)) return -1;     /* still being copied */
             if (!strncmp((char *)s + off + 8, "__LINKEDIT", 16)) link = off;
+            if (!strncmp((char *)s + off + 8, "__DATA_CONST", 16) && objc(s + off, len)) constant = off;
             if (!strncmp((char *)s + off + 8, "__TEXT", 16)) { code = le(s + off + 32); codesize = le(s + off + 36); }
         } else if (cmd == 0x1d) {
             if (len < 16) return -1;
@@ -110,8 +131,12 @@ static int thin(u8 *s, u32 size, int which) {
         }
         off += len;
     }
-    struct { u32 at, len; } change[4];
+    struct { u32 at, len; } change[6];
     int changes = 0;
+    if (constant) {
+        rename_segment(s + constant);
+        change[changes].at = constant; change[changes++].len = le(s + constant + 4);
+    }
     if (link && (le(s + link + 24) & (PAGE - 1))) {
         u32 va = le(s + link + 24);
         if (va > 0xffffc000u) return -1;
@@ -174,6 +199,83 @@ static int thin(u8 *s, u32 size, int which) {
     return redone ? changes : -1;
 }
 
+/* A copy of a 32-bit program with a signature. NULL: it has one, is something else or has no room for it. */
+static u8 *sign(const u8 *s, u32 size, const char *name, u32 *newsize) {
+    if (size < 28 || le(s) != 0xfeedface) return NULL;
+    u32 n = le(s + 16), off = 28, link = 0, first = size;
+    if (le(s + 12) != 2 || le(s + 20) > size - 28) return NULL;
+    for (; n; n--) {
+        if (!inside(off, 8, size)) return NULL;
+        u32 cmd = le(s + off), len = le(s + off + 4);
+        if (len < 8 || (len & 3) || !inside(off, len, size) || cmd == 0x1d) return NULL;
+        if (cmd == 1) {
+            if (len < 56 || !inside(le(s + off + 32), le(s + off + 36), size)) return NULL;
+            if (!strncmp((char *)s + off + 8, "__LINKEDIT", 16)) link = off;
+            else if (link) return NULL;                                     /* it has to be the last one */
+            if (le(s + off + 48) > (len - 56) / 68) return NULL;
+            for (u32 i = 0; i < le(s + off + 48); i++) {                    /* where the contents start */
+                const u8 *sect = s + off + 56 + 68 * i;
+                if (le(sect + 36) && le(sect + 40) && le(sect + 40) < first) first = le(sect + 40);
+            }
+        }
+        off += len;
+    }
+    if (!link || off != 28 + le(s + 20) || off + 16 > first) return NULL;
+    for (u32 i = 0; i < 16; i++) if (s[off + i]) return NULL;
+
+    u32 at = (size + 15) & ~15u, ident = (u32)strlen(name) + 1, pages = (at + 0xfff) >> 12;
+    u32 hashes = 44 + ident + 2 * 20, dir = hashes + pages * 20, total = 28 + dir + 12, room = (total + 15) & ~15u;
+    u8 *d = calloc(1, at + room);
+    if (!d) return NULL;
+    memcpy(d, s, size);
+    put(d + 16, le(d + 16) + 1); put(d + 20, le(d + 20) + 16);
+    put(d + off, 0x1d); put(d + off + 4, 16); put(d + off + 8, at); put(d + off + 12, room);
+    u32 linked = at + room - le(d + link + 32);
+    put(d + link + 36, linked);
+    if (le(d + link + 28) < linked) put(d + link + 28, (linked + PAGE - 1) & ~(PAGE - 1));
+
+    u8 *b = d + at, *cd = b + 28, *req = cd + dir;
+    const u32 super[] = { 0xfade0cc0, total, 2, 0, 28, 2, 28 + dir }, none[] = { 0xfade0c01, 12, 0 };
+    const u32 head[] = { 0xfade0c02, dir, 0x20001, 2, hashes, 44, 2, pages, at, 0x1401000c, 0 };     /* SHA-1, 4 KB pages, ad hoc */
+    for (u32 i = 0; i < 7; i++) put_be(b + 4 * i, super[i]);
+    for (u32 i = 0; i < 11; i++) put_be(cd + 4 * i, head[i]);
+    for (u32 i = 0; i < 3; i++) put_be(req + 4 * i, none[i]);
+    memcpy(cd + 44, name, ident);
+    CC_SHA1(req, 12, cd + hashes - 40);
+    for (u32 i = 0; i < pages; i++) CC_SHA1(d + (i << 12), i == pages - 1 ? at - (i << 12) : 0x1000, cd + hashes + 20 * i);
+    *newsize = at + room;
+    return d;
+}
+
+/* The same for a file that may be universal. */
+static u8 *sign_file(const u8 *d, u32 size, const char *name, u32 *newsize) {
+    if (size < 8 || be(d) != 0xcafebabe) return sign(d, size, name, newsize);
+    u32 n = be(d + 4), end = 0, any = 0, len[16];
+    u8 *part[16] = { 0 }, *out = NULL;
+    if (!n || n > 16 || !inside(8, n * 20, size)) return NULL;
+    for (u32 i = 0; i < n; i++) {
+        u32 from = be(d + 8 + 20 * i + 8);
+        len[i] = be(d + 8 + 20 * i + 12);
+        if (!inside(from, len[i], size)) { any = 0; goto done; }
+        if ((part[i] = sign(d + from, len[i], name, &len[i]))) any = 1;
+        end = ((end ? end : 8 + n * 20) + PAGE - 1) & ~(PAGE - 1);
+        end += len[i];
+    }
+    if (!any || !(out = calloc(1, end))) goto done;
+    memcpy(out, d, 8 + n * 20);
+    end = 8 + n * 20;
+    for (u32 i = 0; i < n; i++) {
+        end = (end + PAGE - 1) & ~(PAGE - 1);
+        memcpy(out + end, part[i] ? part[i] : d + be(d + 8 + 20 * i + 8), len[i]);
+        put_be(out + 8 + 20 * i + 8, end); put_be(out + 8 + 20 * i + 12, len[i]); put_be(out + 8 + 20 * i + 16, 14);
+        end += len[i];
+    }
+    *newsize = end;
+done:
+    for (u32 i = 0; i < n; i++) free(part[i]);
+    return out;
+}
+
 static int image(u8 *d, u32 size, int which) {
     if (size < 8 || be(d) != 0xcafebabe) return thin(d, size, which);
     u32 n = be(d + 4);
@@ -223,6 +325,9 @@ static void file(const char *path, const struct stat *st) {
     if (r == -2) say(path, "unknown Substrate version, left alone");
     else if (r < 0) say(path, "damaged or incomplete, left alone");
     if (r < 0) failed = 1;
+    u32 grown = 0;
+    u8 *signd = r < 0 ? NULL : sign_file(d, size, name, &grown);
+    if (signd) { free(d); d = signd; size = grown; r = 1; }
     if (r > 0) {
         snprintf(tmp, sizeof tmp, "%s.%d" SUFFIX, path, getpid());      /* dpkg may be running us, too */
         unlink(tmp);
