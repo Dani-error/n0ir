@@ -35,7 +35,7 @@ def write(root: str, rel: str, data: bytes, mode: int = 0o644) -> None:
 def helper(helpers: str | None, name: str) -> bytes:
     path = os.path.join(helpers or "", name)
     if not os.path.isfile(path):
-        raise N0irError(f"no {path}; run tools/build.sh first")
+        raise N0irError(f"no {path}; run tools/scripts/build_ipod.sh first")
     with open(path, "rb") as f:
         return f.read()
 
@@ -45,9 +45,9 @@ class Build:
     """Where a part reads from and writes to."""
     rootfs: str                     # the mounted stock iOS 6.1.4
     out: str
-    helpers: str | None = None      # our programs for iOS 6, from tools/build.sh
+    helpers: str | None = None      # our programs for iOS 6, from tools/scripts/build_ipod.sh
     ios10: str | None = None        # this device's own iOS 10.2.1, for firmware
-    gpu: str | None = None          # made by tools/gpu/build_overlay.py
+    gpu: str | None = None          # made by tools/python/gpu/build_overlay.py
 
     def stock(self, rel: str) -> bytes:
         return read(self.rootfs, rel)

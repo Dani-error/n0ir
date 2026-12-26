@@ -36,7 +36,7 @@ BLUE = _c("\033[34m")
 CYAN = _c("\033[36m")
 GREY = _c("\033[90m")
 
-# The install screen's logo (tools/installer/screen.h).
+# The install screen's logo (tools/ipod/installer/screen.h).
 LOGO = """\
 .......XXXXX....XXXXX.......
 ......XXXXXXXXXXXXXXXX......

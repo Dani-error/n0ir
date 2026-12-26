@@ -9,7 +9,7 @@
 | `n0ir/devices/` | one profile per device: chip, firmware, keys, and its parts |
 | `n0ir/parts/` | the hardware iOS 6 needs help with: Wi-Fi, camera, GPU and so on |
 | `n0ir/data/` | edits to iOS 6's files, and the jailbreak's package list |
-| `tools/` | C code that runs on the iPod, and its build scripts ([list](../tools/README.md)) |
+| `tools/` | the programs that run on the iPod, and the scripts that build them ([list](../tools/README.md)) |
 | `vendor/` | sources of other projects, as submodules, and the two packages for SSH |
 | `tests/` | need neither Apple's files nor an iPod |
 | `work/` | everything downloaded or built; not in git |
@@ -20,10 +20,10 @@
 
 | Folder | Made by | Contents |
 |---|---|---|
-| `tools` | `tools/host/build.sh` | gaster, img4, iBoot64Patcher and the tweak converter, for the computer |
+| `tools` | `tools/scripts/build_host.sh` | gaster, img4, iBoot64Patcher and the tweak converter, for the computer |
 | `ssh_root` | `jailbreak.py` | OpenSSH and bash, with `--ssh` |
-| `ios6_helpers` | `ipodtools.py` | our programs and plug-ins, built from `tools/` or unpacked |
-| `ios6_gpu` | `tools/gpu/` | iOS 10's OpenGL ES, changed to load in iOS 6 |
+| `ios6_helpers` | `ipodtools.py` | our programs and plug-ins, built from `tools/ipod/` |
+| `ios6_gpu` | `tools/python/gpu/` | iOS 10's OpenGL ES, changed to load in iOS 6 |
 | `ios6_adapted` | `ios6.py`, `parts/` | every file that differs from stock iOS 6 |
 | `boot`, `installer` | `images.py`, `kernel/` | the two patched boot chains |
 | `jailbreak/debs` | `jailbreak.py` | Cydia's packages |
@@ -33,35 +33,43 @@ except `ssh/` (the login key of an installed iPod) and your own files; `n0ir pre
 
 `install()` boots Apple's 10.2.1 restore ramdisk with our program in place of `restored_external`. That program draws the screen and
 carries out simple requests over USB: read and write blocks, mount, unpack a tar. The computer makes all decisions. The requests are listed
-at the top of `tools/installer/installer.c`.
+at the top of `tools/ipod/installer/installer.c`.
 
 ## Programs for the iPod
 
-A Mac with Xcode builds everything in `tools/` from source, and builds it again when you change something. Edit, run `n0ir prepare`, and
-the change is in the next install.
+`n0ir prepare` builds everything in `tools/ipod/` from source, and builds it again when you change something. Edit, run `n0ir prepare`, and
+the change is in the next install. `n0ir tools` builds only these programs, without Apple's firmware.
 
-Linux, and a Mac without Xcode, use the same programs from `n0ir/data/ipod_tools.tar.xz`. After a change in `tools/` or
-`vendor/x264`, make that file again on a Mac and commit it with the change:
+A Mac with Xcode uses that. Linux, and a Mac without Xcode, use ordinary clang; `tools/scripts/lib/toolchain.sh` picks the rest:
 
-```bash
-n0ir tools
-```
+| Xcode | Without it |
+|---|---|
+| iPhone SDK | `tools/sdk`, headers written for n0ir with only what its programs, x264 and FFmpeg use |
+| `ld` | Apple's open-source linker for Linux; `tools/scripts/build_linker.sh` downloads and builds it in `work/ld64/` |
+| `codesign` | `n0ir/sign.py` |
 
-The file holds a fingerprint of the sources. If they do not match, n0ir refuses to use it and `tests/test_portable.py` fails.
+If a program needs another function, add it to `tools/sdk/darwin.h` and to the `.tbd` symbol list it links with. On a Mac,
+`tests/test_sdk.py` compares every struct, constant and type with the real SDK.
+
+Constants there have to be `#define`, as in Apple's headers: FFmpeg checks some with `#if`, which cannot see an `enum`.
+
+A different compiler makes different machine code. The programs built with clang run on the iPod too. Of its
+installer, `n0ir install --test` was tried, not a whole install.
 
 ## macOS and Linux
 
 | On macOS | On Linux |
 |---|---|
 | `hdiutil` mounts Apple's disk images | `hfs.py` copies the files out |
-| Xcode builds the programs for the iPod | they come ready-built |
+| Xcode builds the programs for the iPod | clang builds them, with our own headers |
 | gaster uses IOKit, img4 CommonCrypto | libusb and OpenSSL |
 | the root certificates come from the keychain | from `ca-certificates` |
 
 Both use `sign.py` to sign the GPU libraries and `hfs.py` to put the installer in the ramdisk. `N0IR_PORTABLE=1` takes the Linux way on a
-Mac. Everything it makes should be identical to the normal build.
+Mac, except for the iPod's programs if Xcode is there. Everything but those programs, and the images and files that contain them, should
+be identical to the normal build.
 
-`tools/host/checksums.py list.txt`, after `n0ir prepare --jailbreak`, prints checksums of all of it. To compare a Mac with Linux, run the
+`tools/python/checksums.py list.txt`, after `n0ir prepare --jailbreak`, prints checksums of all of it. To compare a Mac with Linux, run the
 `linux` workflow on GitHub by hand, or put `[full build]` in a commit message. Use the same `--keychain` and `--ssh` choices on both sides.
 
 Linux's usbmuxd hides an iPod that does not say what it is, so the installer answers its question on port 62078.

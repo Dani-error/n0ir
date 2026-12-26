@@ -17,8 +17,8 @@ CAMERA_DIR = "System/Library/MediaCapture/H6ISP"
 MEDIATOOLBOX = "System/Library/Frameworks/MediaToolbox.framework"
 CAMERA_PLISTS = ("AVCaptureSession.plist", "CameraRollValidator.plist", "CameraSetup.plist",
                  "MediaValidator.plist", "PassthroughTrimValidator.plist")
-VIDEO_PLUGINS = (("System/Library/VideoEncoders/H264H2.videoencoder", "record", "tools/media/build_encoder.sh"),
-                 ("System/Library/VideoDecoders/H264H2.videodecoder", "play", "tools/media/build_decoder.sh"))
+VIDEO_PLUGINS = (("System/Library/VideoEncoders/H264H2.videoencoder", "record", "tools/scripts/build_video_encoder.sh"),
+                 ("System/Library/VideoDecoders/H264H2.videodecoder", "play", "tools/scripts/build_video_decoder.sh"))
 
 
 def capture_settings(iphone5: bytes) -> bytes:
@@ -44,7 +44,7 @@ def capture_settings(iphone5: bytes) -> bytes:
 
 @dataclass(frozen=True)
 class Camera(Part):
-    """Our H6ISP plug-in (tools/media/n0ir_h6isp.c) with the firmware and calibration of the device's own iOS 10."""
+    """Our H6ISP plug-in (tools/ipod/media/n0ir_h6isp.c) with the firmware and calibration of the device's own iOS 10."""
     settings: str                                   # folder in MediaToolbox, by board: N102
     firmware: str
     setfiles: tuple[tuple[str, int, int, str], ...]     # inside iOS 10's plug-in: name, offset, size, truncated SHA-256

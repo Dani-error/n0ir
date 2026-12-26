@@ -1,0 +1,14 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ arm64-ios ]
+install-name: /usr/lib/libSystem.B.dylib
+exports:
+  - targets: [ arm64-ios ]
+    symbols: [ ___error, ___stderrp, __exit, _accept, _alarm, _atoi, _atoll, _bind, _chmod, _chown, _close, _dlerror,
+               _dlopen, _dlsym, _dup2, _execv, _fchmod, _fchown, _fcntl, _fork, _fprintf, _fputc, _free, _fstat,
+               _futimes, _fwrite, _getuid, _ioctl, _lchown, _listen, _malloc, _memcmp, _memcpy, _mkdir, _mount, _open,
+               _perror, _pipe, _pread, _pthread_create, _pthread_mutex_lock, _pthread_mutex_unlock, _pwrite, _read,
+               _recv, _setgid, _setsockopt, _setuid, _shutdown, _signal, _sleep, _snprintf, _socket, _strchr, _strcmp,
+               _strerror, _strlen, _strncmp, _strstr, _strtoull, _symlink, _sync, _sysctlbyname, _unlink, _unmount,
+               _usleep, _vfprintf, _vsnprintf, _waitpid, _write, dyld_stub_binder ]
+...

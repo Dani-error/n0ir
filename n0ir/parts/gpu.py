@@ -25,7 +25,7 @@ GPU_NEEDS = (
 
 @dataclass(frozen=True)
 class Gpu(Part):
-    """iOS 10's own graphics driver, made ready for iOS 6 by tools/gpu. Without it the UI is drawn in software."""
+    """iOS 10's own graphics driver, made ready for iOS 6 by tools/python/gpu. Without it the UI is drawn in software."""
 
     @property
     def for_tools(self) -> tuple[str, ...]:
@@ -38,7 +38,7 @@ class Gpu(Part):
             return []
         for rel in GPU_NEEDS:
             if not os.path.isfile(os.path.join(b.gpu, rel)):
-                raise N0irError(f"{b.gpu} has no /{rel}; make it with tools/gpu/build_overlay.py")
+                raise N0irError(f"{b.gpu} has no /{rel}; make it with tools/python/gpu/build_overlay.py")
         added = []
         for base, _dirs, names in os.walk(b.gpu):
             for n in names:

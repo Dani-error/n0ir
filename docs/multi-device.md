@@ -112,7 +112,7 @@ Each step ends in something that can be checked. The iPod is tested again after 
 Everything about the iPod is in `n0ir/devices/ipod7_1.py`, and its hardware is a list of parts from `n0ir/parts/`. A status below what a
 command needs stops it, a kernel of another device is refused, and two parts cannot write the same file.
 
-`tools/host/checksums.py` printed the same total before and after, on a Mac and with `N0IR_PORTABLE=1`, which builds the way Linux does.
+`tools/python/checksums.py` printed the same total before and after, on a Mac and with `N0IR_PORTABLE=1`, which builds the way Linux does.
 Not checked: a build on a real Linux computer, and a start of the iPod with this version.
 
 Left for the first new device, because only a second one shows what is right:

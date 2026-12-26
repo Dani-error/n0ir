@@ -4,7 +4,7 @@
 """`n0ir install`: from an iPod on Apple's latest iOS to iOS 6.
 
 prepare()  on the computer only: collect the inputs, build every file once, keep them in work/.
-install()  boot the installer (a ramdisk that runs tools/installer/installer.c) and drive it:
+install()  boot the installer (a ramdisk that runs tools/ipod/installer/installer.c) and drive it:
            partition, format, copy both volumes, check. Everything it decides is decided here.
 """
 from __future__ import annotations
@@ -58,7 +58,7 @@ def check_computer() -> None:
         from Crypto.Cipher import AES  # noqa: F401
     except ImportError as exc:
         raise N0irError(f"a Python package is missing ({exc.name}); run: pip install -e .") from exc
-    missing = [n for n in ("clang", "make", "xxd", "ssh-keygen") if not shutil.which(n)]
+    missing = [n for n in ("clang", "make", "xxd", "ssh-keygen", "git", "perl", *(() if sys.platform == "darwin" else ("cmake",))) if not shutil.which(n)]
     if missing:
         raise N0irError(f"missing: {', '.join(missing)}. " + toolchain.hint("xcode-select --install", toolchain.DEBIAN))
 
@@ -75,12 +75,15 @@ def _need_space(size: int) -> None:
         raise N0irError(f"{sources.human(size)} of free space needed in {sources.home()}, {sources.human(free)} left")
 
 
-def pack_tools(opt: Options) -> None:
-    """`n0ir tools`: build the iPod's programs from tools/ and pack them for computers without Xcode."""
-    os.makedirs(sources.home(), exist_ok=True)
+def build_tools(opt: Options) -> None:
+    """`n0ir tools`: only build the iPod's programs, without Apple's firmware."""
+    check_computer()
+    os.makedirs(path(HELPERS), exist_ok=True)
+    memory = sources.Memory(path("prepared.json"))
     sources.vendored(yes=opt.yes)
-    found = sources.collect(sources.Memory(path("prepared.json")), list(opt.folders), (sources.FFMPEG,), yes=opt.yes)
-    ipodtools.pack(found[sources.FFMPEG.name])
+    found = sources.collect(memory, list(opt.folders), (sources.FFMPEG,), yes=opt.yes)
+    ipodtools.build(path(HELPERS), found[sources.FFMPEG.name], memory, yes=opt.yes)
+    console.ok(f"the iPod's programs are in {path(HELPERS)}")
 
 
 def prepare(opt: Options) -> dict[str, str]:
@@ -92,9 +95,7 @@ def prepare(opt: Options) -> dict[str, str]:
     os.makedirs(sources.home(), exist_ok=True)
     memory = sources.Memory(path("prepared.json"))
     sources.vendored(yes=opt.yes)
-    builds = ipodtools.can_build()
-    wanted = (DEVICE.ios10, sources.IOS6, DEVICE.ticket, *((sources.FFMPEG,) if builds else ()))
-    found = sources.collect(memory, list(opt.folders), wanted, yes=opt.yes)
+    found = sources.collect(memory, list(opt.folders), (DEVICE.ios10, sources.IOS6, DEVICE.ticket, sources.FFMPEG), yes=opt.yes)
     ipsw10, ipsw6 = found[DEVICE.ios10.name], found[sources.IOS6.name]
     ticket = found[DEVICE.ticket.name]
 
@@ -105,16 +106,13 @@ def prepare(opt: Options) -> dict[str, str]:
 
     console.step("Building the iPod's files (only what changed)")
     ours = [os.path.join(sources.VENDOR, m) for m in sources.MODULES if "/" not in m and m != "x264"]
-    if new := todo("tools", toolchain.BUILT, *tool("host", "tweaks/n0ir_tweakfix.c"), *ours):
-        script("gaster, img4 and iBoot64Patcher", *tool("host/build.sh"), path(toolchain.BUILT))
+    if new := todo("tools", toolchain.BUILT, *tool("scripts/build_host.sh", "ipod/tweaks/n0ir_tweakfix.c"), *ours):
+        script("gaster, img4 and iBoot64Patcher", *tool("scripts/build_host.sh"), path(toolchain.BUILT))
         memory.set("tools", new)
-    if builds:
-        os.makedirs(path(HELPERS), exist_ok=True)
-        ipodtools.build(path(HELPERS), found[sources.FFMPEG.name], memory)
-    else:
-        ipodtools.unpack(path(HELPERS), memory)
+    os.makedirs(path(HELPERS), exist_ok=True)
+    ipodtools.build(path(HELPERS), found[sources.FFMPEG.name], memory, yes=opt.yes)
 
-    gpu = todo("gpu", GPU, *tool("gpu"), os.path.join(_ROOT, "n0ir", "sign.py"),
+    gpu = todo("gpu", GPU, *tool("python/gpu", "ipod/gpu"), os.path.join(_ROOT, "n0ir", "sign.py"),
                *(path(f"{HELPERS}/{n}") for n in ("n0ir_chroot", "OpenGLES", "libn0irGPUCompat.dylib", "agx_compilerd")))
     package = [os.path.join(_ROOT, "n0ir", n) for n in ("ios6.py", "parts", "devices", "data")]
     ssh = (jb.ssh_root(path(DEBS), path("ssh_root")), path(KEYS)) if opt.ssh else None
@@ -130,8 +128,8 @@ def prepare(opt: Options) -> dict[str, str]:
                                                          only=DEVICE.from_ios10))
             if gpu:
                 shutil.rmtree(path(GPU + ".new"), ignore_errors=True)
-                script("GPU drawing", sys.executable, *tool("gpu/build_overlay.py"), root10, path(HELPERS),
-                        path(GPU + ".new"))
+                script("GPU drawing", sys.executable, *tool("python/gpu/build_overlay.py"), root10, path(HELPERS),
+                       path(GPU + ".new"))
                 _replace(path(GPU + ".new"), path(GPU))
                 memory.set("gpu", gpu)
             root6 = stack.enter_context(sources.mounted(image6))

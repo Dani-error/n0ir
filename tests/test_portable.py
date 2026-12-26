@@ -1,7 +1,7 @@
 # n0ir - iOS 6 on the iPod touch 6G.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""What replaces macOS's own tools: reading disk images, signing, and the ready-built programs."""
+"""What replaces macOS's own tools: reading disk images, signing, and building the iPod's programs."""
 import contextlib
 import os
 import shutil
@@ -9,7 +9,6 @@ import socket
 import struct
 import subprocess
 import sys
-import tarfile
 import tempfile
 import unittest
 from unittest import mock
@@ -21,15 +20,18 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MAC = sys.platform == "darwin"
 
 
-def library() -> bytes:
-    """A 32-bit library with the parts a signature needs, unsigned."""
+RIGHTS = os.path.join(ROOT, "tools", "ipod", "entitlements", "debug.plist")
+
+
+def library(kind: int = 6) -> bytes:
+    """A 32-bit library (or program: 2) with the parts a signature needs, unsigned."""
     text = struct.pack("<II16sIIIIIIII", 1, 56, b"__TEXT", 0, 0x4000, 0, 0x4000, 5, 5, 0, 0)
     link = struct.pack("<II16sIIIIIIII", 1, 56, b"__LINKEDIT", 0x4000, 0x4000, 0x4000, 0x105, 1, 1, 0, 0)
     ident = struct.pack("<IIIIII", 0xD, 24 + 24, 24, 0, 0x10000, 0x10000) + b"/usr/lib/libt.dylib".ljust(24, b"\0")
     uuid = struct.pack("<II", 0x1B, 24) + bytes(range(16))
     version = struct.pack("<IIII", 0x25, 16, 0x60000, 0x60000)
     commands = text + link + ident + uuid + version
-    head = struct.pack("<IIIIIII", 0xFEEDFACE, 12, 11, 6, 5, len(commands), 0x85) + commands
+    head = struct.pack("<IIIIIII", 0xFEEDFACE, 12, 11, kind, 5, len(commands), 0x85) + commands
     return head.ljust(0x4000, b"\0") + bytes(i * 7 & 255 for i in range(0x105))
 
 
@@ -42,17 +44,22 @@ class TestSigning(unittest.TestCase):
 
     @unittest.skipUnless(MAC and shutil.which("codesign"), "needs macOS")
     def test_codesign_makes_the_same(self):
-        with tempfile.TemporaryDirectory() as d:
-            theirs, ours = (os.path.join(d, n, "libt.dylib") for n in "ab")
-            for path in (theirs, ours):
-                os.mkdir(os.path.dirname(path))
-                with open(path, "wb") as f:
-                    f.write(library())
-            subprocess.run(["codesign", "-f", "-s", "-", theirs], check=True, capture_output=True)
-            sign.sign(ours)
-            subprocess.run(["codesign", "-v", "--strict", ours], check=True, capture_output=True)
-            with open(theirs, "rb") as a, open(ours, "rb") as b:
-                self.assertEqual(a.read(), b.read())
+        with open(RIGHTS, "rb") as f:
+            rights = f.read()
+        # The names differ in length, because the padding depends on it.
+        for name, kind, given in (("libt.dylib", 6, None), ("prog", 2, None), *(("prog" + "x" * n, 2, rights) for n in range(8))):
+            with self.subTest(name), tempfile.TemporaryDirectory() as d:
+                theirs, ours = (os.path.join(d, n, name) for n in "ab")
+                for path in (theirs, ours):
+                    os.mkdir(os.path.dirname(path))
+                    with open(path, "wb") as f:
+                        f.write(library(kind))
+                subprocess.run(["codesign", "-f", "-s", "-", *(["--entitlements", RIGHTS] if given else []), theirs],
+                               check=True, capture_output=True)
+                sign.sign(ours, given)
+                subprocess.run(["codesign", "-v", "--strict", ours], check=True, capture_output=True)
+                with open(theirs, "rb") as a, open(ours, "rb") as b:
+                    self.assertEqual(a.read(), b.read())
 
     def test_one_architecture_of_a_fat_file(self):
         fat = struct.pack(">II5I5I", 0xCAFEBABE, 2, 12, 11, 64, 3, 0, 0x100000C, 0, 80, 4, 0).ljust(64, b"\0") + b"old".ljust(16, b"\0") + b"new!"
@@ -134,26 +141,43 @@ class TestImages(unittest.TestCase):
             hfs.replace(raw, "usr/local/bin/prog", bytes(200 << 20))
 
 
-class TestReadyBuilt(unittest.TestCase):
-    def test_the_archive_matches_the_sources(self):
-        with tarfile.open(ipodtools.ARCHIVE) as tar:
-            made_from = tar.extractfile(ipodtools.STAMP).read().decode()
-            names = tar.getnames()
-        self.assertEqual(made_from, ipodtools.stamp(), "tools/ or vendor/x264 changed: run `n0ir tools` on a Mac")
-        for name in (ipodtools.INSTALLER, "OpenGLES", "H264H2.videoencoder", "H264H2.videodecoder", "H6ISP.mediacapture"):
-            self.assertIn(name, names)
+class TestPrograms(unittest.TestCase):
+    """Which compiler builds the iPod's programs, and when again."""
 
-    def test_unpacking_and_changed_sources(self):
-        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(None):
-            memory, out = sources.Memory(f"{d}/m.json"), f"{d}/out"
-            ipodtools.unpack(out, memory)
-            self.assertTrue(os.access(f"{out}/n0ir_ui", os.X_OK))
-            self.assertFalse(os.path.exists(f"{out}/{ipodtools.STAMP}"))
-            with mock.patch.object(ipodtools.tarfile, "open") as again:
-                ipodtools.unpack(out, memory)
-                again.assert_not_called()
-            with mock.patch.object(ipodtools, "stamp", return_value="other"), self.assertRaises(N0irError):
-                ipodtools.unpack(out, memory)
+    def build(self, folder: str, memory: sources.Memory, xcode: bool) -> list[tuple[str, dict | None]]:
+        ran = []
+
+        def script(what, *argv, env=None):
+            ran.append((os.path.basename(argv[0]), env))
+            for name in {"build_ipod.sh": ["n0ir_ui"], "build_video_encoder.sh": ["H264H2.videoencoder"],
+                         "build_video_decoder.sh": ["H264H2.videodecoder"]}[ran[-1][0]]:
+                with open(os.path.join(argv[-1], name), "wb"):
+                    pass
+
+        with mock.patch.object(ipodtools, "script", script), mock.patch.object(ipodtools, "xcode", return_value=xcode), \
+                mock.patch.dict(os.environ, {"N0IR_LD": sys.executable}):
+            ipodtools.build(folder, "/ffmpeg.tar.xz", memory)
+        return ran
+
+    def test_with_and_without_xcode(self):
+        with tempfile.TemporaryDirectory() as d:
+            memory = sources.Memory(f"{d}/m.json")
+            everything = ["build_ipod.sh", "build_video_encoder.sh", "build_video_decoder.sh"]
+            self.assertEqual(self.build(d, memory, True), [(n, None) for n in everything])
+            self.assertEqual(self.build(d, memory, True), [])
+            ran = self.build(d, memory, False)
+            self.assertEqual([n for n, _ in ran], everything)
+            self.assertTrue(all(e["N0IR_PORTABLE"] == "1" and e["N0IR_LD"] == sys.executable for _, e in ran))
+            os.remove(f"{d}/H264H2.videodecoder")
+            self.assertEqual([n for n, _ in self.build(d, memory, False)], ["build_video_decoder.sh"])
+
+    def test_the_linker_is_not_downloaded_without_asking(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"N0IR_HOME": d}), contextlib.redirect_stdout(None), \
+                mock.patch.object(ipodtools, "script") as script, mock.patch.object(ipodtools.console, "ask", return_value=False):
+            os.environ.pop("N0IR_LD", None)
+            with self.assertRaises(N0irError):
+                ipodtools._linker(False)
+            script.assert_not_called()
 
 
 class TestCertificates(unittest.TestCase):
@@ -191,7 +215,7 @@ class TestIntroduction(unittest.TestCase):
     def test_only_usbmuxd_gets_an_answer(self):
         with tempfile.TemporaryDirectory() as d:
             with open(f"{d}/t.c", "w", encoding="utf-8") as f:
-                f.write(HARNESS % os.path.join(ROOT, "tools/installer/installer.c"))
+                f.write(HARNESS % os.path.join(ROOT, "tools/ipod/installer/installer.c"))
             subprocess.run(["cc", "-w", f"{d}/t.c", "-o", f"{d}/t", "-framework", "CoreFoundation"], check=True)
             with subprocess.Popen([f"{d}/t"], stdout=subprocess.PIPE, text=True) as p:
                 try:

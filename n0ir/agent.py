@@ -1,7 +1,7 @@
 # n0ir - iOS 6 on the iPod touch 6G.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Talking to the installer that runs on the iPod (tools/installer/installer.c)."""
+"""Talking to the installer that runs on the iPod (tools/ipod/installer/installer.c)."""
 from __future__ import annotations
 
 import socket

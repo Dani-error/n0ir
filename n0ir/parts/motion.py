@@ -14,7 +14,7 @@ MOTION_JOB = "System/Library/LaunchDaemons/com.n0ir.oscar.plist"
 
 @dataclass(frozen=True)
 class Motion(Part):
-    """Firmware for the motion chip and the job that loads it (see tools/system/n0ir_oscar.c)."""
+    """Firmware for the motion chip and the job that loads it (see tools/ipod/system/n0ir_oscar.c)."""
     firmware: str
 
     @property

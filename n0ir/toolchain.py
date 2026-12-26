@@ -26,7 +26,7 @@ from . import sources
 from .errors import ToolMissing
 
 
-DEBIAN = ("sudo apt install clang make xxd libusb-1.0-0-dev libssl-dev usbmuxd irecovery libusbmuxd-tools "
+DEBIAN = ("sudo apt install clang make cmake git perl xxd libusb-1.0-0-dev libssl-dev usbmuxd irecovery libusbmuxd-tools "
           "libimobiledevice-utils openssh-client")
 
 

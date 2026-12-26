@@ -7,7 +7,7 @@ Before you send one:
 - Run `python -m unittest`.
 - Say what you tested on a real device, which model, and what you did not test.
 - No Apple files, and no code from projects with another license without asking.
-- Do not change what gets built for the iPod touch 6G by accident. `tools/host/checksums.py` before and after shows it.
+- Do not change what gets built for the iPod touch 6G by accident. `tools/python/checksums.py` before and after shows it.
 
 ## A new device
 

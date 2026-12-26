@@ -55,7 +55,7 @@ PASSCODE_LIB = "usr/lib/n0ir_passcode.dylib"
 PASSCODE_TOOL = "usr/libexec/n0ir_passcoded"
 PASSCODE_JOB = "System/Library/LaunchDaemons/com.n0ir.passcoded.plist"
 PASSCODE_FILE = "db/n0ir_passcode"      # below /private/var; an empty file means no passcode
-# Only with the jailbreak: converts what packages install (tools/tweaks/n0ir_tweakfix.c).
+# Only with the jailbreak: converts what packages install (tools/ipod/tweaks/n0ir_tweakfix.c).
 TWEAKFIX_TOOL = "usr/libexec/n0ir_tweakfix"
 TWEAKFIX_JOB = "System/Library/LaunchDaemons/com.n0ir.tweakfix.plist"
 SECURITYD_JOB = "System/Library/LaunchDaemons/com.apple.securityd.plist"
@@ -177,9 +177,9 @@ def build_tree(device: Profile, rootfs: str, out: str, *, helpers: str, ios10: s
                keychain: bool = False, ssh: tuple[str, str] | None = None) -> list[str]:
     """Write the adapted files under `out`; returns their relative paths.
 
-    `rootfs` is the mounted stock 6.1.4 root and `helpers` the output of tools/build.sh.
+    `rootfs` is the mounted stock 6.1.4 root and `helpers` the output of tools/scripts/build_ipod.sh.
     `ios10` is the mounted root of the device's own 10.2.1: firmware for touch, Wi-Fi, Bluetooth, cameras and motion.
-    `gpu` is a directory made by tools/gpu/build_overlay.py; without it the UI is drawn in software.
+    `gpu` is a directory made by tools/python/gpu/build_overlay.py; without it the UI is drawn in software.
     `keychain` lets iOS 6 save passwords under a random key kept on the iPod, weaker than Apple's
     hardware keys. `ssh` is (root with armv7 OpenSSH and bash, folder for the login key).
     """
@@ -292,7 +292,7 @@ def _add_ssh(rootfs: str, out: str, bootstrap: str, keys: str) -> list[str]:
 
 
 def _add_passcode(out: str, helpers: str | None) -> list[str]:
-    """The service and library that the shared-cache edits for MobileKeyBag call (see tools/system/n0ir_passcoded.c)."""
+    """The service and library that the shared-cache edits for MobileKeyBag call (see tools/ipod/system/n0ir_passcoded.c)."""
     _write(out, PASSCODE_LIB, _helper(helpers, os.path.basename(PASSCODE_LIB)), 0o755)
     _write(out, PASSCODE_TOOL, _helper(helpers, os.path.basename(PASSCODE_TOOL)), 0o755)
     job = {"Label": "com.n0ir.passcoded", "ProgramArguments": ["/" + PASSCODE_TOOL], "RunAtLoad": True, "KeepAlive": True,
@@ -313,7 +313,7 @@ def _add_tweakfix(out: str, helpers: str | None) -> list[str]:
 def _add_keychain(rootfs: str, out: str, helpers: str | None) -> list[str]:
     path = os.path.join(helpers or "", os.path.basename(KEYWRAP_LIB))
     if not os.path.isfile(path):
-        raise N0irError(f"no {path}; run tools/build.sh first")
+        raise N0irError(f"no {path}; run tools/scripts/build_ipod.sh first")
     with open(path, "rb") as f:
         _write(out, KEYWRAP_LIB, f.read(), 0o755)
     job = plistlib.loads(_read(rootfs, SECURITYD_JOB))
@@ -412,7 +412,7 @@ class Live:
         lines = self.run(f"/var/root/n0ir_poke -r /{CACHE} {spans}").split()
         if len(lines) != len(edits):
             raise N0irError("could not read the shared cache; push the helpers first "
-                            "(tools/build.sh, then `n0ir ios6 update`)")
+                            "(tools/scripts/build_ipod.sh, then `n0ir ios6 update`)")
         out: dict[str, list[tuple[ByteEdit, bytes]]] = {"done": [], "todo": [], "unknown": []}
         for e, hexed in zip(edits, lines):
             cur = bytes.fromhex(hexed.decode())
@@ -430,7 +430,7 @@ class Live:
         for name in ("n0ir_poke", "n0ir_stackshot", "n0ir_prof", "n0ir_catest", "n0ir_ioreg", "n0ir_chroot"):
             path = os.path.join(self.helpers or "", name)
             if not os.path.isfile(path):
-                raise N0irError(f"no {path}; run tools/build.sh")
+                raise N0irError(f"no {path}; run tools/scripts/build_ipod.sh")
             with open(path, "rb") as f:
                 self.push(f"private/var/root/{name}", f.read(), 0o755)
 

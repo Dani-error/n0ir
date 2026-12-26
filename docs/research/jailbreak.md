@@ -46,6 +46,10 @@ It also changes:
 
 - **Substrate's loader**, which refuses such tweaks. It now checks only `__LINKEDIT`, so an unconverted tweak is skipped.
 - **Programs with a 32-bit and an arm64 part.** The kernel picks arm64 and kills them. The arm64 part is relabelled.
+- **Programs without a signature**, which the kernel kills (SBSettings). They get an ad hoc one. Libraries load without.
+- **Libraries made for iOS 7 and later** (Cephei). Their Objective-C lists are in `__DATA_CONST`, but iOS 6 reads only `__DATA`, so their first
+  message is an "unrecognized selector". In SpringBoard that is a crash at every start. The segment is renamed. They may still use
+  things iOS 6 does not have.
 - **Substrate's hooks.** To change a code page, Substrate writes a library to disk, loads it and deletes it. At a start, dozens of services
   do that at once, and a file on `/` took up to 900 ms. The routine (armv7, 0x12760, 114 bytes) is replaced with one that uses `vm_remap`.
   30 hooks went from 105 to 2.5 ms, and SpringBoard is up 11 s after the kernel instead of about 30.

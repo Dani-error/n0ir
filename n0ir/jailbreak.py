@@ -6,7 +6,7 @@
 The packages are Saurik's originals. They are unpacked here and entered into dpkg's database as installed, so none
 of their setup programs runs on the iPod. Those would move folders to the data partition, where this kernel runs no
 library, and put Substrate into launchd, where a mistake is a kernel panic. What they would do that is needed is
-done here. Everything loadable goes through tools/tweaks/n0ir_tweakfix.c, which also runs on the iPod for later packages.
+done here. Everything loadable goes through tools/ipod/tweaks/n0ir_tweakfix.c, which also runs on the iPod for later packages.
 """
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ APPS_LIBRARY = "usr/lib/libgmalloc.dylib"
 # Services get it from launchd, which reads this file when it starts. The library itself leaves those alone that no tweak
 # asks for. Example: WinterBoard has to be in lsd, which draws the icons.
 LAUNCHD_CONF = "private/etc/launchd.conf"
-# The second line keeps launchd's socket: see --keep-socket in tools/tweaks/n0ir_tweakfix.c.
+# The second line keeps launchd's socket: see --keep-socket in tools/ipod/tweaks/n0ir_tweakfix.c.
 LAUNCHD_CONF_TEXT = (f"setenv DYLD_INSERT_LIBRARIES /{APPS_LIBRARY}\n"
                      f"bsexec .. /{ios6.TWEAKFIX_TOOL} --keep-socket\n").encode()
 APPS_SWITCH = "BKGuardMallocAlways"

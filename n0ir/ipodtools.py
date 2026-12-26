@@ -1,29 +1,25 @@
 # n0ir - iOS 6 on the iPod touch 6G.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Our own programs for the iPod, from tools/.
+"""Our own programs for the iPod, built from tools/ on this computer.
 
-A Mac with Xcode builds them. For every other computer they come ready-built in data/ipod_tools.tar.xz, which holds a
-fingerprint of the sources it was made from. After a change in tools/, `n0ir tools` makes that file again, on a Mac.
+A Mac with Xcode uses that. Every other computer uses clang, our own headers, Apple's open-source linker and sign.py; see
+tools/scripts/lib/toolchain.sh.
 """
 from __future__ import annotations
 
 import hashlib
-import io
 import os
-import shutil
 import subprocess
-import tarfile
-import tempfile
+import sys
 
 from . import console, sources
 from .errors import N0irError
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _TOOLS = os.path.join(_ROOT, "tools")
-ARCHIVE = os.path.join(_ROOT, "n0ir", "data", "ipod_tools.tar.xz")
-STAMP = "SOURCES"
 INSTALLER = "n0ir_installer"
+LINKER = "ld64"
 
 
 def tool(*names: str) -> list[str]:
@@ -50,91 +46,58 @@ def fingerprint(*parts: object) -> str:
     return h.hexdigest()
 
 
-def script(what: str, *argv: str) -> None:
+def script(what: str, *argv: str, env: dict[str, str] | None = None) -> None:
     console.info(f"· {what}")
-    r = subprocess.run(argv, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    r = subprocess.run(argv, capture_output=True, text=True, stdin=subprocess.DEVNULL, env={**os.environ, **(env or {})})
     if r.returncode:
         tail = (r.stderr + r.stdout).strip().splitlines()[-8:]
         raise N0irError(f"{what} failed:\n    " + "\n    ".join(tail))
 
 
-def can_build() -> bool:
+def xcode() -> bool:
     """True on a Mac with Xcode and the iOS SDK."""
     return not sources.portable() and not subprocess.run(
         ["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], capture_output=True).returncode
 
 
-def _parts() -> list[tuple[str, str, str, list[str], tuple]]:
-    """(name, a file it makes, what to say, script and its folders, what it depends on)."""
+def _parts() -> list[tuple[str, str, str, list[str], list[str]]]:
+    """(name, a file it makes, what to say, script and its arguments, what it depends on)."""
     x264 = os.path.join(sources.VENDOR, "x264")
-    video = [("encoder", "H264H2.videoencoder", "media/build_encoder.sh", [x264]),
-             ("decoder", "H264H2.videodecoder", "media/build_decoder.sh", [sources.FFMPEG.name, x264])]
-    return [("helpers", "n0ir_ui", "helper programs", tool("build.sh"),
-             tuple(tool("build.sh", "common", "system", "tweaks", "debug", "installer", "media/n0ir_h6isp.c",
-                        "gpu/build_shim.sh", "gpu/build_redirector.sh", "gpu/agx_compilerd.c", "gpu/n0ir_chroot.c",
-                        "gpu/n0ir_gltest.c", "gpu/n0ir_gpucompat.c", "gpu/n0ir_gl_rowbytes.c")))] + [
-        (name, plugin, f"video {name} (takes a minute or two)", tool(file) + tars,
-         (*tool(file, f"media/n0ir_h264{name[:3]}.c", f"media/{name}.tbd", "common/cc.sh"), x264, sources.FFMPEG.sha256))
-        for name, plugin, file, tars in video]
+    shared = tool("scripts/lib", "ipod/symbols", "ipod/entitlements", "sdk")
+    helpers = tool("scripts/build_ipod.sh", "scripts/build_gpu_compat.sh", "scripts/build_gl_redirector.sh",
+                   "scripts/build_installer.sh", "ipod/common.h", "ipod/system", "ipod/tweaks", "ipod/gpu",
+                   "ipod/debug", "ipod/installer", "ipod/media/n0ir_h6isp.c",
+                   "ipod/media/n0ir_h6isp_system.h")
+    encoder = tool("scripts/build_video_encoder.sh", "ipod/media/n0ir_h264enc.c")
+    decoder = tool("scripts/build_video_decoder.sh", "ipod/media/n0ir_h264dec.c")
+    return [
+        ("helpers", "n0ir_ui", "helper programs", helpers[:1], helpers + shared),
+        ("encoder", "H264H2.videoencoder", "video encoder (a few minutes)", [encoder[0], x264], [*encoder, *shared, x264]),
+        ("decoder", "H264H2.videodecoder", "video decoder (a few minutes)", [decoder[0], sources.FFMPEG.name, x264],
+         [*decoder, *shared, x264, sources.FFMPEG.sha256]),
+    ]
 
 
-def stamp() -> str:
-    """The fingerprint of everything the programs are built from."""
-    return fingerprint(*(fingerprint(name, *needs) for name, _, _, _, needs in _parts()))
+def _linker(yes: bool) -> str:
+    """Apple's open-source linker, built the first time."""
+    linker = os.environ.get("N0IR_LD") or os.path.join(sources.home(), LINKER, "ld")
+    if not os.path.exists(linker):
+        console.info("The iPod's programs need Apple's open-source linker, from github.com/tpoechtrager (cctools-port, apple-libdispatch)")
+        if not yes and not console.ask("Download and build it now?", default=False):
+            raise N0irError("the linker for iOS is missing")
+        script("the linker (a few minutes)", *tool("scripts/build_linker.sh"), os.path.dirname(linker))
+    return linker
 
 
-def build(folder: str, ffmpeg: str, memory: sources.Memory) -> None:
+def build(folder: str, ffmpeg: str, memory: sources.Memory, *, yes: bool = False) -> None:
     """Build what is missing or out of date in `folder`."""
+    with_xcode = xcode()
+    env = None
     for name, made, what, argv, needs in _parts():
-        now = fingerprint(name, *needs)
-        if memory.get(name) != now or not os.path.exists(os.path.join(folder, made)):
-            script(what, *(ffmpeg if a == sources.FFMPEG.name else a for a in argv), folder)
-            memory.set(name, now)
-    memory.set("ready-built", None)
-
-
-def unpack(folder: str, memory: sources.Memory) -> None:
-    """Put the ready-built programs in `folder`, unless they are there."""
-    wanted = sources.sha256(ARCHIVE) if os.path.isfile(ARCHIVE) else None
-    now = [wanted, stamp()]
-    if wanted and memory.get("ready-built") == now and os.path.isdir(folder):
-        return
-    console.info("· the iPod's programs, ready-built")
-    if not wanted:
-        raise N0irError(f"no {ARCHIVE}; get n0ir again, or make it with `n0ir tools` on a Mac")
-    with tarfile.open(ARCHIVE) as tar:
-        files = {m.name: tar.extractfile(m).read() for m in tar if m.isfile() and "/" not in m.name}
-    if files.pop(STAMP, b"").decode() != now[1]:
-        raise N0irError("tools/ or vendor/x264 changed since the iPod's programs were built, and only a Mac with Xcode can\n"
-                        "    build them. Run `n0ir tools` there and copy n0ir/data/ipod_tools.tar.xz here")
-    shutil.rmtree(folder, ignore_errors=True)
-    os.makedirs(folder)
-    for name, data in files.items():
-        with open(os.path.join(folder, name), "wb") as f:
-            f.write(data)
-        os.chmod(os.path.join(folder, name), 0o755)
-    for name, *_ in _parts():
-        memory.set(name, None)
-    memory.set("ready-built", now)
-
-
-def pack(ffmpeg: str) -> None:
-    """Build everything from scratch and make the archive."""
-    if not can_build():
-        raise N0irError("building the iPod's programs needs a Mac with Xcode and the iOS SDK")
-    with tempfile.TemporaryDirectory() as tmp:
-        folder = os.path.join(tmp, "out")
-        os.makedirs(folder)
-        build(folder, ffmpeg, sources.Memory(os.path.join(tmp, "memory.json")))
-        with tarfile.open(ARCHIVE + ".new", "w:xz", format=tarfile.USTAR_FORMAT, preset=9) as tar:
-            for name in [STAMP, *sorted(os.listdir(folder))]:
-                if name == STAMP:
-                    data = stamp().encode()
-                else:
-                    with open(os.path.join(folder, name), "rb") as f:
-                        data = f.read()
-                info = tarfile.TarInfo(name)
-                info.size, info.mode = len(data), 0o644 if name == STAMP else 0o755
-                tar.addfile(info, io.BytesIO(data))
-        os.replace(ARCHIVE + ".new", ARCHIVE)
-    console.ok(f"{os.path.relpath(ARCHIVE, _ROOT)} ({sources.human(os.path.getsize(ARCHIVE))})")
+        now = fingerprint(name, "xcode" if with_xcode else "clang", *needs)
+        if memory.get(name) == now and os.path.exists(os.path.join(folder, made)):
+            continue
+        if not with_xcode and env is None:
+            env = {"N0IR_PORTABLE": "1", "N0IR_LD": _linker(yes), "N0IR_PYTHON": sys.executable}
+        script(what, *(ffmpeg if a == sources.FFMPEG.name else a for a in argv), folder, env=env)
+        memory.set(name, now)
