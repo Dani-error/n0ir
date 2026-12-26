@@ -6,6 +6,8 @@
 |---|---|
 | `n0ir/` | the command-line tool, in Python |
 | `n0ir/kernel/` | finds and patches the places in the kernel |
+| `n0ir/devices/` | one profile per device: chip, firmware, keys, and its parts |
+| `n0ir/parts/` | the hardware iOS 6 needs help with: Wi-Fi, camera, GPU and so on |
 | `n0ir/data/` | edits to iOS 6's files, and the jailbreak's package list |
 | `tools/` | C code that runs on the iPod, and its build scripts ([list](../tools/README.md)) |
 | `vendor/` | sources of other projects, as submodules, and the two packages for SSH |
@@ -22,7 +24,7 @@
 | `ssh_root` | `jailbreak.py` | OpenSSH and bash, with `--ssh` |
 | `ios6_helpers` | `ipodtools.py` | our programs and plug-ins, built from `tools/` or unpacked |
 | `ios6_gpu` | `tools/gpu/` | iOS 10's OpenGL ES, changed to load in iOS 6 |
-| `ios6_adapted` | `ios6.py` | every file that differs from stock iOS 6 |
+| `ios6_adapted` | `ios6.py`, `parts/` | every file that differs from stock iOS 6 |
 | `boot`, `installer` | `images.py`, `kernel/` | the two patched boot chains |
 | `jailbreak/debs` | `jailbreak.py` | Cydia's packages |
 

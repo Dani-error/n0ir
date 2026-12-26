@@ -1,7 +1,7 @@
 # System
 
 iOS 6.1.4 (10B350) for the iPhone5,1, the last armv7s build with a 640x1136 screen. `n0ir/data/ios6_10B350.json` lists every edited
-byte, `n0ir/ios6.py` everything that is added, replaced or left out. File offsets below are for `dyld_shared_cache_armv7s`.
+byte, `n0ir/ios6.py` and `n0ir/parts/` everything that is added, replaced or left out. File offsets below are for `dyld_shared_cache_armv7s`.
 
 ## 16 KB pages
 

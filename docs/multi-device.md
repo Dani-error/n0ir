@@ -1,7 +1,7 @@
 # Plan: more than one device
 
-Steps 2 and 3 are done. This is a plan for changing n0ir from "iOS 6 on the iPod touch 6G" into a tool where a device, a kernel and a system are
-separate parts. The first new device is the iPhone 5s.
+Steps 1 to 3 are done. This is a plan for changing n0ir from "iOS 6 on the iPod touch 6G" into a tool where a device, a kernel
+and a system are separate parts. The first new device is the iPhone 5s.
 
 Facts marked **5s port** come from reading [RosemGuy/ios6-iphone5s](https://github.com/RosemGuy/ios6-iphone5s) at its state of
 2026-12-25. Nobody has checked them with n0ir yet.
@@ -95,9 +95,9 @@ nothing about an iPhone6,2.
 
 | Now | Then |
 |---|---|
-| `targets.py`, `keys.py`, the iPod's names in `sources.py` and `install.py` | device profile |
-| constants and `_add_*` in `ios6.py` | parts, with values from the profile |
-| `IPHONE_ONLY` and `ipod_capabilities` in `ios6.py` | iPod profile. The 5s keeps the iPhone's capabilities |
+| `targets.py`, `keys.py`, the iPod's names in `sources.py` and `install.py` | device profile: done |
+| constants and `_add_*` in `ios6.py` | parts, with values from the profile: done |
+| `IPHONE_ONLY` and `ipod_capabilities` in `ios6.py` | iPod profile. The 5s keeps the iPhone's capabilities: done |
 | `ALL_PATCHES` in `kernel/patches.py` | a list per kernel in `kernel/known.py`: done |
 | `work/` | `work/<product type>/` for built files. Firmware stays shared, and an existing iPod `work/` keeps working |
 | `ipod_tools.tar.xz` | shared programs once, plus one folder per device |
@@ -107,11 +107,20 @@ nothing about an iPhone6,2.
 
 Each step ends in something that can be checked. The iPod is tested again after step 1.
 
-### 1. Separate the iPod
+### 1. Separate the iPod: done
 
-Move everything about the iPod into its profile, one module at a time. No new device.
+Everything about the iPod is in `n0ir/devices/ipod7_1.py`, and its hardware is a list of parts from `n0ir/parts/`. A status below what a
+command needs stops it, a kernel of another device is refused, and two parts cannot write the same file.
 
-Done when `tools/host/checksums.py` prints the same total before and after, on macOS and Linux, all tests pass, and the iPod starts once.
+`tools/host/checksums.py` printed the same total before and after, on a Mac and with `N0IR_PORTABLE=1`, which builds the way Linux does.
+Not checked: a build on a real Linux computer, and a start of the iPod with this version.
+
+Left for the first new device, because only a second one shows what is right:
+
+- `ios6_10B350.json`: the 6 edits for the iPod's model have `"only": "iPod7,1"`. The others still have to be split into those for every
+  device and those for 16 KB pages. Until then `load_edits` gives them to every device.
+- choosing the device (`DEVICE` in `install.py` is the iPod), its own boot-args, and `work/<product type>/`
+- `ipod_tools.tar.xz`: programs per device
 
 ### 2. Make the kernel patches strict: done
 

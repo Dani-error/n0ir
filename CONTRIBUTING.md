@@ -11,8 +11,8 @@ Before you send one:
 
 ## A new device
 
-n0ir works on the iPod touch 6G. Making room for others is [planned](docs/multi-device.md) and has begun. Until step 1 of that plan is
-done, open an issue before you write a lot of code.
+n0ir works on the iPod touch 6G. Making room for others [has begun](docs/multi-device.md): a device is a profile in `n0ir/devices/` with
+a list of parts from `n0ir/parts/`. n0ir cannot choose between devices yet, so open an issue before you write a lot of code.
 
 **What fits:** a device with an A7 to A10 that ran iOS 10. **You need the device itself**, and it has to be one you can erase.
 
