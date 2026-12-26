@@ -1,6 +1,6 @@
 # Plan: more than one device
 
-Not started. This is a plan for changing n0ir from "iOS 6 on the iPod touch 6G" into a tool where a device, a kernel and a system are
+Steps 2 and 3 are done. This is a plan for changing n0ir from "iOS 6 on the iPod touch 6G" into a tool where a device, a kernel and a system are
 separate parts. The first new device is the iPhone 5s.
 
 Facts marked **5s port** come from reading [RosemGuy/ios6-iphone5s](https://github.com/RosemGuy/ios6-iphone5s) at its state of
@@ -12,8 +12,10 @@ Facts marked **5s port** come from reading [RosemGuy/ios6-iphone5s](https://gith
 2. The iPod touch 6G build stays byte for byte the same.
 3. n0ir never erases a device whose port is not ready.
 
-Not a goal: devices nobody here can test, iOS 7 or later as the system, and other kernels than iOS 10.2.1 (14D27) for now. The profiles
-leave room for them, but no code is written for them.
+Any device in the range below is welcome once somebody can test it: the maintainer, or whoever sends the port. See
+[CONTRIBUTING.md](../CONTRIBUTING.md).
+
+Not a goal for now: iOS 7 or later as the system, and other kernels than iOS 10.2.1 (14D27). The profiles leave room for them.
 
 ## Range
 
@@ -25,9 +27,11 @@ leave room for them, but no code is written for them.
 
 ## The iPhone 5s next to the iPod
 
+The test phone is an A1533, iPhone6,1. It may be erased.
+
 | | iPod touch 6G | iPhone 5s | What it means |
 |---|---|---|---|
-| Model | iPod7,1, N102AP | iPhone6,1 N51AP or iPhone6,2 N53AP | the 5s port was only tested on iPhone6,1 |
+| Model | iPod7,1, N102AP | iPhone6,1 N51AP | the model the 5s port was tested on. iPhone6,2 waits for somebody who has one |
 | Chip | A8, 0x7000 | A7, 0x8960 | own bootloader keys and boot ticket (`IM4M7`) |
 | Kernel | 14D27 | 14D27 | same source, other addresses |
 | System | 10B350 | 10B350 | most edits to iOS 6 are shared |
@@ -67,8 +71,7 @@ n0ir/
 capabilities, CoreLocation, CoreMotion, VirtualAudio), parts, and a status.
 
 **Kernel list.** The patches a device needs, and for each the addresses found the first time. Building stops when a patch is missing, is
-found twice, or moved. Today a patch that is not found is skipped without a word; that is acceptable with one known kernel and dangerous
-with several.
+found twice, or moved.
 
 **System edits.** Every entry in `ios6_10B350.json` gets one label: `all`, `pages-16k` or `device`. Entries without a note have to be
 understood first.
@@ -85,6 +88,9 @@ write the same one.
 | `install` | installs, after a warning that names what does not work |
 | `daily` | installs like today |
 
+A profile also names who tested it, on which model, and when. Only a tested model gets more than `study`: working on an iPhone6,1 says
+nothing about an iPhone6,2.
+
 ### Where today's code goes
 
 | Now | Then |
@@ -92,14 +98,14 @@ write the same one.
 | `targets.py`, `keys.py`, the iPod's names in `sources.py` and `install.py` | device profile |
 | constants and `_add_*` in `ios6.py` | parts, with values from the profile |
 | `IPHONE_ONLY` and `ipod_capabilities` in `ios6.py` | iPod profile. The 5s keeps the iPhone's capabilities |
-| `ALL_PATCHES` in `kernel/patches.py` | a list per kernel |
+| `ALL_PATCHES` in `kernel/patches.py` | a list per kernel in `kernel/known.py`: done |
 | `work/` | `work/<product type>/` for built files. Firmware stays shared, and an existing iPod `work/` keeps working |
 | `ipod_tools.tar.xz` | shared programs once, plus one folder per device |
 | `gpt`, `hfs`, `agent`, `usbmux`, `dfu`, `checkm8`, `sign`, `jailbreak` | stay; only texts and checks change |
 
 ## Steps
 
-Each step ends in something that can be checked. The iPod is tested again after steps 1 and 2, because those change what it runs on.
+Each step ends in something that can be checked. The iPod is tested again after step 1.
 
 ### 1. Separate the iPod
 
@@ -107,24 +113,28 @@ Move everything about the iPod into its profile, one module at a time. No new de
 
 Done when `tools/host/checksums.py` prints the same total before and after, on macOS and Linux, all tests pass, and the iPod starts once.
 
-### 2. Make the kernel patches strict
+### 2. Make the kernel patches strict: done
 
-A list per kernel, with the expected addresses. A missing patch stops the build. `n0ir kernel <file>` shows the comparison.
+`n0ir/kernel/known.py` lists every kernel with the address of each patch, and the patches it must not get. `n0ir prepare` refuses a kernel
+that is unknown or has a patch missing or moved. `n0ir kernel <file>` shows the comparison. The iPod's kernel did not change.
 
-Done when the iPod's kernel is unchanged, and a kernel with one site altered is refused.
+### 3. Look at the 5s kernel: done
 
-### 3. Look at the 5s kernel
+Checked on 2026-12-26 with the kernel from Apple's iOS 10.2.1 for the iPhone6,1. Nothing was started with it.
 
-Needs the 5s kernel (a small part of its iOS 10.2.1 IPSW). No phone needed.
+| Of 35 patches | |
+|---|---|
+| 32 | found at once, with the same instructions as on the iPod |
+| 2 | found after a fix: `hid_user_access` and `amfi_inherit_ipc_ports` looked for a distance that is different in every kernel |
+| 1 | not found: `mmap_fourk`, which only a 16 KB kernel needs |
 
-Run every patch against it and sort them: found, not found, not needed with 4 KB pages. Compare the found ones with what the 5s port
-changes. Two of its findings to check first:
+- The 6 patches for 16 KB pages stay off, so the 5s gets 29.
+- All 82 branches in the added code end in real code. No added code carries an address of the iPod's kernel.
+- The commpage patch is at the address the 5s port changes by hand (0x70cb73c). The keystore patch enters the function the 5s port changes
+  from its outer end, through the table the driver is called by.
+- Both boot-args for 4 KB pages exist in this kernel.
 
-- The commpage is a single page that is mapped at 0xffff1000. The iPod does the same, the SE does not.
-- Copied code carries addresses of the kernel it came from. Three such pointers were wrong in the 5s port and one caused a panic. n0ir's
-  added code has to be checked for the same mistake.
-
-Done when every patch has a decision with a reason. **This step shows how much work the rest is, so the plan gets reviewed here.**
+What this does not show: whether the patched kernel starts. The camera, GPU and Wi-Fi drivers were not looked at.
 
 ### 4. Start the 5s from memory
 
@@ -176,7 +186,7 @@ Its patches are moved over from the SE's kernel as blocks. n0ir searches instead
 
 ## iPod touch 7
 
-Not planned; nobody here has one. Written down because it was asked.
+Nobody here has one, so this waits for somebody who does. Written down because it was asked.
 
 It has the iPhone 7's A10, which can run 32-bit programs, but iOS 10 never existed for it: it came with iOS 12. An iPhone 7's iOS 10 kernel
 might start on it, because the chip's own drivers are the same. What stands in the way:
@@ -187,9 +197,3 @@ might start on it, because the chip's own drivers are the same. What stands in t
 - The A10 checks in hardware that kernel code does not change after the start. n0ir changes it before, so this should not matter.
 
 A first check would only compare the two device trees, and needs no device.
-
-## Open questions
-
-1. Which 5s is it, iPhone6,1 or iPhone6,2? It is printed on the back as A1433, A1453 or A1533 (6,1), or A1457, A1518, A1528 or A1530 (6,2).
-2. May it be erased when step 5 comes?
-3. Should n0ir support both 5s models, or only the one that can be tested?
