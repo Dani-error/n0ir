@@ -168,13 +168,14 @@ for it.
 | "vendor/ has no ..." | You have a ZIP download. Use `git clone` as [above](#getting-n0ir). |
 | "of free space needed" | Free some space, or set `N0IR_HOME` to a folder on another disk. |
 | "That is recovery mode" | Start again from step 1 and let go of Power a little sooner. |
-| "checkm8 did not take" | Unplug the cable, plug it in again and re-enter DFU mode. |
+| "checkm8 got stuck" | Nothing, n0ir tries again by itself. If the iPod has left DFU mode, it shows the buttons again. |
+| "checkm8 did not take" | Unplug the cable, plug it in again, re-enter DFU mode and run the command again. |
 
 Only on Linux:
 
 | Problem | What to do |
 |---|---|
-| Stuck at checkm8 | You may not have access to the iPod's USB. Log in at the PC itself, or run it as root: `sudo .venv/bin/n0ir boot`. |
+| checkm8 gets stuck every time | You may not have access to the iPod's USB. Log in at the PC itself, or run it as root: `sudo .venv/bin/n0ir boot`. |
 | "the installer did not start on the iPod" | `usbmuxd` has to be running. Ubuntu starts it when an iPod is plugged in; `pgrep usbmuxd` prints a number if it runs. Then try again. |
 | "cannot read this computer's root certificates" | `sudo apt install ca-certificates`. Only the jailbreak needs it. |
 | "tools/ or vendor/x264 changed" | You changed the source of the iPod's programs. Only a Mac can [build those](development.md#programs-for-the-ipod). |

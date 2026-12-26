@@ -11,8 +11,9 @@ import subprocess
 import unittest
 from unittest import mock
 
-from n0ir import device, targets
-from n0ir.device import _identify, _parse_serial, Mode
+from n0ir import checkm8, device, targets
+from n0ir.device import Device, _identify, _parse_serial, Mode
+from n0ir.errors import ExploitError
 
 # From a real iPod7,1 in pwned DFU after `gaster pwn` (ECID redacted to zeros).
 PWNED_DFU_SERIAL = ("CPID:7000 CPRV:11 CPFM:03 SCEP:01 BDID:10 "
@@ -108,6 +109,40 @@ class TestNormalModeIdentification(unittest.TestCase):
         self.assertEqual(d.product_type, "iPhone99,1")
         self.assertIsNone(d.target)
         self.assertEqual(d.describe(), "iPhone99,1 in normal (booted iOS)")
+
+
+
+class TestCheckm8(unittest.TestCase):
+    """gaster can hang; that must not look like a frozen n0ir, or end the install."""
+
+    def pwn(self, tries, modes):
+        stuck = subprocess.TimeoutExpired("gaster", checkm8.LIMIT)
+        with mock.patch.object(checkm8.toolchain, "run", side_effect=[stuck if t else None for t in tries]) as run, \
+                mock.patch.object(checkm8, "detect", side_effect=[Device(m) for m in modes]), \
+                mock.patch.object(checkm8.dfu, "require_dfu", return_value=Device(Mode.DFU)), \
+                mock.patch.object(checkm8.dfu, "guide") as guide, mock.patch("builtins.print"):
+            try:
+                return checkm8.pwn().mode, run.call_count, guide.call_count
+            except ExploitError as exc:
+                return str(exc), run.call_count, guide.call_count
+
+    def test_works_at_once(self):
+        self.assertEqual(self.pwn([0], [Mode.PWNED_DFU]), (Mode.PWNED_DFU, 1, 0))
+
+    def test_stuck_then_works(self):
+        self.assertEqual(self.pwn([1, 0], [Mode.DFU, Mode.DFU, Mode.PWNED_DFU]), (Mode.PWNED_DFU, 2, 0))
+
+    def test_stuck_and_left_dfu(self):
+        self.assertEqual(self.pwn([1, 0], [Mode.RECOVERY, Mode.DFU, Mode.PWNED_DFU]), (Mode.PWNED_DFU, 2, 1))
+
+    def test_always_stuck(self):
+        text, runs, guides = self.pwn([1, 1, 1], [Mode.DFU] * 5)
+        self.assertIn("still not done", text)
+        self.assertEqual((runs, guides), (3, 0))
+
+    def test_linux_without_root_says_why(self):
+        with mock.patch.object(checkm8.sys, "platform", "linux"), mock.patch.object(checkm8.os, "geteuid", return_value=1000):
+            self.assertIn("sudo", self.pwn([1, 1, 1], [Mode.DFU] * 5)[0])
 
 
 if __name__ == "__main__":

@@ -13,10 +13,15 @@ PongoOS image (see boot.send_pongo) or boot patched images.
 """
 from __future__ import annotations
 
-from . import console, toolchain
+import os
+import subprocess
+import sys
+
+from . import console, dfu, toolchain
 from .device import Device, Mode, detect
-from .dfu import require_dfu
 from .errors import ExploitError
+
+LIMIT = 60      # seconds; a try that works takes 10 to 30
 
 
 def pwn(*, retries: int = 3) -> Device:
@@ -26,7 +31,7 @@ def pwn(*, retries: int = 3) -> Device:
     exploit a few times (the A8 bootrom heap groom is probabilistic) before
     giving up with guidance.
     """
-    dev = require_dfu()
+    dev = dfu.require_dfu()
     if dev.mode is Mode.PWNED_DFU:
         console.ok("Device is already in pwned DFU.")
         return dev
@@ -38,21 +43,29 @@ def pwn(*, retries: int = 3) -> Device:
         )
 
     console.step("Running checkm8 (gaster)")
-    last = ""
+    console.info("This takes up to half a minute. Leave the iPod plugged in, and don't press its buttons.")
     for attempt in range(1, retries + 1):
+        last = ""
         if attempt > 1:
             console.info(f"Attempt {attempt} of {retries}…")
         try:
-            toolchain.run("gaster", ["pwn"], timeout=120)
+            toolchain.run("gaster", ["pwn"], timeout=LIMIT)
+        except subprocess.TimeoutExpired:
+            last = f"gaster was still not done after {LIMIT} seconds"
+            console.warn("checkm8 got stuck, which happens now and then.")
+            if attempt < retries and detect().mode not in (Mode.DFU, Mode.PWNED_DFU):
+                dfu.guide()
         except Exception as exc:  # gaster non-zero / missing
             last = str(exc)
-            continue
         dev = detect()
         if dev.mode is Mode.PWNED_DFU:
             console.ok("checkm8 succeeded — device is in pwned DFU.")
             return dev
-        last = "gaster reported success but the device is not in pwned DFU"
+        last = last or "gaster reported success but the device is not in pwned DFU"
 
+    if sys.platform.startswith("linux") and os.geteuid():
+        last += ("\n    Over SSH, Linux may not let you use the iPod's USB. Log in at the PC itself, or run n0ir as root: "
+                 "sudo .venv/bin/n0ir boot")
     raise ExploitError(
         "checkm8 did not take after "
         f"{retries} attempts. Unplug and replug the cable, re-enter DFU, and "
