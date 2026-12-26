@@ -7,7 +7,7 @@
 | `n0ir/` | the command-line tool, in Python |
 | `n0ir/kernel/` | finds and patches the places in the kernel |
 | `n0ir/data/` | edits to iOS 6's files, and the jailbreak's package list |
-| `tools/` | C code that runs on the iPod, and its build scripts ([list](../tools/README.md)) |
+| `tools/` | the programs that run on the iPod, and the scripts that build them ([list](../tools/README.md)) |
 | `vendor/` | sources of other projects, as submodules, and the two packages for SSH |
 | `tests/` | need neither Apple's files nor an iPod |
 | `work/` | everything downloaded or built; not in git |
@@ -20,7 +20,7 @@
 |---|---|---|
 | `tools` | `tools/scripts/build_host.sh` | gaster, img4, iBoot64Patcher and the tweak converter, for the computer |
 | `ssh_root` | `jailbreak.py` | OpenSSH and bash, with `--ssh` |
-| `ios6_helpers` | `ipodtools.py` | our programs and plug-ins, built from `tools/` or unpacked |
+| `ios6_helpers` | `ipodtools.py` | our programs and plug-ins, built from `tools/ipod/` |
 | `ios6_gpu` | `tools/python/gpu/` | iOS 10's OpenGL ES, changed to load in iOS 6 |
 | `ios6_adapted` | `ios6.py` | every file that differs from stock iOS 6 |
 | `boot`, `installer` | `images.py`, `kernel/` | the two patched boot chains |
@@ -35,7 +35,7 @@ at the top of `tools/ipod/installer/installer.c`.
 
 ## Programs for the iPod
 
-`n0ir prepare` builds everything in `tools/` from source, and builds it again when you change something. Edit, run `n0ir prepare`, and
+`n0ir prepare` builds everything in `tools/ipod/` from source, and builds it again when you change something. Edit, run `n0ir prepare`, and
 the change is in the next install. `n0ir tools` builds only these programs, without Apple's firmware.
 
 A Mac with Xcode uses that. Linux, and a Mac without Xcode, use ordinary clang; `tools/scripts/lib/toolchain.sh` picks the rest:

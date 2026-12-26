@@ -1,21 +1,41 @@
 # tools
 
-Code that runs on the iPod, except for `host/`. `n0ir prepare` builds it, on macOS and Linux; `n0ir tools` builds only this
+Code that `n0ir prepare` builds on your computer, on macOS and Linux. `n0ir tools` builds only the part for the iPod
 ([more](../docs/development.md#programs-for-the-ipod)).
 
 | Folder | |
 |---|---|
+| `ipod/` | the programs that run on the iPod, in C |
+| `scripts/` | the shell scripts that build everything; `lib/` is what they share |
+| `python/` | changes iOS 10's GPU libraries for iOS 6 (`gpu/`, [notes](../docs/research/gpu.md)), and two small helpers |
+| `sdk/` | our own headers, for building without Xcode |
+
+## ipod
+
+| Folder | |
+|---|---|
 | `system/` | services iOS 6 needs on this iPod |
-| `gpu/` | iOS 10's OpenGL ES for iOS 6, and its shader compiler ([notes](../docs/research/gpu.md)) |
+| `gpu/` | what iOS 10's OpenGL ES misses on iOS 6, and its shader compiler |
 | `media/` | camera, video encoder and decoder plug-ins |
 | `tweaks/` | loads and converts tweaks; only with the jailbreak |
 | `installer/` | the program that installs iOS 6 |
 | `debug/` | for use over SSH |
-| `host/` | builds gaster, img4, iBoot64Patcher and the tweak converter for the computer, on macOS and Linux |
-| `common/` | compiler, linker and signing for the scripts, the symbols of iOS's libraries, entitlements |
-| `sdk/` | our own headers, for building without Xcode |
+| `symbols/`, `entitlements/` | for linking and signing |
 
-## system
+`common.h` has what the small programs share. To format C code: `clang-format -i <file>`, with the settings in `.clang-format`.
+
+## scripts
+
+| | |
+|---|---|
+| `build_ipod.sh` | everything in `ipod/` except the video plug-ins; it runs the next three |
+| `build_gpu_compat.sh`, `build_gl_redirector.sh`, `build_installer.sh` | two GPU libraries and the shader compiler, and the installer |
+| `build_video_encoder.sh`, `build_video_decoder.sh` | the video plug-ins, with x264 and FFmpeg |
+| `build_host.sh` | gaster, img4, iBoot64Patcher and the tweak converter, for the computer |
+| `build_linker.sh` | Apple's linker, for computers without Xcode |
+| `lib/toolchain.sh` | compiler, linker and signing: `xcode.sh` or `portable.sh` |
+
+## ipod/system
 
 | | |
 |---|---|
@@ -25,9 +45,9 @@ Code that runs on the iPod, except for `host/`. `n0ir prepare` builds it, on mac
 | `n0ir_thermal` | reports the battery's temperature; iOS 6 keeps the torch off without it |
 | `n0ir_keywrap` | protects saved passwords with a key file (loaded into securityd) |
 | `n0ir_passcode`, `n0ir_passcoded` | the passcode lock |
-| `passcode_stub` | prints the shared-cache edits that call `n0ir_passcode` |
+| `passcode_stub.s` | calls `n0ir_passcode` from the shared cache; `python/passcode_stub.py` prints the edits |
 
-## debug
+## ipod/debug
 
 | | |
 |---|---|
