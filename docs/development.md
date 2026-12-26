@@ -51,8 +51,8 @@ If a program needs another function, add it to `tools/sdk/darwin.h` and to the `
 
 Constants there have to be `#define`, as in Apple's headers: FFmpeg checks some with `#if`, which cannot see an `enum`.
 
-A different compiler makes different machine code. The programs built with clang run on the iPod too, except for the installer, which was
-only tried with Xcode's build.
+A different compiler makes different machine code. The programs built with clang run on the iPod too. Of its
+installer, `n0ir install --test` was tried, not a whole install.
 
 ## macOS and Linux
 
