@@ -114,7 +114,7 @@ command needs stops it, a kernel of another device is refused, and two parts can
 
 `tools/python/checksums.py` printed the same total before and after, on a Mac and with `N0IR_PORTABLE=1`, which builds the way Linux does.
 After merging main on 2026-12-26 both branches made the same 54,710 entries and boot images.
-Not checked: a build on a real Linux computer, and a start of the iPod with this version.
+The iPod started with this version on the same day, from an Intel Mac. Not checked: a build on a real Linux computer.
 
 Left for the first new device, because only a second one shows what is right:
 
