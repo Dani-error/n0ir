@@ -25,6 +25,8 @@ cd "$TMP/build"
     --enable-decoder=h264 --enable-pic > configure.out 2>&1 || { tail -20 configure.out; exit 1; }
 # The compile-only probes also find what iOS 6 lacks.
 edit 's/#define HAVE_(MEMALIGN|SCHED_GETAFFINITY|CLOCK_GETTIME|ALIGNED_MALLOC) 1/#define HAVE_\1 0/' config.h
+# iOS puts _ before every name. configure asks nm, and Linux's cannot read iOS's files.
+edit 's/^#define EXTERN_PREFIX ""/#define EXTERN_PREFIX "_"/; s/^#define EXTERN_ASM *$/#define EXTERN_ASM _/' config.h
 make -j"$(getconf _NPROCESSORS_ONLN)" libavcodec/libavcodec.a libavutil/libavutil.a > make.out 2>&1 \
     || { grep -i error: make.out | head; exit 1; }
 "$TOOLS/../common/cc.sh" -O2 -fno-stack-protector -D_FORTIFY_SOURCE=0 -I"$TMP/src" -I. -c "$TOOLS/n0ir_h264dec.c" -o dec.o
