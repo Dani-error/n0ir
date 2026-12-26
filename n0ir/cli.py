@@ -57,7 +57,7 @@ def cmd_prepare(args) -> int:
 
 
 def cmd_tools(args) -> int:
-    install.pack_tools(install.Options(folders=tuple(args.files or ()), yes=args.yes))
+    install.build_tools(install.Options(folders=tuple(args.files or ()), yes=args.yes))
     return 0
 
 
@@ -107,7 +107,7 @@ def cmd_doctor(_args) -> int:
         try:
             install.check_computer()
             console.ok("compiler and Python packages")
-            console.info("  the iPod's programs: " + ("built from tools/ with Xcode" if ipodtools.can_build() else "ready-built"))
+            console.info("  the iPod's programs: " + ("built with Xcode" if ipodtools.xcode() else "built with clang"))
         except N0irError as exc:
             ok = False
             console.warn(str(exc))
@@ -261,7 +261,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--no-tweaks", action="store_true",
                    help="with the jailbreak: load no tweaks this time, to remove one that breaks iOS 6")
     building(add("prepare", cmd_prepare, "download and build everything, without an iPod"))
-    c = add("tools", cmd_tools, "build the iPod's programs from tools/ and pack them for computers without Xcode")
+    c = add("tools", cmd_tools, "only build the iPod's programs from tools/")
     c.add_argument("--files", action="append", metavar="PATH", help="FFmpeg's sources, or their folder")
     c.add_argument("--yes", action="store_true", help="download missing files without asking")
     c = add("jailbreak", cmd_jailbreak, "add Cydia and tweaks to an installed iOS 6; erases nothing")

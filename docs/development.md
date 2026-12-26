@@ -35,46 +35,34 @@ at the top of `tools/installer/installer.c`.
 
 ## Programs for the iPod
 
-A Mac with Xcode builds everything in `tools/` from source, and builds it again when you change something. Edit, run `n0ir prepare`, and
-the change is in the next install.
+`n0ir prepare` builds everything in `tools/` from source, and builds it again when you change something. Edit, run `n0ir prepare`, and
+the change is in the next install. `n0ir tools` builds only these programs, without Apple's firmware.
 
-Linux, and a Mac without Xcode, use the same programs from `n0ir/data/ipod_tools.tar.xz`. After a change in `tools/` or
-`vendor/x264`, make that file again and commit it with the change:
-
-```bash
-n0ir tools
-```
-
-The file holds fingerprints of the sources. If they do not match, n0ir refuses to use it and `tests/test_portable.py` fails.
-
-### Without Xcode
-
-`n0ir tools` also builds everything except the two video plug-ins with ordinary clang. Those two stay as they are in the archive, and
-changing them needs a Mac. `tools/common/toolchain.sh` picks what replaces Xcode:
+A Mac with Xcode uses that. Linux, and a Mac without Xcode, use ordinary clang; `tools/common/toolchain.sh` picks the rest:
 
 | Xcode | Without it |
 |---|---|
-| iPhone SDK | `tools/sdk`, headers written for n0ir with only what its programs use |
-| `ld` | Apple's open-source linker for Linux; `tools/host/build_ld.sh` downloads and builds it in `work/ld64/` (needs `cmake`) |
+| iPhone SDK | `tools/sdk`, headers written for n0ir with only what its programs, x264 and FFmpeg use |
+| `ld` | Apple's open-source linker for Linux; `tools/host/build_ld.sh` downloads and builds it in `work/ld64/` |
 | `codesign` | `n0ir/sign.py` |
 
-If a program needs another function, add it to `tools/sdk/darwin.h` and to the symbol lists in `tools/common/`. On a Mac,
+If a program needs another function, add it to `tools/sdk/darwin.h` and to the `.tbd` symbol list it links with. On a Mac,
 `tests/test_sdk.py` compares every struct, constant and type with the real SDK.
 
-A different compiler makes different machine code. The programs in the repository come from Xcode. Those built without it have not run
-on an iPod yet.
+A different compiler makes different machine code. Only the programs built with Xcode have run on an iPod so far.
 
 ## macOS and Linux
 
 | On macOS | On Linux |
 |---|---|
 | `hdiutil` mounts Apple's disk images | `hfs.py` copies the files out |
-| Xcode builds the programs for the iPod | they come ready-built; `n0ir tools` can build most of them |
+| Xcode builds the programs for the iPod | clang builds them, with our own headers |
 | gaster uses IOKit, img4 CommonCrypto | libusb and OpenSSL |
 | the root certificates come from the keychain | from `ca-certificates` |
 
 Both use `sign.py` to sign the GPU libraries and `hfs.py` to put the installer in the ramdisk. `N0IR_PORTABLE=1` takes the Linux way on a
-Mac. Everything it makes should be identical to the normal build.
+Mac, except for the iPod's programs if Xcode is there. Everything but those programs, and the images and files that contain them, should
+be identical to the normal build.
 
 `tools/host/checksums.py list.txt`, after `n0ir prepare --jailbreak`, prints checksums of all of it. To compare a Mac with Linux, run the
 `linux` workflow on GitHub by hand, or put `[full build]` in a commit message. Use the same `--keychain` and `--ssh` choices on both sides.

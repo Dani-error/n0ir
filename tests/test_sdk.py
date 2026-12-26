@@ -12,7 +12,7 @@ from n0ir import ipodtools
 TOOLS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools")
 SDK = os.path.join(TOOLS, "sdk")
 OPAQUE = ("DIR", "pthread_attr_t")
-MACROS = ("_IOR(65, 79, int)", "_IOR(65, 79, long long)", "SIG_IGN == (void *)1", "MACH_MSGH_BITS(19, 21)", "MACH_MSGH_BITS_COMPLEX",
+MACROS = ("_IOR(65, 79, int)", "_IOR(65, 79, long long)", "SIG_IGN == (void (*)(int))1", "MACH_MSGH_BITS(19, 21)", "MACH_MSGH_BITS_COMPLEX",
           "S_ISREG(0100644)", "S_ISDIR(040755)", "htons(0x1234)", "(long)RTLD_DEFAULT", "sizeof(errno)", "DISPATCH_PROC_EXIT")
 
 
@@ -39,17 +39,18 @@ def expressions() -> list[str]:
         out.append(f"sizeof({name})")
         if re.search(rf"typedef [\w ]*\b(?:int|long|unsigned|u?int\d+_t)\b[\w, ]*\b{name}\b", text):
             out.append(f"({name})-1 < ({name})1")
+    out += re.findall(r"^#define ([A-Z_]\w*) (?:\(-1\)|[\d.][\w.]*|__builtin_\w+\([^)]*\))$", text, re.M)
     return out + list(MACROS)
 
 
-@unittest.skipUnless(ipodtools.can_build(), "needs Xcode")
+@unittest.skipUnless(ipodtools.xcode(), "needs Xcode")
 class TestHeaders(unittest.TestCase):
     def test_they_say_the_same_as_apples(self):
         sdk = subprocess.run(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], capture_output=True, text=True, check=True).stdout.strip()
         wanted = expressions()
         self.assertGreater(len(wanted), 300)
         source = "".join(f"#include <{h}>\n" for h in headers() if h != "darwin.h")
-        source += "".join(f"long long v{i} = (long long)({e});\n" for i, e in enumerate(wanted))
+        source += "".join(f"typeof(({e}) + 0) v{i} = ({e});\n" for i, e in enumerate(wanted))
         source += "pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;\npthread_once_t once = PTHREAD_ONCE_INIT;\n"
         for target in ("armv7-apple-ios6.0", "arm64-apple-ios10.0"):
             values = []

@@ -13,15 +13,18 @@ jobs:
           fetch-depth: 0
       - run: |
           sudo apt-get update
-          sudo apt-get install -y clang make xxd libusb-1.0-0-dev libssl-dev usbmuxd irecovery libusbmuxd-tools libimobiledevice-utils openssh-client
+          sudo apt-get install -y clang make cmake xxd libusb-1.0-0-dev libssl-dev usbmuxd irecovery libusbmuxd-tools libimobiledevice-utils openssh-client
       - run: python3 -m venv .venv && .venv/bin/pip install -e .
       - run: tools/host/build.sh work/tools
       - run: .venv/bin/n0ir doctor
-      - name: the iPod's programs, without Xcode
+      - name: the iPod's programs
         run: |
-          sudo apt-get install -y cmake
           .venv/bin/n0ir tools --yes
-          git checkout n0ir/data/ipod_tools.tar.xz
+          ls -l work/ios6_helpers
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ipod-programs
+          path: work/ios6_helpers
       - name: tests
         run: |
           .venv/bin/python -m unittest 2>&1 | tee tests.log && exit
@@ -40,7 +43,7 @@ jobs:
           fetch-depth: 0
       - run: |
           sudo apt-get update
-          sudo apt-get install -y clang make xxd libusb-1.0-0-dev libssl-dev usbmuxd irecovery libusbmuxd-tools libimobiledevice-utils openssh-client
+          sudo apt-get install -y clang make cmake xxd libusb-1.0-0-dev libssl-dev usbmuxd irecovery libusbmuxd-tools libimobiledevice-utils openssh-client
       - run: python3 -m venv .venv && .venv/bin/pip install -e .
       - run: .venv/bin/n0ir prepare --keychain --jailbreak --no-ssh --yes 2>&1 | tee prepare.log
         shell: bash

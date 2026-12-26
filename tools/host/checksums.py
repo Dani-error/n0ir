@@ -6,7 +6,7 @@
 
 usage: checksums.py <file for the full list>      prints one line per group
 
-It covers the images for both starts, our programs, and everything an install writes to the iPod: names, contents, permissions,
+The iPod's programs, and what contains them, are only the same with the same compiler. It covers the images for both starts, our programs, and everything an install writes to the iPod: names, contents, permissions,
 owners and dates. Left out are the root certificates, which each computer has its own list of, and the jailbreak's copy of the
 files it replaces, which holds the time they were built.
 """
@@ -18,7 +18,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-from n0ir import flash, install, ipodtools, roots, sources  # noqa: E402
+from n0ir import flash, install, roots, sources  # noqa: E402
 from n0ir import jailbreak as jb  # noqa: E402
 
 LEFT_OUT = {"/" + roots.STORE, jb.STATE + "/old.tar"}
@@ -45,8 +45,7 @@ def main() -> None:
         for name in sorted(os.listdir(install.path(folder))):
             if name.endswith(".img4"):
                 groups[f"{folder}/{name}"] = [content(install.path(f"{folder}/{name}"))]
-    with ipodtools.tarfile.open(ipodtools.ARCHIVE) as tar:
-        programs = sorted(n for n in tar.getnames() if n != ipodtools.STAMP)
+    programs = sorted(os.listdir(install.path(install.HELPERS)))
     groups["programs"] = [f"{n} {content(install.path(f'{install.HELPERS}/{n}'))}" for n in programs]
 
     image, tree = install.path("ios6_root.dmg"), install.path(install.TREE)

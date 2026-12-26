@@ -1,6 +1,7 @@
 #!/bin/bash
 # clang for armv7s iOS 6, for other projects' build systems. The SDK has no 32-bit libSystem, so a link becomes a
-# compile check. N0IR_SDK must hold the iPhoneOS SDK path.
+# compile check.
+. "$(dirname "$0")/toolchain.sh"
 args=(); link=1; skip=
 for a in "$@"; do
     [ -n "$skip" ] && { skip=; continue; }
@@ -11,5 +12,5 @@ for a in "$@"; do
     esac
     args+=("$a")
 done
-exec xcrun clang ${link:+-c} -target armv7s-apple-ios6.0 -isysroot "$N0IR_SDK" -marm -mfpu=neon \
-    -Wno-incompatible-sysroot -Wno-incompatible-function-pointer-types -Wno-unused-command-line-argument "${args[@]}"
+ios_clang ${link:+-c} -target armv7s-apple-ios6.0 -marm -mfpu=neon \
+    -Wno-incompatible-function-pointer-types -Wno-unused-command-line-argument "${args[@]}"

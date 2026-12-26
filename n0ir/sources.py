@@ -167,13 +167,13 @@ def vendored(*, yes: bool = False) -> None:
         raise N0irError(f"{how} failed: {r.stderr.strip()[-400:]}")
 
 
-def collect(memory: Memory, folders: list[str], *, yes: bool = False, video: bool = True,
+def collect(memory: Memory, folders: list[str], *, yes: bool = False,
             only: tuple[Source, ...] = ALL) -> dict[str, str]:
-    """{source name: path} for all of them; asks before downloading what is missing. `video`: with FFmpeg's sources."""
+    """{source name: path} for all of them; asks before downloading what is missing."""
     console.step("Looking for the files n0ir starts from")
     where = [*folders, home(), os.getcwd(), os.path.expanduser("~/Downloads")]
     found, missing = {}, []
-    for src in (s for s in only if video or s is not FFMPEG):
+    for src in only:
         path = locate(src, memory, where)
         if path:
             found[src.name] = path

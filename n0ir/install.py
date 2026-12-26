@@ -61,7 +61,7 @@ def check_computer() -> None:
         from Crypto.Cipher import AES  # noqa: F401
     except ImportError as exc:
         raise N0irError(f"a Python package is missing ({exc.name}); run: pip install -e .") from exc
-    missing = [n for n in ("clang", "make", "xxd", "ssh-keygen") if not shutil.which(n)]
+    missing = [n for n in ("clang", "make", "xxd", "ssh-keygen", "git", "perl", *(() if sys.platform == "darwin" else ("cmake",))) if not shutil.which(n)]
     if missing:
         raise N0irError(f"missing: {', '.join(missing)}. " + toolchain.hint("xcode-select --install", toolchain.DEBIAN))
 
@@ -78,16 +78,15 @@ def _need_space(size: int) -> None:
         raise N0irError(f"{sources.human(size)} of free space needed in {sources.home()}, {sources.human(free)} left")
 
 
-def pack_tools(opt: Options) -> None:
-    """`n0ir tools`: build the iPod's programs from tools/ and pack them for computers without Xcode."""
+def build_tools(opt: Options) -> None:
+    """`n0ir tools`: only build the iPod's programs, without Apple's firmware."""
     check_computer()
-    os.makedirs(sources.home(), exist_ok=True)
+    os.makedirs(path(HELPERS), exist_ok=True)
+    memory = sources.Memory(path("prepared.json"))
     sources.vendored(yes=opt.yes)
-    ffmpeg = None
-    if ipodtools.can_build():
-        ffmpeg = sources.collect(sources.Memory(path("prepared.json")), list(opt.folders), yes=opt.yes, only=(sources.FFMPEG,))[
-            sources.FFMPEG.name]
-    ipodtools.pack(ffmpeg, yes=opt.yes)
+    found = sources.collect(memory, list(opt.folders), yes=opt.yes, only=(sources.FFMPEG,))
+    ipodtools.build(path(HELPERS), found[sources.FFMPEG.name], memory, yes=opt.yes)
+    console.ok(f"the iPod's programs are in {path(HELPERS)}")
 
 
 def prepare(opt: Options) -> dict[str, str]:
@@ -99,8 +98,7 @@ def prepare(opt: Options) -> dict[str, str]:
     os.makedirs(sources.home(), exist_ok=True)
     memory = sources.Memory(path("prepared.json"))
     sources.vendored(yes=opt.yes)
-    builds = ipodtools.can_build()
-    found = sources.collect(memory, list(opt.folders), yes=opt.yes, video=builds)
+    found = sources.collect(memory, list(opt.folders), yes=opt.yes)
     ipsw10, ipsw6 = found[sources.IOS10.name], found[sources.IOS6.name]
     ticket = found[sources.TICKET.name]
 
@@ -114,11 +112,8 @@ def prepare(opt: Options) -> dict[str, str]:
     if new := todo("tools", toolchain.BUILT, *tool("host", "tweaks/n0ir_tweakfix.c"), *ours):
         script("gaster, img4 and iBoot64Patcher", *tool("host/build.sh"), path(toolchain.BUILT))
         memory.set("tools", new)
-    if builds:
-        os.makedirs(path(HELPERS), exist_ok=True)
-        ipodtools.build(path(HELPERS), found[sources.FFMPEG.name], memory)
-    else:
-        ipodtools.unpack(path(HELPERS), memory)
+    os.makedirs(path(HELPERS), exist_ok=True)
+    ipodtools.build(path(HELPERS), found[sources.FFMPEG.name], memory, yes=opt.yes)
 
     gpu = todo("gpu", GPU, *tool("gpu"), os.path.join(_ROOT, "n0ir", "sign.py"),
                *(path(f"{HELPERS}/{n}") for n in ("n0ir_chroot", "OpenGLES", "libn0irGPUCompat.dylib", "agx_compilerd")))

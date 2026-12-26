@@ -1,4 +1,4 @@
-/* The part of iOS's C interface that n0ir's own programs use, for building them without Apple's SDK.
+/* The part of iOS's C interface that n0ir's programs, x264 and FFmpeg use, for building them without Apple's SDK.
  * Written for n0ir from the public documentation of these functions; nothing is copied from Apple's headers.
  * tests/test_sdk.py compiles every program with this and with the real SDK and compares the machine code.
  * SPDX-License-Identifier: GPL-2.0-or-later */
@@ -23,20 +23,39 @@ struct timezone { int tz_minuteswest, tz_dsttime; };
 /* errors */
 int *__error(void);
 #define errno (*__error())
-enum { ENOENT = 2, EINTR = 4, EIO = 5, EEXIST = 17, EINVAL = 22, EPIPE = 32, ENOTSUP = 45, ENAMETOOLONG = 63, EILSEQ = 92 };
+enum { EPERM = 1, ENOENT = 2, EINTR = 4, EIO = 5, EBADF = 9, EDEADLK = 11, ENOMEM = 12, EACCES = 13, EFAULT = 14, EBUSY = 16, EEXIST = 17,
+       ENODEV = 19, EINVAL = 22, ENOSPC = 28, EPIPE = 32, EDOM = 33, ERANGE = 34, EAGAIN = 35, ENOTSUP = 45, ENAMETOOLONG = 63, ENOSYS = 78,
+       EILSEQ = 92 };
+void __assert_rtn(const char *, const char *, int, const char *) __attribute__((noreturn));
 
 /* memory and text */
-void *malloc(size_t), *calloc(size_t, size_t), free(void *);
-void *memcpy(void *, const void *, size_t), *memset(void *, int, size_t);
+void *malloc(size_t), *calloc(size_t, size_t), *realloc(void *, size_t), free(void *);
+int posix_memalign(void **, size_t, size_t);
+void *memcpy(void *, const void *, size_t), *memmove(void *, const void *, size_t), *memset(void *, int, size_t), *memchr(const void *, int, size_t);
 int memcmp(const void *, const void *, size_t);
-size_t strlen(const char *), strcspn(const char *, const char *);
+size_t strlen(const char *), strcspn(const char *, const char *), strspn(const char *, const char *);
 int strcmp(const char *, const char *), strncmp(const char *, const char *, size_t);
+int strcasecmp(const char *, const char *), strncasecmp(const char *, const char *, size_t), strerror_r(int, char *, size_t);
 char *strchr(const char *, int), *strrchr(const char *, int), *strstr(const char *, const char *), *strcasestr(const char *, const char *);
+char *strcpy(char *, const char *), *strncpy(char *, const char *, size_t), *strcat(char *, const char *), *strdup(const char *);
+char *strpbrk(const char *, const char *), *strtok_r(char *, const char *, char **);
 char *strerror(int);
 int atoi(const char *);
+double atof(const char *), strtod(const char *, char **);
+long strtol(const char *, char **, int);
+unsigned long strtoul(const char *, char **, int);
+long long strtoll(const char *, char **, int);
 long long atoll(const char *);
 unsigned long long strtoull(const char *, char **, int);
 char *getenv(const char *);
+int isalnum(int), isalpha(int), isdigit(int), islower(int), isprint(int), isspace(int), isupper(int), isxdigit(int), tolower(int), toupper(int);
+int abs(int);
+long labs(long);
+long long llabs(long long);
+void *bsearch(const void *, const void *, size_t, size_t, int (*)(const void *, const void *));
+void qsort(void *, size_t, size_t, int (*)(const void *, const void *));
+uint32_t arc4random(void);
+void arc4random_buf(void *, size_t), abort(void) __attribute__((noreturn));
 int setenv(const char *, const char *, int), unsetenv(const char *);
 
 /* printing */
@@ -46,10 +65,38 @@ extern FILE *__stderrp;
 int fprintf(FILE *, const char *, ...) __attribute__((format(printf, 2, 3)));
 int snprintf(char *, size_t, const char *, ...) __attribute__((format(printf, 3, 4)));
 int vsnprintf(char *, size_t, const char *, va_list), vfprintf(FILE *, const char *, va_list);
-int fputc(int, FILE *);
+int fputc(int, FILE *), fputs(const char *, FILE *);
+int printf(const char *, ...) __attribute__((format(printf, 1, 2))), sprintf(char *, const char *, ...) __attribute__((format(printf, 2, 3)));
+int sscanf(const char *, const char *, ...) __attribute__((format(scanf, 2, 3)));
 void perror(const char *);
 
 /* files */
+#define stdin __stdinp
+#define stdout __stdoutp
+#define EOF (-1)
+#define PATH_MAX 1024
+#define SEEK_CUR 1
+#define SEEK_END 2
+extern FILE *__stdinp, *__stdoutp;
+FILE *fopen(const char *, const char *), *fdopen(int, const char *);
+int fclose(FILE *), fflush(FILE *), fileno(FILE *), fseek(FILE *, long, int), fseeko(FILE *, off_t, int), remove(const char *);
+long ftell(FILE *);
+#define _IONBF 2
+int setvbuf(FILE *, char *, int, size_t);
+off_t ftello(FILE *);
+size_t fread(void *, size_t, size_t, FILE *), fwrite(const void *, size_t, size_t, FILE *);
+int isatty(int), mkstemp(char *);
+long sysconf(int);
+#define _SC_NPROCESSORS_CONF 57
+#define _SC_NPROCESSORS_ONLN 58
+#define _SC_PAGESIZE 29
+#define PROT_READ 1
+#define PROT_WRITE 2
+#define MAP_SHARED 1
+#define MAP_PRIVATE 2
+#define MAP_FAILED ((void *)-1)
+void *mmap(void *, size_t, int, int, int, off_t);
+int munmap(void *, size_t);
 enum { O_RDONLY = 0, O_WRONLY = 1, O_RDWR = 2, O_NONBLOCK = 4, O_APPEND = 8, O_NOFOLLOW = 0x100, O_CREAT = 0x200, O_TRUNC = 0x400,
        O_EXCL = 0x800, O_EVTONLY = 0x8000 };
 enum { F_SETFD = 2, F_SETFL = 4, F_FULLFSYNC = 51, FD_CLOEXEC = 1 };
@@ -65,6 +112,13 @@ struct stat {
     off_t st_size; blkcnt_t st_blocks; blksize_t st_blksize; uint32_t st_flags, st_gen; int32_t n0ir_spare; int64_t n0ir_more[2];
 };
 #define st_mtime st_mtimespec.tv_sec
+#define S_IFMT 0170000
+#define S_IRUSR 0400
+#define S_IWUSR 0200
+#define S_IRGRP 040
+#define S_IWGRP 020
+#define S_IROTH 04
+#define S_IWOTH 02
 #define S_ISDIR(m) (((m) & 0170000) == 0040000)
 #define S_ISREG(m) (((m) & 0170000) == 0100000)
 int stat(const char *, struct stat *), lstat(const char *, struct stat *), fstat(int, struct stat *);
@@ -78,7 +132,7 @@ DIR *opendir(const char *);
 struct dirent *readdir(DIR *);
 int closedir(DIR *);
 int ioctl(int, unsigned long, ...);
-#define _IOR(group, n, type) (0x40000000u | (uint32_t)(sizeof(type) & 0x1fff) << 16 | (group) << 8 | (n))
+#define _IOR(group, n, type) (0x40000000u | (sizeof(type) & 0x1fff) << 16 | (group) << 8 | (n))
 
 /* waiting for changes */
 struct kevent { uintptr_t ident; int16_t filter; uint16_t flags; uint32_t fflags; intptr_t data; void *udata; };
@@ -98,10 +152,21 @@ uid_t getuid(void);
 unsigned sleep(unsigned), alarm(unsigned);
 int usleep(unsigned);
 time_t time(time_t *);
+typedef unsigned long clock_t;
+#define CLOCKS_PER_SEC ((clock_t)1000000)
+clock_t clock(void);
+int gettimeofday(struct timeval *, void *), nanosleep(const struct timespec *, struct timespec *);
+struct tm { int tm_sec, tm_min, tm_hour, tm_mday, tm_mon, tm_year, tm_wday, tm_yday, tm_isdst; long tm_gmtoff; char *tm_zone; };
+struct tm *gmtime_r(const time_t *, struct tm *), *localtime_r(const time_t *, struct tm *);
+time_t mktime(struct tm *);
+size_t strftime(char *, size_t, const char *, const struct tm *);
 void _exit(int) __attribute__((noreturn)), exit(int) __attribute__((noreturn));
 #define WIFEXITED(s) (((s) & 0177) == 0)
 #define WEXITSTATUS(s) ((s) >> 8 & 0xff)
 #define WTERMSIG(s) ((s) & 0177)
+#define CTL_HW 6
+#define HW_NCPU 3
+int sysctl(int *, unsigned, void *, size_t *, void *, size_t);
 int sysctlbyname(const char *, void *, size_t *, void *, size_t);
 
 /* network */
@@ -121,12 +186,30 @@ ssize_t recv(int, void *, size_t, int);
 
 /* threads */
 typedef struct n0ir_thread *pthread_t;
-typedef struct n0ir_thread_attr pthread_attr_t;
+typedef struct { long n0ir_kind; char n0ir_data[sizeof(long) == 8 ? 56 : 36]; } pthread_attr_t;
+typedef struct { long n0ir_kind; char n0ir_data[8]; } pthread_mutexattr_t;
+typedef struct { long n0ir_kind; char n0ir_data[sizeof(long)]; } pthread_condattr_t;
+typedef struct { long n0ir_kind; char n0ir_data[sizeof(long) == 8 ? 40 : 24]; } pthread_cond_t;
 typedef struct { long n0ir_kind; char n0ir_data[sizeof(long) == 8 ? 56 : 40]; } pthread_mutex_t;
 typedef struct { long n0ir_kind; char n0ir_data[sizeof(long)]; } pthread_once_t;
 #define PTHREAD_MUTEX_INITIALIZER { 0x32AAABA7, { 0 } }
+#define PTHREAD_COND_INITIALIZER { 0x3CB0B1BB, { 0 } }
 #define PTHREAD_ONCE_INIT { 0x30B1BCBA, { 0 } }
 int pthread_create(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *), pthread_once(pthread_once_t *, void (*)(void));
+int pthread_join(pthread_t, void **), pthread_setname_np(const char *);
+int pthread_mutex_init(pthread_mutex_t *, const pthread_mutexattr_t *), pthread_mutex_destroy(pthread_mutex_t *);
+#define PTHREAD_MUTEX_ERRORCHECK 1
+#define PTHREAD_MUTEX_RECURSIVE 2
+int pthread_mutexattr_init(pthread_mutexattr_t *), pthread_mutexattr_settype(pthread_mutexattr_t *, int);
+int pthread_mutexattr_destroy(pthread_mutexattr_t *);
+int pthread_cond_init(pthread_cond_t *, const pthread_condattr_t *), pthread_cond_destroy(pthread_cond_t *);
+int pthread_cond_wait(pthread_cond_t *, pthread_mutex_t *), pthread_cond_timedwait(pthread_cond_t *, pthread_mutex_t *, const struct timespec *);
+int pthread_cond_signal(pthread_cond_t *), pthread_cond_broadcast(pthread_cond_t *);
+struct sched_param { int sched_priority; char n0ir_data[4]; };
+#define SCHED_OTHER 1
+#define SCHED_RR 2
+#define SCHED_FIFO 4
+int pthread_setschedparam(pthread_t, int, const struct sched_param *), sched_get_priority_max(int), sched_get_priority_min(int);
 int pthread_mutex_lock(pthread_mutex_t *), pthread_mutex_unlock(pthread_mutex_t *);
 
 /* libraries */

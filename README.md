@@ -26,7 +26,7 @@ brew install libirecovery libusb libusbmuxd libimobiledevice
 **Linux**, on Debian or Ubuntu ([where to put it, and what was tested](docs/install.md#linux)):
 
 ```bash
-sudo apt install git python3-venv clang make xxd libusb-1.0-0-dev libssl-dev usbmuxd irecovery libusbmuxd-tools libimobiledevice-utils openssh-client
+sudo apt install git python3-venv clang make cmake xxd libusb-1.0-0-dev libssl-dev usbmuxd irecovery libusbmuxd-tools libimobiledevice-utils openssh-client
 ```
 
 Then, on both:

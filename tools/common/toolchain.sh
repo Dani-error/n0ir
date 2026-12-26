@@ -6,6 +6,8 @@ TOOLS_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 if [ "$(uname)" = Darwin ] && [ -z "${N0IR_PORTABLE:-}" ]; then
     ios_clang() { xcrun --sdk iphoneos clang -Wno-incompatible-sysroot "$@"; }
     ios_ld() { xcrun ld "$@"; }
+    ios_library() { echo "$1"; }            # what to give the linker for a static library
+    IOS_AR=ar IOS_RANLIB=ranlib
     ios_program64() {       # <source> <output file> [framework]
         xcrun --sdk iphoneos clang -arch arm64 -mios-version-min=10.0 -Os -Wall -Wno-unused-function -Wl,-no_fixup_chains \
             "$1" ${3:+-framework "$3"} -o "$2"
@@ -27,6 +29,8 @@ else
         rm -rf "$tmp"
         return $code
     }
+    ios_library() { echo "-filelist $1"; }
+    IOS_AR=$TOOLS_ROOT/common/ar.sh IOS_RANLIB=true
     ios_program64() {
         local obj code=0
         obj=$(mktemp)
@@ -53,3 +57,6 @@ else
     }
     ios_sign() { PYTHONPATH=$TOOLS_ROOT/.. "${N0IR_PYTHON:-python3}" -m n0ir.sign "$@"; }
 fi
+edit() {        # <sed expression> <file>; `sed -i` is not the same everywhere
+    sed -E "$1" "$2" > "$2.new" && mv "$2.new" "$2"
+}

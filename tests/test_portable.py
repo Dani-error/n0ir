@@ -1,7 +1,7 @@
 # n0ir - iOS 6 on the iPod touch 6G.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""What replaces macOS's own tools: reading disk images, signing, and the ready-built programs."""
+"""What replaces macOS's own tools: reading disk images, signing, and building the iPod's programs."""
 import contextlib
 import os
 import shutil
@@ -9,7 +9,6 @@ import socket
 import struct
 import subprocess
 import sys
-import tarfile
 import tempfile
 import unittest
 from unittest import mock
@@ -142,47 +141,43 @@ class TestImages(unittest.TestCase):
             hfs.replace(raw, "usr/local/bin/prog", bytes(200 << 20))
 
 
-class TestReadyBuilt(unittest.TestCase):
-    def test_the_archive_matches_the_sources(self):
-        with tarfile.open(ipodtools.ARCHIVE) as tar:
-            made_from = tar.extractfile(ipodtools.STAMP).read().decode()
-            names = tar.getnames()
-        self.assertEqual(made_from, ipodtools.stamp(), "tools/ or vendor/x264 changed: run `n0ir tools`")
-        for name in (ipodtools.INSTALLER, "OpenGLES", "H264H2.videoencoder", "H264H2.videodecoder", "H6ISP.mediacapture"):
-            self.assertIn(name, names)
+class TestPrograms(unittest.TestCase):
+    """Which compiler builds the iPod's programs, and when again."""
 
-    def test_unpacking_and_changed_sources(self):
-        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(None):
-            memory, out = sources.Memory(f"{d}/m.json"), f"{d}/out"
-            ipodtools.unpack(out, memory)
-            self.assertTrue(os.access(f"{out}/n0ir_ui", os.X_OK))
-            self.assertFalse(os.path.exists(f"{out}/{ipodtools.STAMP}"))
-            with mock.patch.object(ipodtools.tarfile, "open") as again:
-                ipodtools.unpack(out, memory)
-                again.assert_not_called()
-            with mock.patch.object(ipodtools, "stamps", return_value={"helpers": "other"}), self.assertRaises(N0irError):
-                ipodtools.unpack(out, memory)
+    def build(self, folder: str, memory: sources.Memory, xcode: bool) -> list[tuple[str, dict | None]]:
+        ran = []
 
-    def test_without_xcode_the_video_plugins_come_from_the_archive(self):
-        def helpers(what, *argv, env=None):
-            self.assertEqual(env["N0IR_PORTABLE"], "1")
-            with open(os.path.join(argv[-1], "n0ir_ui"), "wb") as f:
-                f.write(b"new")
+        def script(what, *argv, env=None):
+            ran.append((os.path.basename(argv[0]), env))
+            for name in {"build.sh": ["n0ir_ui"], "build_encoder.sh": ["H264H2.videoencoder"],
+                         "build_decoder.sh": ["H264H2.videodecoder"]}[ran[-1][0]]:
+                with open(os.path.join(argv[-1], name), "wb"):
+                    pass
 
-        _, before = ipodtools.packed()
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(ipodtools, "script", helpers), \
+        with mock.patch.object(ipodtools, "script", script), mock.patch.object(ipodtools, "xcode", return_value=xcode), \
                 mock.patch.dict(os.environ, {"N0IR_LD": sys.executable}):
-            new = os.path.join(d, "tools.tar.xz")
-            shutil.copy(ipodtools.ARCHIVE, new)
-            with mock.patch.object(ipodtools, "ARCHIVE", new):
-                ipodtools.pack(None)
-                made, files = ipodtools.packed()
-                self.assertEqual(made, ipodtools.stamps())
-                self.assertEqual(files["n0ir_ui"], b"new")
-                self.assertEqual(files["H264H2.videoencoder"], before["H264H2.videoencoder"])
-                changed = {**made, "encoder": "other"}
-                with mock.patch.object(ipodtools, "packed", return_value=(changed, files)), self.assertRaises(N0irError):
-                    ipodtools.pack(None)
+            ipodtools.build(folder, "/ffmpeg.tar.xz", memory)
+        return ran
+
+    def test_with_and_without_xcode(self):
+        with tempfile.TemporaryDirectory() as d:
+            memory = sources.Memory(f"{d}/m.json")
+            everything = ["build.sh", "build_encoder.sh", "build_decoder.sh"]
+            self.assertEqual(self.build(d, memory, True), [(n, None) for n in everything])
+            self.assertEqual(self.build(d, memory, True), [])
+            ran = self.build(d, memory, False)
+            self.assertEqual([n for n, _ in ran], everything)
+            self.assertTrue(all(e["N0IR_PORTABLE"] == "1" and e["N0IR_LD"] == sys.executable for _, e in ran))
+            os.remove(f"{d}/H264H2.videodecoder")
+            self.assertEqual([n for n, _ in self.build(d, memory, False)], ["build_decoder.sh"])
+
+    def test_the_linker_is_not_downloaded_without_asking(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"N0IR_HOME": d}), contextlib.redirect_stdout(None), \
+                mock.patch.object(ipodtools, "script") as script, mock.patch.object(ipodtools.console, "ask", return_value=False):
+            os.environ.pop("N0IR_LD", None)
+            with self.assertRaises(N0irError):
+                ipodtools._linker(False)
+            script.assert_not_called()
 
 
 class TestCertificates(unittest.TestCase):

@@ -1,7 +1,6 @@
 # tools
 
-Code that runs on the iPod, except for `host/`. On a Mac with Xcode `n0ir prepare` builds it; to build by hand, run
-`tools/build.sh <folder>`. Linux uses ready-built programs, and `n0ir tools` makes them again
+Code that runs on the iPod, except for `host/`. `n0ir prepare` builds it, on macOS and Linux; `n0ir tools` builds only this
 ([more](../docs/development.md#programs-for-the-ipod)).
 
 | Folder | |

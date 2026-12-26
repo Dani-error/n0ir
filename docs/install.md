@@ -22,10 +22,11 @@ brew install libirecovery libusb libusbmuxd libimobiledevice
 On Debian or Ubuntu:
 
 ```bash
-sudo apt install git python3-venv clang make xxd libusb-1.0-0-dev libssl-dev usbmuxd irecovery libusbmuxd-tools libimobiledevice-utils openssh-client
+sudo apt install git python3-venv clang make cmake xxd libusb-1.0-0-dev libssl-dev usbmuxd irecovery libusbmuxd-tools libimobiledevice-utils openssh-client
 ```
 
-Package names for other distributions are not known. You do not need Xcode: the programs for the iPod come ready-built.
+Package names for other distributions are not known. The first `n0ir install` also asks to download and build the linker for iOS programs,
+which no distribution packages.
 
 - **Use a PC that runs Linux directly.** WSL and virtual machines are untested. They put a virtual layer in front of USB, and checkm8
   needs exact timing.
@@ -73,7 +74,7 @@ n0ir install
    | `IM4M8` from Legacy iOS Kit | boot ticket |
    | FFmpeg source (macOS only) | playing video |
 
-3. It builds everything into `work/`. This takes a few minutes the first time.
+3. It builds everything into `work/`. This takes a few minutes the first time, and longer on Linux.
 4. You type `erase` and put the iPod in DFU mode. The iPod shows its progress.
 5. You enter DFU mode once more, and iOS 6 starts with its Setup. Choose to set it up as new; restoring a backup is untested.
 
@@ -179,4 +180,3 @@ Only on Linux:
 | checkm8 gets stuck every time | You may not have access to the iPod's USB. Log in at the PC itself, or run it as root: `sudo .venv/bin/n0ir boot`. |
 | "the installer did not start on the iPod" | `usbmuxd` has to be running. Ubuntu starts it when an iPod is plugged in; `pgrep usbmuxd` prints a number if it runs. Then try again. |
 | "cannot read this computer's root certificates" | `sudo apt install ca-certificates`. Only the jailbreak needs it. |
-| "tools/ or vendor/x264 changed" | You changed the source of the iPod's programs. Run `n0ir tools` to [build them](development.md#programs-for-the-ipod) again. |
