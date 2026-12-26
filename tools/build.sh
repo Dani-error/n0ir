@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build what n0ir puts on the iPod, except the video plug-ins (media/build_*.sh).
-# Usage: tools/build.sh <out dir>      (needs Xcode; `n0ir prepare` and `n0ir tools` run it)
+# Usage: tools/build.sh <out dir>      (needs Xcode or common/toolchain.sh's replacements; `n0ir prepare` and `n0ir tools` run it)
 #
 # The SDK has no 32-bit libSystem, so everything links against common/libSystem.tbd, which lists only symbols iOS 6 has.
 # -marm: the linker drops the Thumb bit of constructors, and the host process would die in ours.
@@ -11,28 +11,29 @@ OUT=$(cd "$OUT" && pwd)
 cd "$(dirname "$0")"
 OBJ=$(mktemp -d)
 trap 'rm -rf "$OBJ"' EXIT
+. common/toolchain.sh
 SYS=common/libSystem.tbd
-LD=(xcrun ld -arch armv7 -platform_version ios 6.0 6.0)
+LD=(ios_ld -arch armv7 -platform_version ios 6.0 6.0)
 
 bare() {        # <source>: declares what it uses itself, no SDK headers
-    xcrun clang -target armv7-apple-ios6.0 -marm -Os -ffreestanding -fno-builtin -fno-stack-protector -w \
+    ios_clang -target armv7-apple-ios6.0 -marm -Os -ffreestanding -fno-builtin -fno-stack-protector -w \
         -c "$1.c" -o "$OBJ/$(basename "$1").o"
 }
-hosted() {      # <source>: ordinary C with the SDK's headers
-    xcrun --sdk iphoneos clang -target armv7-apple-ios6.0 -marm -Os -fno-stack-protector -D_FORTIFY_SOURCE=0 -Wall \
+hosted() {      # <source>: ordinary C with the SDK's headers, or ours
+    ios_clang -target armv7-apple-ios6.0 -marm -Os -fno-stack-protector -D_FORTIFY_SOURCE=0 -Wall \
         -Wno-deprecated-declarations -c "$1.c" -o "$OBJ/$(basename "$1").o"
 }
 program() {     # <name> [entitlements] [more libraries]
     local name=$1 ent=${2:-}
     shift; [ $# -eq 0 ] || shift
     "${LD[@]}" -e _main -o "$OUT/$name" "$OBJ/$name.o" "$@" $SYS
-    codesign -f -s - ${ent:+--entitlements "$ent"} "$OUT/$name"
+    ios_sign "$OUT/$name" $ent
 }
 library() {     # <name> [more libraries]
     local name=$1
     shift
     "${LD[@]}" -dylib -install_name "/usr/lib/$name.dylib" -o "$OUT/$name.dylib" "$OBJ/$name.o" "$@" $SYS
-    codesign -f -s - "$OUT/$name.dylib"
+    ios_sign "$OUT/$name.dylib"
 }
 framework() {   # <file> <install name> <symbols>
     printf -- "--- !tapi-tbd\ntbd-version: 4\ntargets: [ armv7-ios ]\ninstall-name: '%s'\nexports:\n  - targets: [ armv7-ios ]\n    symbols: [ %s ]\n...\n" "$2" "$3" > "$OBJ/$1.tbd"
@@ -67,11 +68,11 @@ library n0ir_tweaks
 
 # The camera plug-in needs hardware division: armv7s.
 sed 's/armv7-ios/armv7s-ios/' $SYS > "$OBJ/sys7s.tbd"
-xcrun clang -target armv7s-apple-ios6.0 -marm -O2 -fno-stack-protector -Wall -Wno-unused-function -Wno-incompatible-sysroot \
+ios_clang -target armv7s-apple-ios6.0 -marm -O2 -fno-stack-protector -Wall -Wno-unused-function \
     -c media/n0ir_h6isp.c -o "$OBJ/cam.o"
-xcrun ld -arch armv7s -platform_version ios 6.0 6.0 -dylib -install_name /System/Library/MediaCapture/H6ISP.mediacapture \
+ios_ld -arch armv7s -platform_version ios 6.0 6.0 -dylib -install_name /System/Library/MediaCapture/H6ISP.mediacapture \
     -exported_symbol _H6ISPCaptureDeviceCreate -o "$OUT/H6ISP.mediacapture" "$OBJ/cam.o" "$OBJ/sys7s.tbd"
-codesign -f -s - "$OUT/H6ISP.mediacapture"
+ios_sign "$OUT/H6ISP.mediacapture"
 
 gpu/build_shim.sh "$OUT"
 gpu/build_redirector.sh "$OUT"

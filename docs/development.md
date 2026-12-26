@@ -39,20 +39,37 @@ A Mac with Xcode builds everything in `tools/` from source, and builds it again 
 the change is in the next install.
 
 Linux, and a Mac without Xcode, use the same programs from `n0ir/data/ipod_tools.tar.xz`. After a change in `tools/` or
-`vendor/x264`, make that file again on a Mac and commit it with the change:
+`vendor/x264`, make that file again and commit it with the change:
 
 ```bash
 n0ir tools
 ```
 
-The file holds a fingerprint of the sources. If they do not match, n0ir refuses to use it and `tests/test_portable.py` fails.
+The file holds fingerprints of the sources. If they do not match, n0ir refuses to use it and `tests/test_portable.py` fails.
+
+### Without Xcode
+
+`n0ir tools` also builds everything except the two video plug-ins with ordinary clang. Those two stay as they are in the archive, and
+changing them needs a Mac. `tools/common/toolchain.sh` picks what replaces Xcode:
+
+| Xcode | Without it |
+|---|---|
+| iPhone SDK | `tools/sdk`, headers written for n0ir with only what its programs use |
+| `ld` | Apple's open-source linker for Linux; `tools/host/build_ld.sh` downloads and builds it in `work/ld64/` (needs `cmake`) |
+| `codesign` | `n0ir/sign.py` |
+
+If a program needs another function, add it to `tools/sdk/darwin.h` and to the symbol lists in `tools/common/`. On a Mac,
+`tests/test_sdk.py` compares every struct, constant and type with the real SDK.
+
+A different compiler makes different machine code. The programs in the repository come from Xcode. Those built without it have not run
+on an iPod yet.
 
 ## macOS and Linux
 
 | On macOS | On Linux |
 |---|---|
 | `hdiutil` mounts Apple's disk images | `hfs.py` copies the files out |
-| Xcode builds the programs for the iPod | they come ready-built |
+| Xcode builds the programs for the iPod | they come ready-built; `n0ir tools` can build most of them |
 | gaster uses IOKit, img4 CommonCrypto | libusb and OpenSSL |
 | the root certificates come from the keychain | from `ca-certificates` |
 

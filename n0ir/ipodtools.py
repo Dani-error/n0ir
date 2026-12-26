@@ -3,8 +3,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Our own programs for the iPod, from tools/.
 
-A Mac with Xcode builds them. For every other computer they come ready-built in data/ipod_tools.tar.xz, which holds a
-fingerprint of the sources it was made from. After a change in tools/, `n0ir tools` makes that file again, on a Mac.
+A Mac with Xcode builds them. For every other computer they come ready-built in data/ipod_tools.tar.xz, which holds
+fingerprints of the sources it was made from. After a change in tools/, `n0ir tools` makes that file again. Without Xcode it uses
+clang, our own headers and Apple's open-source linker (tools/common/toolchain.sh), for everything but the video plug-ins.
 """
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ import io
 import os
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 
@@ -24,6 +26,7 @@ _TOOLS = os.path.join(_ROOT, "tools")
 ARCHIVE = os.path.join(_ROOT, "n0ir", "data", "ipod_tools.tar.xz")
 STAMP = "SOURCES"
 INSTALLER = "n0ir_installer"
+LINKER = "ld64"
 
 
 def tool(*names: str) -> list[str]:
@@ -50,9 +53,9 @@ def fingerprint(*parts: object) -> str:
     return h.hexdigest()
 
 
-def script(what: str, *argv: str) -> None:
+def script(what: str, *argv: str, env: dict[str, str] | None = None) -> None:
     console.info(f"· {what}")
-    r = subprocess.run(argv, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    r = subprocess.run(argv, capture_output=True, text=True, stdin=subprocess.DEVNULL, env={**os.environ, **(env or {})})
     if r.returncode:
         tail = (r.stderr + r.stdout).strip().splitlines()[-8:]
         raise N0irError(f"{what} failed:\n    " + "\n    ".join(tail))
@@ -70,7 +73,7 @@ def _parts() -> list[tuple[str, str, str, list[str], tuple]]:
     video = [("encoder", "H264H2.videoencoder", "media/build_encoder.sh", [x264]),
              ("decoder", "H264H2.videodecoder", "media/build_decoder.sh", [sources.FFMPEG.name, x264])]
     return [("helpers", "n0ir_ui", "helper programs", tool("build.sh"),
-             tuple(tool("build.sh", "common", "system", "tweaks", "debug", "installer", "media/n0ir_h6isp.c",
+             tuple(tool("build.sh", "common", "sdk", "system", "tweaks", "debug", "installer", "media/n0ir_h6isp.c",
                         "gpu/build_shim.sh", "gpu/build_redirector.sh", "gpu/agx_compilerd.c", "gpu/n0ir_chroot.c",
                         "gpu/n0ir_gltest.c", "gpu/n0ir_gpucompat.c", "gpu/n0ir_gl_rowbytes.c")))] + [
         (name, plugin, f"video {name} (takes a minute or two)", tool(file) + tars,
@@ -78,9 +81,21 @@ def _parts() -> list[tuple[str, str, str, list[str], tuple]]:
         for name, plugin, file, tars in video]
 
 
+def stamps() -> dict[str, str]:
+    """The fingerprint of what each part is built from."""
+    return {name: fingerprint(name, *needs) for name, _, _, _, needs in _parts()}
+
+
 def stamp() -> str:
-    """The fingerprint of everything the programs are built from."""
-    return fingerprint(*(fingerprint(name, *needs) for name, _, _, _, needs in _parts()))
+    return "".join(f"{name} {value}\n" for name, value in stamps().items())
+
+
+def packed() -> tuple[dict[str, str], dict[str, bytes]]:
+    """What the archive holds: the fingerprints, and the files."""
+    with tarfile.open(ARCHIVE) as tar:
+        files = {m.name: tar.extractfile(m).read() for m in tar if m.isfile() and "/" not in m.name}
+    lines = [line.split() for line in files.pop(STAMP, b"").decode().splitlines()]
+    return dict(line for line in lines if len(line) == 2), files
 
 
 def build(folder: str, ffmpeg: str, memory: sources.Memory) -> None:
@@ -102,11 +117,9 @@ def unpack(folder: str, memory: sources.Memory) -> None:
     console.info("· the iPod's programs, ready-built")
     if not wanted:
         raise N0irError(f"no {ARCHIVE}; get n0ir again, or make it with `n0ir tools` on a Mac")
-    with tarfile.open(ARCHIVE) as tar:
-        files = {m.name: tar.extractfile(m).read() for m in tar if m.isfile() and "/" not in m.name}
-    if files.pop(STAMP, b"").decode() != now[1]:
-        raise N0irError("tools/ or vendor/x264 changed since the iPod's programs were built, and only a Mac with Xcode can\n"
-                        "    build them. Run `n0ir tools` there and copy n0ir/data/ipod_tools.tar.xz here")
+    made, files = packed()
+    if made != stamps():
+        raise N0irError("tools/ or vendor/x264 changed since the iPod's programs were built. Run `n0ir tools` to build them again")
     shutil.rmtree(folder, ignore_errors=True)
     os.makedirs(folder)
     for name, data in files.items():
@@ -118,14 +131,41 @@ def unpack(folder: str, memory: sources.Memory) -> None:
     memory.set("ready-built", now)
 
 
-def pack(ffmpeg: str) -> None:
-    """Build everything from scratch and make the archive."""
-    if not can_build():
-        raise N0irError("building the iPod's programs needs a Mac with Xcode and the iOS SDK")
+def _linker(yes: bool) -> str:
+    """Apple's open-source linker, built the first time."""
+    linker = os.environ.get("N0IR_LD") or os.path.join(sources.home(), LINKER, "ld")
+    if not os.path.exists(linker):
+        if sys.platform != "darwin" and not shutil.which("cmake"):
+            raise N0irError("cmake is missing; on Debian or Ubuntu: sudo apt install cmake")
+        console.info("Without Xcode this needs Apple's open-source linker, from github.com/tpoechtrager (cctools-port, apple-libdispatch)")
+        if not yes and not console.ask("Download and build it now?", default=False):
+            raise N0irError("the linker for iOS is missing")
+        script("the linker (about a minute)", *tool("host/build_ld.sh"), os.path.dirname(linker))
+    return linker
+
+
+def _build_portable(folder: str, yes: bool) -> None:
+    """Build without Xcode. The video plug-ins cannot be built this way, so they come from the archive."""
+    made, files = packed() if os.path.isfile(ARCHIVE) else ({}, {})
+    for name, plugin, what, argv, needs in _parts():
+        if name == "helpers":
+            script(what, *argv, folder, env={"N0IR_PORTABLE": "1", "N0IR_LD": _linker(yes), "N0IR_PYTHON": sys.executable})
+        elif made.get(name) == fingerprint(name, *needs) and plugin in files:
+            with open(os.path.join(folder, plugin), "wb") as f:
+                f.write(files[plugin])
+        else:
+            raise N0irError(f"the source of the video {name} changed, and only a Mac with Xcode can build it. Run `n0ir tools` there")
+
+
+def pack(ffmpeg: str | None, *, yes: bool = False) -> None:
+    """Build everything from scratch and make the archive. FFmpeg's source is only needed with Xcode."""
     with tempfile.TemporaryDirectory() as tmp:
         folder = os.path.join(tmp, "out")
         os.makedirs(folder)
-        build(folder, ffmpeg, sources.Memory(os.path.join(tmp, "memory.json")))
+        if ffmpeg:
+            build(folder, ffmpeg, sources.Memory(os.path.join(tmp, "memory.json")))
+        else:
+            _build_portable(folder, yes)
         with tarfile.open(ARCHIVE + ".new", "w:xz", format=tarfile.USTAR_FORMAT, preset=9) as tar:
             for name in [STAMP, *sorted(os.listdir(folder))]:
                 if name == STAMP:

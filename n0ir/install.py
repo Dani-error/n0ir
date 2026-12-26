@@ -80,10 +80,14 @@ def _need_space(size: int) -> None:
 
 def pack_tools(opt: Options) -> None:
     """`n0ir tools`: build the iPod's programs from tools/ and pack them for computers without Xcode."""
+    check_computer()
     os.makedirs(sources.home(), exist_ok=True)
     sources.vendored(yes=opt.yes)
-    found = sources.collect(sources.Memory(path("prepared.json")), list(opt.folders), yes=opt.yes, only=(sources.FFMPEG,))
-    ipodtools.pack(found[sources.FFMPEG.name])
+    ffmpeg = None
+    if ipodtools.can_build():
+        ffmpeg = sources.collect(sources.Memory(path("prepared.json")), list(opt.folders), yes=opt.yes, only=(sources.FFMPEG,))[
+            sources.FFMPEG.name]
+    ipodtools.pack(ffmpeg, yes=opt.yes)
 
 
 def prepare(opt: Options) -> dict[str, str]:

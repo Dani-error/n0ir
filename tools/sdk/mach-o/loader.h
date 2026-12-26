@@ -1,0 +1,15 @@
+/* See ../darwin.h. SPDX-License-Identifier: GPL-2.0-or-later */
+#ifndef N0IR_LOADER_H
+#define N0IR_LOADER_H
+#include <stdint.h>
+struct mach_header { uint32_t magic; int32_t cputype, cpusubtype; uint32_t filetype, ncmds, sizeofcmds, flags; };
+struct load_command { uint32_t cmd, cmdsize; };
+struct segment_command { uint32_t cmd, cmdsize; char segname[16]; uint32_t vmaddr, vmsize, fileoff, filesize; int32_t maxprot, initprot;
+                         uint32_t nsects, flags; };
+struct section { char sectname[16], segname[16]; uint32_t addr, size, offset, align, reloff, nreloc, flags, reserved1, reserved2; };
+struct symtab_command { uint32_t cmd, cmdsize, symoff, nsyms, stroff, strsize; };
+struct dysymtab_command { uint32_t cmd, cmdsize, ilocalsym, nlocalsym, iextdefsym, nextdefsym, iundefsym, nundefsym, tocoff, ntoc, modtaboff,
+                          nmodtab, extrefsymoff, nextrefsyms, indirectsymoff, nindirectsyms, extreloff, nextrel, locreloff, nlocrel; };
+enum { LC_SEGMENT = 1, LC_SYMTAB = 2, LC_DYSYMTAB = 11 };
+enum { SECTION_TYPE = 0xff, S_NON_LAZY_SYMBOL_POINTERS = 6, S_LAZY_SYMBOL_POINTERS = 7 };
+#endif

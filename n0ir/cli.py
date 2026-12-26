@@ -261,7 +261,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--no-tweaks", action="store_true",
                    help="with the jailbreak: load no tweaks this time, to remove one that breaks iOS 6")
     building(add("prepare", cmd_prepare, "download and build everything, without an iPod"))
-    c = add("tools", cmd_tools, "build the iPod's programs from tools/ and pack them for computers without Xcode (needs a Mac)")
+    c = add("tools", cmd_tools, "build the iPod's programs from tools/ and pack them for computers without Xcode")
     c.add_argument("--files", action="append", metavar="PATH", help="FFmpeg's sources, or their folder")
     c.add_argument("--yes", action="store_true", help="download missing files without asking")
     c = add("jailbreak", cmd_jailbreak, "add Cydia and tweaks to an installed iOS 6; erases nothing")

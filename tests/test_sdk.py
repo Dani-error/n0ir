@@ -1,0 +1,69 @@
+# n0ir - iOS 6 on the iPod touch 6G.
+# Copyright (C) 2026  n0ir contributors
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""tools/sdk, our own headers for the iPod's programs, against the SDK from Xcode."""
+import os
+import re
+import subprocess
+import unittest
+
+from n0ir import ipodtools
+
+TOOLS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools")
+SDK = os.path.join(TOOLS, "sdk")
+OPAQUE = ("DIR", "pthread_attr_t")
+MACROS = ("_IOR(65, 79, int)", "_IOR(65, 79, long long)", "SIG_IGN == (void *)1", "MACH_MSGH_BITS(19, 21)", "MACH_MSGH_BITS_COMPLEX",
+          "S_ISREG(0100644)", "S_ISDIR(040755)", "htons(0x1234)", "(long)RTLD_DEFAULT", "sizeof(errno)", "DISPATCH_PROC_EXIT")
+
+
+def headers() -> list[str]:
+    return sorted(os.path.relpath(os.path.join(base, f), SDK) for base, _, files in os.walk(SDK) for f in files)
+
+
+def expressions() -> list[str]:
+    """The size and place of every field, every constant, and the size and sign of every type."""
+    text = ""
+    for name in headers():
+        with open(os.path.join(SDK, name)) as f:
+            text += re.sub(r"/\*.*?\*/", "", f.read(), flags=re.S)
+    out = []
+    for name, body in re.findall(r"struct (\w+) \{(.*?)\};", text, re.S):
+        out.append(f"sizeof(struct {name})")
+        for part in re.split("[;,]", re.sub(r"union \{[^}]*\}", "int", body)):
+            field = re.search(r"(\w+)\s*(?:\[[^\]]*\])?$", part.strip())
+            if field and "n0ir" not in field[1]:
+                out += [f"__builtin_offsetof(struct {name}, {field[1]})", f"sizeof(((struct {name} *)0)->{field[1]})"]
+    for body in re.findall(r"enum \{(.*?)\};", text, re.S):
+        out += [e.split("=")[0].strip() for e in body.split(",")]
+    for name in sorted(set(re.findall(r"\b(?:\w+_t|Dl_info|CF\w+Ref|CFIndex|CFTypeID|CFOptionFlags)\b", text)) - set(OPAQUE)):
+        out.append(f"sizeof({name})")
+        if re.search(rf"typedef [\w ]*\b(?:int|long|unsigned|u?int\d+_t)\b[\w, ]*\b{name}\b", text):
+            out.append(f"({name})-1 < ({name})1")
+    return out + list(MACROS)
+
+
+@unittest.skipUnless(ipodtools.can_build(), "needs Xcode")
+class TestHeaders(unittest.TestCase):
+    def test_they_say_the_same_as_apples(self):
+        sdk = subprocess.run(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], capture_output=True, text=True, check=True).stdout.strip()
+        wanted = expressions()
+        self.assertGreater(len(wanted), 300)
+        source = "".join(f"#include <{h}>\n" for h in headers() if h != "darwin.h")
+        source += "".join(f"long long v{i} = (long long)({e});\n" for i, e in enumerate(wanted))
+        source += "pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;\npthread_once_t once = PTHREAD_ONCE_INIT;\n"
+        for target in ("armv7-apple-ios6.0", "arm64-apple-ios10.0"):
+            values = []
+            for flags in (["-nostdlibinc", "-isystem", SDK], ["-isysroot", sdk]):
+                made = subprocess.run(["xcrun", "clang", "-target", target, *flags, "-w", "-fno-zero-initialized-in-bss",
+                                       "-S", "-x", "c", "-", "-o", "-"], input=source, capture_output=True, text=True)
+                self.assertEqual(made.returncode, 0, made.stderr[:2000])
+                text = re.sub(r"\s*;.*", "", made.stdout)
+                values.append(dict(re.findall(r"^_(v\d+|mutex|once):\n((?:\s+\.(?:quad|long|space|zero|byte|short).*\n)+)", text, re.M)))
+            ours, theirs = values
+            self.assertEqual(len(ours), len(wanted) + 2)
+            wrong = [wanted[int(k[1:])] if k[0] == "v" else k for k in ours if ours[k] != theirs.get(k)]
+            self.assertEqual(wrong, [], target)
+
+
+if __name__ == "__main__":
+    unittest.main()

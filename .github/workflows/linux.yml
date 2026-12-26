@@ -17,6 +17,11 @@ jobs:
       - run: python3 -m venv .venv && .venv/bin/pip install -e .
       - run: tools/host/build.sh work/tools
       - run: .venv/bin/n0ir doctor
+      - name: the iPod's programs, without Xcode
+        run: |
+          sudo apt-get install -y cmake
+          .venv/bin/n0ir tools --yes
+          git checkout n0ir/data/ipod_tools.tar.xz
       - name: tests
         run: |
           .venv/bin/python -m unittest 2>&1 | tee tests.log && exit

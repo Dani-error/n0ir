@@ -1,24 +1,29 @@
 # n0ir - iOS 6 on the iPod touch 6G.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Ad-hoc code signatures for thin 32-bit libraries, as Apple's `codesign -f -s -` makes them, and `lipo -thin`."""
+"""Ad-hoc code signatures for thin ARM programs and libraries, as Apple's `codesign -f -s -` makes them, and `lipo -thin`.
+
+By hand: python -m n0ir.sign <file> [entitlements.plist]
+"""
 from __future__ import annotations
 
 import hashlib
 import os
+import plistlib
 import struct
+import sys
 
 from .errors import N0irError
 
-LC_SEGMENT, LC_UUID, LC_CODE_SIGNATURE = 1, 0x1B, 0x1D
+LC_SEGMENT, LC_SEGMENT_64, LC_UUID, LC_CODE_SIGNATURE = 1, 0x19, 0x1B, 0x1D
 PAGE = 4096
 
 
 def _commands(data) -> list[tuple[int, int, int]]:
     """(command, offset, size) of each load command."""
-    if data[:4] != b"\xce\xfa\xed\xfe":
-        raise N0irError("not a 32-bit Mach-O file")
-    out, at = [], 28
+    if data[:4] not in (b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe"):
+        raise N0irError("not a thin ARM Mach-O file")
+    out, at = [], 32 if data[0] == 0xCF else 28
     for _ in range(struct.unpack_from("<I", data, 16)[0]):
         cmd, size = struct.unpack_from("<II", data, at)
         out.append((cmd, at, size))
@@ -26,16 +31,19 @@ def _commands(data) -> list[tuple[int, int, int]]:
     return out
 
 
-def _linkedit(data) -> int:
-    return next(at for cmd, at, _ in _commands(data) if cmd == LC_SEGMENT and data[at + 8:at + 24].rstrip(b"\0") == b"__LINKEDIT")
+def _segment(data, name: bytes) -> tuple[int, str]:
+    """Where a segment's address, size, file offset and file size are, and their format."""
+    for cmd, at, _ in _commands(data):
+        if cmd in (LC_SEGMENT, LC_SEGMENT_64) and data[at + 8:at + 24].rstrip(b"\0") == name:
+            return at + 24, "<4Q" if cmd == LC_SEGMENT_64 else "<4I"
+    raise N0irError(f"no {name.decode()} segment")
 
 
 def _resize(data: bytearray, end: int) -> None:
     """Let __LINKEDIT, the last segment, reach to `end` in the file."""
-    at = _linkedit(data)
-    start = struct.unpack_from("<I", data, at + 32)[0]
-    struct.pack_into("<I", data, at + 36, end - start)
-    struct.pack_into("<I", data, at + 28, max(struct.unpack_from("<I", data, at + 28)[0], -(-(end - start) // 0x4000) * 0x4000))
+    at, form = _segment(data, b"__LINKEDIT")
+    address, size, start, _ = struct.unpack_from(form, data, at)
+    struct.pack_into(form, data, at, address, max(size, -(-(end - start) // 0x4000) * 0x4000), start, end - start)
 
 
 def unsigned(data: bytes) -> bytearray:
@@ -54,42 +62,63 @@ def unsigned(data: bytes) -> bytearray:
     return data
 
 
-def _directory(data: bytes, ident: bytes, text: int, kind: int) -> bytes:
+def _der(tag: int, body: bytes) -> bytes:
+    size = len(body)
+    long = size.to_bytes((size.bit_length() + 7) // 8, "big")
+    return bytes([tag, size]) + body if size < 128 else bytes([tag, 0x80 | len(long)]) + long + body
+
+
+def _entitlements(plist: bytes) -> list[tuple[int, bytes]]:
+    """(slot, blob) of the entitlements: as they are, and in the form newer systems read."""
+    rights = plistlib.loads(plist)
+    if not all(isinstance(v, bool) for v in rights.values()):
+        raise N0irError("only entitlements that are true or false are supported")
+    pairs = b"".join(_der(0x30, _der(0x0C, k.encode()) + _der(1, b"\xff" if v else b"\0")) for k, v in sorted(rights.items()))
+    der = _der(0x70, _der(2, b"\1") + _der(0xB0, pairs))
+    return [(5, struct.pack(">II", 0xFADE7171, 8 + len(plist)) + plist), (7, struct.pack(">II", 0xFADE7172, 8 + len(der)) + der)]
+
+
+def _directory(data: bytes, ident: bytes, text: int, flags: int, blobs: list[tuple[int, bytes]], kind: int) -> bytes:
     new = (hashlib.sha1, hashlib.sha256)[kind - 1]
-    size = new().digest_size
-    special = bytes(size) + b""                                     # slot 1: Info.plist, none
-    special = new(REQUIREMENTS).digest() + special                  # slot 2: requirements
+    size, known = new().digest_size, dict(blobs)
+    count = max(known)
+    special = b"".join(new(known[i]).digest() if i in known else bytes(size) for i in range(count, 0, -1))
     pages = b"".join(new(data[i:i + PAGE]).digest() for i in range(0, len(data), PAGE))
     head = 88
     hashes = head + len(ident) + 1 + len(special)
     total = hashes + len(pages)
-    return struct.pack(">IIIIIIIIIBBBBIIIIQQQQ", 0xFADE0C02, total, 0x20400, 2, hashes, head, 2, len(pages) // size, len(data),
-                       size, kind, 0, 12, 0, 0, 0, 0, 0, 0, text, 0) + ident + b"\0" + special + pages
+    return struct.pack(">IIIIIIIIIBBBBIIIIQQQQ", 0xFADE0C02, total, 0x20400, 2, hashes, head, count, len(pages) // size, len(data),
+                       size, kind, 0, 12, 0, 0, 0, 0, 0, 0, text, flags) + ident + b"\0" + special + pages
 
 
 REQUIREMENTS = struct.pack(">III", 0xFADE0C01, 12, 0)
 
 
-def signed(data: bytes, name: str) -> bytes:
+def signed(data: bytes, name: str, entitlements: bytes | None = None) -> bytes:
     data = unsigned(data)
     commands = _commands(data)
     uuid = next((bytes(data[at + 8:at + 24]) for cmd, at, _ in commands if cmd == LC_UUID), None)
     unique = (b"UUID" + uuid).hex() if uuid else hashlib.sha1(data[:commands[-1][1] + commands[-1][2]]).hexdigest()
     ident = f"{name}-{unique}".encode()
-    text = next(struct.unpack_from("<I", data, at + 36)[0] for cmd, at, _ in commands
-                if cmd == LC_SEGMENT and data[at + 8:at + 24].rstrip(b"\0") == b"__TEXT")
+    at, form = _segment(data, b"__TEXT")
+    text = struct.unpack_from(form, data, at)[3]
+    blobs = [(2, REQUIREMENTS)] + (_entitlements(entitlements) if entitlements else [])
+    # A program is its own main binary, and one that others may debug says so here too.
+    flags = int(data[12] == 2)
+    if flags and entitlements and plistlib.loads(entitlements).get("get-task-allow"):
+        flags |= 0x10
     data += bytes(-len(data) % 16)
     where, end = len(data), commands[-1][1] + commands[-1][2]
     if any(data[end:end + 16]):
         raise N0irError(f"{name} has no room for a signature")
-    pages = -(-where // PAGE)
-    size = 12 + 8 * 4 + 12 + 8 + sum(88 + len(ident) + 1 + (2 + pages) * n for n in (20, 32))
-    room = -(-(size + 18) // 16) * 16
+    slots = max(n for n, _ in blobs) - (-where // PAGE)
+    size = 12 + 8 * (len(blobs) + 3) + sum(len(b) for _, b in blobs) + 8 + sum(88 + len(ident) + 1 + slots * n for n in (20, 32))
+    room = -(-size // 16) * 16 + 16
     count, length = struct.unpack_from("<II", data, 16)
     struct.pack_into("<II", data, 16, count + 1, length + 16)
     struct.pack_into("<IIII", data, end, LC_CODE_SIGNATURE, 16, where, room)
     _resize(data, where + room)
-    blobs = [(0, _directory(data, ident, text, 1)), (2, REQUIREMENTS), (0x1000, _directory(data, ident, text, 2)),
+    blobs = [(0, _directory(data, ident, text, flags, blobs, 1)), *blobs, (0x1000, _directory(data, ident, text, flags, blobs, 2)),
              (0x10000, struct.pack(">II", 0xFADE0B01, 8))]
     index, body, at = b"", b"", 12 + 8 * len(blobs)
     for slot, blob in blobs:
@@ -104,10 +133,10 @@ def _rewrite(path: str, data: bytes) -> None:
         f.truncate()
 
 
-def sign(path: str) -> None:
+def sign(path: str, entitlements: bytes | None = None) -> None:
     with open(path, "rb") as f:
         data = f.read()
-    _rewrite(path, signed(data, os.path.splitext(os.path.basename(path))[0]))
+    _rewrite(path, signed(data, os.path.splitext(os.path.basename(path))[0], entitlements))
 
 
 def unsign(path: str) -> None:
@@ -124,3 +153,13 @@ def thin(data: bytes, cputype: int) -> bytes:
             if kind == cputype:
                 return data[at:at + size]
     raise N0irError("the file does not hold this architecture")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) not in (2, 3):
+        sys.exit(__doc__)
+    rights = None
+    if len(sys.argv) == 3:
+        with open(sys.argv[2], "rb") as f:
+            rights = f.read()
+    sign(sys.argv[1], rights)

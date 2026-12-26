@@ -179,4 +179,4 @@ Only on Linux:
 | checkm8 gets stuck every time | You may not have access to the iPod's USB. Log in at the PC itself, or run it as root: `sudo .venv/bin/n0ir boot`. |
 | "the installer did not start on the iPod" | `usbmuxd` has to be running. Ubuntu starts it when an iPod is plugged in; `pgrep usbmuxd` prints a number if it runs. Then try again. |
 | "cannot read this computer's root certificates" | `sudo apt install ca-certificates`. Only the jailbreak needs it. |
-| "tools/ or vendor/x264 changed" | You changed the source of the iPod's programs. Only a Mac can [build those](development.md#programs-for-the-ipod). |
+| "tools/ or vendor/x264 changed" | You changed the source of the iPod's programs. Run `n0ir tools` to [build them](development.md#programs-for-the-ipod) again. |

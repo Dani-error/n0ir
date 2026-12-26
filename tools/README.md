@@ -1,7 +1,7 @@
 # tools
 
 Code that runs on the iPod, except for `host/`. On a Mac with Xcode `n0ir prepare` builds it; to build by hand, run
-`tools/build.sh <folder>`. Linux uses the ready-built programs that `n0ir tools` packs on a Mac
+`tools/build.sh <folder>`. Linux uses ready-built programs, and `n0ir tools` makes them again
 ([more](../docs/development.md#programs-for-the-ipod)).
 
 | Folder | |
@@ -13,7 +13,8 @@ Code that runs on the iPod, except for `host/`. On a Mac with Xcode `n0ir prepar
 | `installer/` | the program that installs iOS 6 |
 | `debug/` | for use over SSH |
 | `host/` | builds gaster, img4, iBoot64Patcher and the tweak converter for the computer, on macOS and Linux |
-| `common/` | compiler wrapper, iOS 6's libSystem symbols, entitlements |
+| `common/` | compiler, linker and signing for the scripts, the symbols of iOS's libraries, entitlements |
+| `sdk/` | our own headers, for building without Xcode |
 
 ## system
 
