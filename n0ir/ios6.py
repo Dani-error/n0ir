@@ -13,8 +13,6 @@ hash of each accepted original. Nothing is written unless the original matches.
 """
 from __future__ import annotations
 
-import gzip
-import hashlib
 import json
 import os
 import plistlib
@@ -27,7 +25,14 @@ import time
 from dataclasses import dataclass
 
 from . import console, toolchain
+from .devices import Profile
 from .errors import N0irError
+from .parts import Build
+from .parts.base import digest
+from .parts.base import helper as _helper
+from .parts.base import read as _read
+from .parts.base import write as _write
+from .parts.motion import MOTION_JOB
 
 _HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 DATA = os.path.join(_HERE, "ios6_10B350.json")
@@ -35,21 +40,8 @@ REALIGN = os.path.join(_HERE, "ios6_realign16k.txt")
 CACHE = "System/Library/Caches/com.apple.dyld/dyld_shared_cache_armv7s"
 BACKBOARDD_PLIST = "System/Library/LaunchDaemons/com.apple.backboardd.plist"
 UI_LAUNCHER = "usr/libexec/n0ir_ui"
-GL_TEST = "usr/libexec/n0ir_gltest"
-USB_PLIST = "System/Library/AppleUSBDevice/USBDeviceConfiguration.plist"
-USB_CONFIG = "stdMuxPTPEthValIDA"        # what the N102AP device tree asks for
-CPU_SPEED_TOOL = "usr/libexec/n0ir_clpc"
-MOTION_TOOL = "usr/libexec/n0ir_oscar"
-MOTION_JOB = "System/Library/LaunchDaemons/com.n0ir.oscar.plist"
-# The file the iPod7,1 driver asks for, despite its name.
-MOTION_FIRMWARE = "usr/standalone/firmware/oscar/coremotion-oscar2-iphone7.image"
-CPU_SPEED_JOB = "System/Library/LaunchDaemons/com.n0ir.clpc.plist"
 FTP_PROXY_JOB = "System/Library/LaunchDaemons/com.apple.ftp-proxy-embedded.plist"
-THERMAL_TOOL = "usr/libexec/n0ir_thermal"
-THERMAL_JOB = "System/Library/LaunchDaemons/com.n0ir.thermal.plist"
 SPRINGBOARD_PLIST = "System/Library/LaunchDaemons/com.apple.SpringBoard.plist"
-MTPROPS = "usr/share/firmware/multitouch/N102.mtprops"
-SPRINGBOARD = "System/Library/CoreServices/SpringBoard.app"
 FSTAB = "private/etc/fstab"
 
 FSTAB_DATA = (b"/dev/disk0s2 / hfs rw 0 1\n"
@@ -58,44 +50,6 @@ LOGS = "/var/mobile/Library/Logs"
 # Written only while they exist: `n0ir ios6 debug` makes them.
 DEBUG_LOGS = (*(f"{LOGS}/{n}" for n in ("bb.log", "sb.log", "sb.crash", "h6isp.log", "h264enc.log", "h264dec.log")),
               "/var/log/n0ir_wifiloader.log")
-WIFI_LOADER = "usr/libexec/n0ir_wifiloader"
-WIFI_JOB = "System/Library/LaunchDaemons/com.apple.wifiFirmwareLoader.plist"
-WIFI_FIRMWARE = "usr/share/firmware/wifi/C-4345__s-B1"
-CAPTIVE_PLIST = "System/Library/SystemConfiguration/CaptiveNetworkSupport.bundle/Info.plist"
-BT_DIR = "private/etc/bluetool"
-# iOS 6's BlueTool names its scripts after /product/product-id in the device tree (N102AP).
-BT_PRODUCT_ID = "610d7a6bff211f3c5d3abc39ffb51c930cd0d874"
-# Same module maker as the Wi-Fi firmware (C-4345__s-B1, vendor u = USI).
-BT_MODULE = b"Bacchus USI"
-BT_HCD = "BCM4345B1_Bacchus_USI.hcd"
-# Script sequence from Skeuse: iOS 10's own, with the firmware loaded from a file.
-_BT_SLEEP = "bcm -s 0x01,0x00,0x00,0x01,0x01,0x00,0x01,0x00,0x00,0x00,0x00,0x01"
-BT_SCRIPTS = {
-    "boot": ["device -D", "wake on", "power off", "msleep 100", "power on", "msleep 100", "hci reset",
-             "bcm -B", "msleep 200", f"bcm -w /etc/bluetool/{BT_HCD}", "msleep 200", "device -s 115200",
-             "msleep 200", "bcm -B", "msleep 200", "hci reset", "bcm -A", "bcm -N", _BT_SLEEP,
-             "msleep 200", "quit"],
-    "init": ["quit"],
-    "deepsleep": ["device -D -S", "wake on", "hci reset", _BT_SLEEP, "wake off", "quit"],
-}
-CAMERA_PLUGIN = "System/Library/MediaCapture/H6ISP.mediacapture"
-VIDEO_PLUGINS = (("System/Library/VideoEncoders/H264H2.videoencoder", "record", "tools/media/build_encoder.sh"),
-                 ("System/Library/VideoDecoders/H264H2.videodecoder", "play", "tools/media/build_decoder.sh"))
-CAMERA_DIR = "System/Library/MediaCapture/H6ISP"
-CAMERA_FIRMWARE = "System/Library/PrivateFrameworks/H6ISPServices.framework/adc-athena.bin.gz"
-# Sensor calibration inside iOS 10.2.1's own plug-in: name, offset, size, truncated SHA-256.
-# IMX229 is the rear sensor, IMX190 the front one; two module makers each.
-CAMERA_SETFILES = (
-    ("IMX229_setfile_8521_01XX.bin", 0x8c000, 0xa2a0, "5000ad1a63ec267b"),
-    ("IMX229_setfile_8522_01XX.bin", 0x97000, 0xa2a0, "a06f928a5b7286f4"),
-    ("IMX190_setfile_1421_01XX.bin", 0x76000, 0xa710, "393aeccfc7d4f273"),
-    ("IMX190_setfile_1422_01XX.bin", 0x81000, 0xa710, "84504ac2f0ebbdfc"),
-)
-# What build_tree takes from iOS 10.
-FROM_IOS10 = (MTPROPS, WIFI_FIRMWARE, "usr/sbin/BlueTool", "usr/standalone/firmware/oscar", CAMERA_PLUGIN, CAMERA_FIRMWARE)
-MEDIATOOLBOX = "System/Library/Frameworks/MediaToolbox.framework"
-CAMERA_PLISTS = ("AVCaptureSession.plist", "CameraRollValidator.plist", "CameraSetup.plist",
-                 "MediaValidator.plist", "PassthroughTrimValidator.plist")
 KEYWRAP_LIB = "usr/lib/n0ir_keywrap.dylib"
 PASSCODE_LIB = "usr/lib/n0ir_passcode.dylib"
 PASSCODE_TOOL = "usr/libexec/n0ir_passcoded"
@@ -143,26 +97,7 @@ LOGGED_JOBS = {MOTION_JOB: "/var/log/n0ir_oscar.log", TWEAKFIX_JOB: "/var/log/n0
 SSHD_JOB = {"Label": "com.openssh.sshd", "ProgramArguments": ["/usr/sbin/sshd", "-i"], "SessionCreate": True,
             "Sockets": {"Listeners": {"SockServiceName": "ssh"}}, "inetdCompatibility": {"Wait": False},
             "StandardErrorPath": "/dev/null"}
-GPU_NEEDS = (
-    "usr/lib/n0irgl/OpenGLES.framework/OpenGLES",
-    "usr/lib/libn0irGPUCompat.dylib",
-    "System/Library/Frameworks/OpenGLE1.framework/Info.plist",          # without it: no GL context, no message
-    "System/Library/Frameworks/OpenGLE1.framework/GLEngin1.bundle/GLEngin1",
-    "System/Library/Extensions/AGXGLDriver.bundle/AGXGLDriver",
-    "System/Library/LaunchDaemons/com.n0ir.agxcompilerd.plist",
-    "private/var/n0ir64/usr/lib/dyld",
-    "private/var/n0ir64/usr/libexec/agx_compilerd",
-)
 BIG = 64 << 20               # compared by size only: reading one back takes minutes
-
-
-# Capabilities the iPhone 5 has and an iPod touch does not (N41AP.plist against N78AP.plist).
-IPHONE_ONLY = (
-    "3Gvenice", "delay-sleep-for-headset-click", "gps", "hearingaid-audio-equalization",
-    "hearingaid-low-energy-audio", "hearingaid-power-reduction", "hiccough-interval",
-    "location-reminders", "magnetometer", "mms", "personal-hotspot", "proximity-sensor",
-    "ringer-switch", "siri-gesture", "sms", "telephony", "telephony-maximum-generation",
-    "unified-ipod", "video-stills")
 
 
 # ---------------------------------------------------------------- byte edits
@@ -180,17 +115,12 @@ class ByteEdit:
         return "todo" if digest(cur) in self.old else "unknown"
 
 
-def digest(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()[:16]
-
-
-def load_edits(path: str = DATA) -> dict[str, tuple[int, list[ByteEdit]]]:
-    """{relative path: (file size, edits)} from the recipe file."""
+def load_edits(product_type: str, path: str = DATA) -> dict[str, tuple[int, list[ByteEdit]]]:
+    """{relative path: (file size, edits)} from the recipe file. An edit with "only" is for that one model."""
     with open(path, encoding="utf-8") as f:
         raw = json.load(f)
-    return {rel: (ent["size"], [ByteEdit(int(e["off"], 16), bytes.fromhex(e["new"]),
-                                         tuple(e["old"]), e.get("note", ""))
-                                for e in ent["edits"]])
+    return {rel: (ent["size"], [ByteEdit(int(e["off"], 16), bytes.fromhex(e["new"]), tuple(e["old"]), e.get("note", ""))
+                                for e in ent["edits"] if e.get("only", product_type) == product_type])
             for rel, ent in raw["files"].items()}
 
 
@@ -243,75 +173,18 @@ def realign_list(path: str = REALIGN) -> list[str]:
         return [ln.strip() for ln in f if ln.strip() and not ln.startswith("#")]
 
 
-def _read(root: str, rel: str) -> bytes:
-    path = os.path.join(root, rel)
-    if not os.path.isfile(path):
-        raise N0irError(f"stock root filesystem has no /{rel}")
-    with open(path, "rb") as f:
-        return f.read()
-
-
-def _write(root: str, rel: str, data: bytes, mode: int = 0o644) -> None:
-    path = os.path.join(root, rel)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "wb") as f:
-        f.write(data)
-    os.chmod(path, mode)
-
-
-def ipod_capabilities(iphone5: bytes) -> bytes:
-    """Turn the iPhone 5's capability plist (N41AP) into one for the iPod touch 6G.
-
-    iOS 6 shows or hides phone features by these keys. The result matches the iPod touch 5G's
-    own N78AP.plist (6.1.3), except that gas-gauge-battery stays, for the battery percentage.
-    The panel is the iPhone 5's (640x1136), so everything about the screen fits as it is.
-    """
-    pl = plistlib.loads(iphone5)
-    caps = pl["capabilities"]
-    for key in IPHONE_ONLY:
-        caps.pop(key, None)
-    caps.update({"device-name": "iPod", "marketing-name": "iPod touch", "piezo-clicker": False})
-    # Default home screen: Messages in the dock, FaceTime (MobilePhone's name on an iPod) first
-    # on the page, no Compass or Nike. Only used until the user has a layout of their own.
-    phone, sms = "com.apple.mobilephone", "com.apple.MobileSMS"
-    swap = {phone: sms, sms: phone}
-    icons = pl["iconState"]
-
-    def convert(items: list) -> list:
-        res = []
-        for it in items:
-            if isinstance(it, dict):
-                it = {**it, "iconLists": [convert(page) for page in it["iconLists"]]}
-            elif it in ("com.apple.compass", "com.apple.nike"):
-                continue
-            res.append(it if isinstance(it, dict) else swap.get(it, it))
-        return res
-
-    icons["buttonBar"] = convert(icons["buttonBar"])
-    icons["iconLists"] = [convert(page) for page in icons["iconLists"]]
-    return plistlib.dumps(pl, fmt=plistlib.FMT_BINARY)
-
-
-def _helper(helpers: str | None, name: str) -> bytes:
-    path = os.path.join(helpers or "", name)
-    if not os.path.isfile(path):
-        raise N0irError(f"no {path}; run tools/build.sh first")
-    with open(path, "rb") as f:
-        return f.read()
-
-
-def build_tree(rootfs: str, out: str, *, helpers: str, ios10: str | None = None, gpu: str | None = None,
+def build_tree(device: Profile, rootfs: str, out: str, *, helpers: str, ios10: str | None = None, gpu: str | None = None,
                keychain: bool = False, ssh: tuple[str, str] | None = None) -> list[str]:
     """Write the adapted files under `out`; returns their relative paths.
 
     `rootfs` is the mounted stock 6.1.4 root and `helpers` the output of tools/build.sh.
-    `ios10` is the mounted iPod7,1 10.2.1 root: firmware for touch, Wi-Fi, Bluetooth, cameras and motion.
+    `ios10` is the mounted root of the device's own 10.2.1: firmware for touch, Wi-Fi, Bluetooth, cameras and motion.
     `gpu` is a directory made by tools/gpu/build_overlay.py; without it the UI is drawn in software.
     `keychain` lets iOS 6 save passwords under a random key kept on the iPod, weaker than Apple's
     hardware keys. `ssh` is (root with armv7 OpenSSH and bash, folder for the login key).
     """
     console.step("Building the adapted iOS 6 files")
-    recipe = load_edits()
+    recipe = load_edits(device.product_type)
     done = []
     for rel, (size, edits) in recipe.items():
         src, dst = os.path.join(rootfs, rel), os.path.join(out, rel)
@@ -329,52 +202,29 @@ def build_tree(rootfs: str, out: str, *, helpers: str, ios10: str | None = None,
         os.replace(dst + ".tmp", dst)
         done.append(rel)
 
-    plugins = realign_list()
+    plugins = realign_list() if device.page_size == 0x4000 else []
     for rel in plugins:
         _write(out, rel, realign_linkedit_16k(_read(rootfs, rel)), 0o755)
-    _write(out, f"{SPRINGBOARD}/N102AP.plist",
-           ipod_capabilities(_read(rootfs, f"{SPRINGBOARD}/N41AP.plist")))
-    pl = plistlib.loads(_read(rootfs, BACKBOARDD_PLIST))
+    b = Build(rootfs, out, helpers, ios10, gpu)
+    pl = plistlib.loads(b.stock(BACKBOARDD_PLIST))
     pl["ProgramArguments"] = ["/" + UI_LAUNCHER]        # picks GPU or software drawing
-    _write(out, BACKBOARDD_PLIST, plistlib.dumps(pl, fmt=plistlib.FMT_BINARY))
-    _write(out, UI_LAUNCHER, _helper(helpers, os.path.basename(UI_LAUNCHER)), 0o755)
-    _write(out, USB_PLIST, usb_settings(_read(rootfs, USB_PLIST)))
-    _write(out, FTP_PROXY_JOB, ftp_proxy_job(_read(rootfs, FTP_PROXY_JOB)))
-    _write(out, SPRINGBOARD_PLIST, springboard_job(_read(rootfs, SPRINGBOARD_PLIST)))
-    _write(out, FSTAB, FSTAB_DATA)
-    done += [f"{SPRINGBOARD}/N102AP.plist", BACKBOARDD_PLIST, UI_LAUNCHER, USB_PLIST, FTP_PROXY_JOB, SPRINGBOARD_PLIST, FSTAB]
-    if ios10:
-        _write(out, MTPROPS, touch_settings(_read(ios10, MTPROPS)))
-        done.append(MTPROPS)
-        done += _add_wifi(rootfs, out, os.path.join(ios10, WIFI_FIRMWARE), helpers)
-        done += _add_bluetooth(out, os.path.join(ios10, "usr/sbin/BlueTool"))
-        done += _add_camera(rootfs, out, ios10, helpers)
-        done += _add_motion(out, os.path.join(ios10, "usr/standalone/firmware/oscar"), helpers)
-    else:
-        console.warn("no iOS 10.2.1 root: touch, Wi-Fi, Bluetooth, the cameras and rotation will not work")
-    done += _add_video(out, helpers) + _add_cpu_speed(out, helpers) + _add_thermal(out, helpers) \
-        + _add_passcode(out, helpers)
+    done += [b.plist(BACKBOARDD_PLIST, pl), b.program(UI_LAUNCHER), b.write(FTP_PROXY_JOB, ftp_proxy_job(b.stock(FTP_PROXY_JOB))),
+             b.write(SPRINGBOARD_PLIST, springboard_job(b.stock(SPRINGBOARD_PLIST))), b.write(FSTAB, FSTAB_DATA)]
+    done += _add_passcode(out, helpers)
     if keychain:
         done += _add_keychain(rootfs, out, helpers)
-    if gpu:
-        done += _add_gpu(gpu, out)
-        _write(out, GL_TEST, _helper(helpers, os.path.basename(GL_TEST)), 0o755)
-        done.append(GL_TEST)
     if ssh:
         done += _add_ssh(rootfs, out, *ssh)
-    console.ok(f"{len(done)} files and {len(plugins)} realigned plug-ins in {out}")
-    return done + plugins
-
-
-def usb_settings(stock: bytes) -> bytes:
-    """USBDeviceConfiguration.plist with the entry this iPod's device tree asks for.
-
-    Without it iOS 6 never starts USB. As in Skeuse, it is a copy of the plain usbmux entry: the
-    photo-import interface the name promises needs a service that cannot run on the iOS 10 kernel.
-    """
-    pl = plistlib.loads(stock)
-    pl["configurations"][USB_CONFIG] = pl["configurations"]["standardMuxOnly"]
-    return plistlib.dumps(pl, fmt=plistlib.FMT_BINARY)
+    if not ios10:
+        console.warn("no iOS 10.2.1 root: touch, Wi-Fi, Bluetooth, the cameras and rotation will not work")
+    for part in device.parts:
+        if ios10 or not part.from_ios10:
+            done += part.add(b)
+    done += plugins
+    if twice := {rel for rel in done if done.count(rel) > 1}:
+        raise N0irError(f"two parts write the same file: {', '.join(sorted(twice))}")
+    console.ok(f"{len(done) - len(plugins)} files and {len(plugins)} realigned plug-ins in {out}")
+    return done
 
 
 def with_inserted(job: bytes, current: bytes) -> bytes:
@@ -410,16 +260,6 @@ def ftp_proxy_job(stock: bytes) -> bytes:
     return plistlib.dumps(pl, fmt=plistlib.FMT_BINARY)
 
 
-def touch_settings(stock: bytes) -> bytes:
-    """N102.mtprops, with the screen lock not cutting the touch chip's power: iOS 6 does not start
-    it again, so touch would be dead after the first sleep. As in Skeuse."""
-    pl = plistlib.loads(stock)
-    for chip in pl.values():
-        if isinstance(chip, dict):
-            chip["DisablePowerForUILock"] = True
-    return plistlib.dumps(pl, fmt=plistlib.FMT_XML)
-
-
 def _add_ssh(rootfs: str, out: str, bootstrap: str, keys: str) -> list[str]:
     """OpenSSH and bash (armv7) with key-only login, for `n0ir ssh` and `n0ir ios6`."""
     missing = [r for r in SSH_FILES if not os.path.lexists(os.path.join(bootstrap, r))]
@@ -449,131 +289,6 @@ def _add_ssh(rootfs: str, out: str, bootstrap: str, keys: str) -> list[str]:
         _write(out, rel, data, mode)
     os.chmod(os.path.join(out, "private/var/root/.ssh"), 0o700)
     return [*SSH_FILES, *files]
-
-
-def bluetooth_firmware(bluetool: bytes, module: bytes = BT_MODULE) -> bytes:
-    """The firmware (.hcd) for one module out of iOS 10's BlueTool.
-
-    An .hcd is a run of HCI commands: WRITE_RAM (4c fc, length, data) and a final LAUNCH_RAM.
-    """
-    launch = b"\x4e\xfc\x04\xff\xff\xff\xff"
-    label = bluetool.find(module)
-    while label >= 0:
-        # The label sits in the first commands, so the start is a little before it.
-        for start in range(max(0, label - 0x400), label):
-            end = start
-            while bluetool[end:end + 2] == b"\x4c\xfc" and end + 2 < len(bluetool):
-                end += 3 + bluetool[end + 2]
-            if end > label and bluetool[end:end + len(launch)] == launch:
-                return bluetool[start:end + len(launch)]
-        label = bluetool.find(module, label + 1)
-    raise N0irError(f"no {module.decode()} Bluetooth firmware in this BlueTool; it must come from iOS 10.2.1")
-
-
-def _add_bluetooth(out: str, bluetool: str) -> list[str]:
-    with open(bluetool, "rb") as f:
-        files = {BT_HCD: bluetooth_firmware(f.read())}
-    for name, lines in BT_SCRIPTS.items():
-        files[f"{BT_PRODUCT_ID}.{name}.script"] = ("\n".join(lines) + "\n").encode()
-    for name, data in files.items():
-        _write(out, f"{BT_DIR}/{name}", data)
-    return [f"{BT_DIR}/{name}" for name in files]
-
-
-def capture_settings(iphone5: bytes) -> bytes:
-    """AVCaptureSession.plist without HDR and stabilisation, which need the iPhone 5's own camera driver.
-
-    Video recordings (the High preset) become 720p: the software encoder manages about 40 frames a second
-    at 1080p with nothing else running, which leaves no room for the rest of the camera's work.
-    """
-    def strip(obj):
-        if isinstance(obj, dict):
-            return {k: False if k in ("HDR", "hdrSupported", "stabilizationSupported") else strip(v)
-                    for k, v in obj.items() if k != "SupportedStabilizationMethod"}
-        return [strip(v) for v in obj] if isinstance(obj, list) else obj
-    settings = strip(plistlib.loads(iphone5))
-    for device in settings.get("AVCaptureDevices", []):
-        high, hd = (device.get(f"AVCaptureSessionPreset{n}") for n in ("High", "1280x720"))
-        if high and hd:
-            high["VideoCompressionProperties"] = hd["VideoCompressionProperties"]
-            for part in ("Capture", "Sensor"):
-                high["LiveSourceOptions"][part] = hd["LiveSourceOptions"][part]
-    return plistlib.dumps(settings, fmt=plistlib.FMT_BINARY)
-
-
-def _add_camera(rootfs: str, out: str, camera: str, helpers: str | None) -> list[str]:
-    plugin = os.path.join(helpers or "", os.path.basename(CAMERA_PLUGIN))
-    if not os.path.isfile(plugin):
-        raise N0irError(f"no {plugin}; run tools/build.sh first")
-    apple = _read(camera, CAMERA_PLUGIN)
-    files = {f"{CAMERA_DIR}/adc-athena.bin": gzip.decompress(_read(camera, CAMERA_FIRMWARE))}
-    for name, off, size, want in CAMERA_SETFILES:
-        data = apple[off:off + size]
-        if digest(data) != want:
-            raise N0irError(f"{name} not found in {camera}; it must be an iPod7,1 iOS 10.2.1 root")
-        files[f"{CAMERA_DIR}/{name}"] = data
-    # Settings are looked up by model: keep the defaults in use today (volume limits are in the
-    # same folder) and take only the camera's from the iPhone 5.
-    base = os.path.join(rootfs, MEDIATOOLBOX, "Default")
-    for name in sorted(n for n in os.listdir(base) if n.endswith(".plist")):
-        data = _read(rootfs, f"{MEDIATOOLBOX}/{'N41' if name in CAMERA_PLISTS else 'Default'}/{name}")
-        files[f"{MEDIATOOLBOX}/N102/{name}"] = capture_settings(data) if name == CAMERA_PLISTS[0] else data
-    for rel, data in files.items():
-        _write(out, rel, data)
-    with open(plugin, "rb") as f:
-        _write(out, CAMERA_PLUGIN, f.read(), 0o755)
-    return [*files, CAMERA_PLUGIN]
-
-
-def _add_video(out: str, helpers: str | None) -> list[str]:
-    """Software H.264 plug-ins: iOS 6's own drive video blocks the A8 does not have."""
-    added = []
-    for rel, what, script in VIDEO_PLUGINS:
-        path = os.path.join(helpers or "", os.path.basename(rel))
-        if not os.path.isfile(path):
-            console.warn(f"no {path}: videos will not {what} ({script} builds it)")
-            continue
-        with open(path, "rb") as f:
-            _write(out, rel, f.read(), 0o755)
-        added.append(rel)
-    return added
-
-
-def _add_motion(out: str, motion: str, helpers: str | None) -> list[str]:
-    """Firmware for the M8 motion chip and the job that loads it (see tools/system/n0ir_oscar.c)."""
-    tool = os.path.join(helpers or "", os.path.basename(MOTION_TOOL))
-    if not os.path.isfile(tool):
-        raise N0irError(f"no {tool}; run tools/build.sh first")
-    _write(out, MOTION_FIRMWARE, _read(motion, os.path.basename(MOTION_FIRMWARE)))
-    with open(tool, "rb") as f:
-        _write(out, MOTION_TOOL, f.read(), 0o755)
-    job = {"Label": "com.n0ir.oscar", "RunAtLoad": True, "KeepAlive": True, "ThrottleInterval": 30,
-           "ProgramArguments": ["/" + MOTION_TOOL]}
-    _write(out, MOTION_JOB, plistlib.dumps(job, fmt=plistlib.FMT_BINARY))
-    return [MOTION_FIRMWARE, MOTION_TOOL, MOTION_JOB]
-
-
-def _add_cpu_speed(out: str, helpers: str | None) -> list[str]:
-    """Let the CPU speed follow the load while the screen moves too (see tools/system/n0ir_clpc.c)."""
-    tool = os.path.join(helpers or "", os.path.basename(CPU_SPEED_TOOL))
-    if not os.path.isfile(tool):
-        console.warn(f"no {tool}: the CPU stays slow while the screen moves (tools/build.sh builds it)")
-        return []
-    with open(tool, "rb") as f:
-        _write(out, CPU_SPEED_TOOL, f.read(), 0o755)
-    # A job of its own: it needs root, and the UI launcher runs as mobile.
-    job = {"Label": "com.n0ir.clpc", "RunAtLoad": True,
-           "ProgramArguments": ["/" + CPU_SPEED_TOOL, "UIRunningThresholdFPS", "65536000"]}
-    _write(out, CPU_SPEED_JOB, plistlib.dumps(job, fmt=plistlib.FMT_BINARY))
-    return [CPU_SPEED_TOOL, CPU_SPEED_JOB]
-
-
-def _add_thermal(out: str, helpers: str | None) -> list[str]:
-    """Publish the iPod's temperature: without a level iOS 6 never lights the camera LED as a torch (tools/system/n0ir_thermal.c)."""
-    _write(out, THERMAL_TOOL, _helper(helpers, os.path.basename(THERMAL_TOOL)), 0o755)
-    job = {"Label": "com.n0ir.thermal", "ProgramArguments": ["/" + THERMAL_TOOL], "RunAtLoad": True, "KeepAlive": True}
-    _write(out, THERMAL_JOB, plistlib.dumps(job, fmt=plistlib.FMT_BINARY))
-    return [THERMAL_TOOL, THERMAL_JOB]
 
 
 def _add_passcode(out: str, helpers: str | None) -> list[str]:
@@ -607,50 +322,6 @@ def _add_keychain(rootfs: str, out: str, helpers: str | None) -> list[str]:
     return [KEYWRAP_LIB, SECURITYD_JOB]
 
 
-def _add_wifi(rootfs: str, out: str, wifi: str, helpers: str | None) -> list[str]:
-    loader = os.path.join(helpers or "", os.path.basename(WIFI_LOADER))
-    if not os.path.isfile(loader):
-        raise N0irError(f"no {loader}; run tools/build.sh first")
-    names = sorted(n for n in os.listdir(wifi) if n.endswith((".trx", ".txt", ".clmb", ".txcb")))
-    if not any(n.endswith(".trx") for n in names):
-        raise N0irError(f"{wifi} holds no Wi-Fi firmware (.trx)")
-    for n in names:
-        _write(out, f"{WIFI_FIRMWARE}/{n}", _read(wifi, n))
-    with open(loader, "rb") as f:
-        _write(out, WIFI_LOADER, f.read(), 0o755)
-    # iOS 6's own loader only speaks the iPhone 5's driver protocol.
-    job = plistlib.loads(_read(rootfs, WIFI_JOB))
-    job["ProgramArguments"] = ["/" + WIFI_LOADER]
-    _write(out, WIFI_JOB, plistlib.dumps(job, fmt=plistlib.FMT_BINARY))
-    # From Skeuse: this plug-in keeps en0 from becoming the primary network, so nothing
-    # resolves. The cost: no automatic login page on public hotspots.
-    info = plistlib.loads(_read(rootfs, CAPTIVE_PLIST))
-    info["Enabled"] = False
-    _write(out, CAPTIVE_PLIST, plistlib.dumps(info, fmt=plistlib.FMT_BINARY))
-    return [f"{WIFI_FIRMWARE}/{n}" for n in names] + [WIFI_LOADER, WIFI_JOB, CAPTIVE_PLIST]
-
-
-def _add_gpu(gpu: str, out: str) -> list[str]:
-    for rel in GPU_NEEDS:
-        if not os.path.isfile(os.path.join(gpu, rel)):
-            raise N0irError(f"{gpu} has no /{rel}; make it with tools/gpu/build_overlay.py")
-    added = []
-    for base, _dirs, names in os.walk(gpu):
-        for n in names:
-            src = os.path.join(base, n)
-            rel = os.path.relpath(src, gpu)
-            dst = os.path.join(out, rel)
-            os.makedirs(os.path.dirname(dst), exist_ok=True)
-            if os.path.exists(dst):
-                os.remove(dst)
-            try:
-                os.link(src, dst)           # the arm64 shared cache alone is 811 MB
-            except OSError:
-                shutil.copy2(src, dst)
-            added.append(rel)
-    return sorted(added)
-
-
 def same_content(rel: str, a: bytes, b: bytes) -> bool:
     if rel.endswith(".plist"):
         try:
@@ -664,9 +335,9 @@ def same_content(rel: str, a: bytes, b: bytes) -> bool:
 class Live:
     """Compare or install the adapted tree on an iPod booted into iOS 6."""
 
-    def __init__(self, tree: str, key: str, helpers: str | None = None,
+    def __init__(self, device: Profile, tree: str, key: str, helpers: str | None = None,
                  port: int = 2223, runner=None):
-        self.tree, self.helpers, self.port = tree, helpers, port
+        self.device, self.tree, self.helpers, self.port = device, tree, helpers, port
         if not os.path.isdir(tree):
             raise N0irError(f"no adapted tree at {tree}; run `n0ir prepare` first")
         self._runner = runner or self._ssh
@@ -736,7 +407,7 @@ class Live:
     # The shared cache is 244 MB and in use, so it is edited in place.
     def cache_state(self) -> dict[str, list[tuple[ByteEdit, bytes]]]:
         self.need_helpers()
-        _, edits = load_edits()[CACHE]
+        _, edits = load_edits(self.device.product_type)[CACHE]
         spans = " ".join(f"{e.off:x}:{len(e.new):x}" for e in edits)
         lines = self.run(f"/var/root/n0ir_poke -r /{CACHE} {spans}").split()
         if len(lines) != len(edits):

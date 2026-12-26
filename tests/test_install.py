@@ -20,6 +20,7 @@ import unittest
 from unittest import mock
 
 from n0ir import agent, cli, console, flash, gpt, install, ios6, jailbreak, sources
+from n0ir.devices import IPOD_TOUCH_6
 from n0ir.errors import N0irError
 
 DISK = gpt.Disk(4096, 7812500)          # the 32 GB iPod touch 6G
@@ -443,15 +444,15 @@ class TestSources(unittest.TestCase):
     @quiet
     def test_wrong_files_are_not_used_and_nothing_downloads_unasked(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"N0IR_HOME": d}):
-            with open(os.path.join(d, sources.TICKET.name), "wb") as f:
-                f.write(b"x" * sources.TICKET.size)
+            with open(os.path.join(d, IPOD_TOUCH_6.ticket.name), "wb") as f:
+                f.write(b"x" * IPOD_TOUCH_6.ticket.size)
             memory = sources.Memory(os.path.join(d, "m.json"))
-            self.assertIsNone(sources.locate(sources.TICKET, memory, [d]))
+            self.assertIsNone(sources.locate(IPOD_TOUCH_6.ticket, memory, [d]))
             with mock.patch.object(sources, "locate", return_value=None), \
                     mock.patch.object(console, "ask", return_value=False), \
                     mock.patch.object(sources, "download") as download:
                 with self.assertRaises(N0irError):
-                    sources.collect(memory, [])
+                    sources.collect(memory, [], (IPOD_TOUCH_6.ticket, sources.IOS6))
                 download.assert_not_called()
 
 

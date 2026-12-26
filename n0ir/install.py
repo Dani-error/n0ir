@@ -20,11 +20,12 @@ from dataclasses import dataclass
 
 from . import agent, boot, bootlogo, console, dfu, firmware, flash, gpt, hfs, images, ios6, ipodtools, sources, toolchain
 from . import jailbreak as jb
+from .devices import IPOD_TOUCH_6
 from .errors import DeviceError, N0irError
 from .ipodtools import fingerprint, script, tool
-from .targets import IPOD_TOUCH_6
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DEVICE = IPOD_TOUCH_6       # the only one so far
 SPARE = 512 << 20           # free space iOS 6 keeps on its system partition
 
 
@@ -44,10 +45,6 @@ def path(name: str) -> str:
 
 BOOT, INSTALLER, TREE = "boot", "installer", "ios6_adapted"
 HELPERS, GPU, KEYS, DEBS = "ios6_helpers", "ios6_gpu", "ssh", "jailbreak/debs"
-# What tools/gpu takes from iOS 10.
-GPU_FROM_IOS10 = ("System/Library/Caches/com.apple.dyld", "usr/lib/dyld", *(f"System/Library/{n}" for n in (
-    "PrivateFrameworks/AGXCompilerCore.framework", "PrivateFrameworks/IOAccelerator.framework",
-    "Frameworks/OpenGLES.framework", "Extensions/AGXGLDriver.bundle")))
 
 
 # ---------------------------------------------------------------- on the computer
@@ -82,7 +79,7 @@ def pack_tools(opt: Options) -> None:
     """`n0ir tools`: build the iPod's programs from tools/ and pack them for computers without Xcode."""
     os.makedirs(sources.home(), exist_ok=True)
     sources.vendored(yes=opt.yes)
-    found = sources.collect(sources.Memory(path("prepared.json")), list(opt.folders), yes=opt.yes, only=(sources.FFMPEG,))
+    found = sources.collect(sources.Memory(path("prepared.json")), list(opt.folders), (sources.FFMPEG,), yes=opt.yes)
     ipodtools.pack(found[sources.FFMPEG.name])
 
 
@@ -96,9 +93,10 @@ def prepare(opt: Options) -> dict[str, str]:
     memory = sources.Memory(path("prepared.json"))
     sources.vendored(yes=opt.yes)
     builds = ipodtools.can_build()
-    found = sources.collect(memory, list(opt.folders), yes=opt.yes, video=builds)
-    ipsw10, ipsw6 = found[sources.IOS10.name], found[sources.IOS6.name]
-    ticket = found[sources.TICKET.name]
+    wanted = (DEVICE.ios10, sources.IOS6, DEVICE.ticket, *((sources.FFMPEG,) if builds else ()))
+    found = sources.collect(memory, list(opt.folders), wanted, yes=opt.yes)
+    ipsw10, ipsw6 = found[DEVICE.ios10.name], found[sources.IOS6.name]
+    ticket = found[DEVICE.ticket.name]
 
     def todo(name: str, output: str, *inputs: object) -> str | None:
         """The new fingerprint when `output` has to be made, else None."""
@@ -118,7 +116,7 @@ def prepare(opt: Options) -> dict[str, str]:
 
     gpu = todo("gpu", GPU, *tool("gpu"), os.path.join(_ROOT, "n0ir", "sign.py"),
                *(path(f"{HELPERS}/{n}") for n in ("n0ir_chroot", "OpenGLES", "libn0irGPUCompat.dylib", "agx_compilerd")))
-    package = [os.path.join(_ROOT, "n0ir", n) for n in ("ios6.py", "data")]
+    package = [os.path.join(_ROOT, "n0ir", n) for n in ("ios6.py", "parts", "devices", "data")]
     ssh = (jb.ssh_root(path(DEBS), path("ssh_root")), path(KEYS)) if opt.ssh else None
     with_ssh = [os.path.join(ssh[0], f) for f in ios6.SSH_FILES] + [ssh[1]] if ssh else []
     tree = todo("tree", TREE, *package, path(HELPERS), gpu or memory.get("gpu"), opt.keychain, *with_ssh)
@@ -128,8 +126,8 @@ def prepare(opt: Options) -> dict[str, str]:
         image6 = sources.ios6_image(ipsw6)
         _need_space(((3400 if gpu else 2600) + (3000 if sources.portable() else 0)) << 20)
         with contextlib.ExitStack() as stack:
-            root10 = stack.enter_context(sources.mounted(stack.enter_context(sources.ios10_image(ipsw10)),
-                                                         only=ios6.FROM_IOS10 + GPU_FROM_IOS10))
+            root10 = stack.enter_context(sources.mounted(stack.enter_context(sources.ios10_image(ipsw10, DEVICE.ios10_root)),
+                                                         only=DEVICE.from_ios10))
             if gpu:
                 shutil.rmtree(path(GPU + ".new"), ignore_errors=True)
                 script("GPU drawing", sys.executable, *tool("gpu/build_overlay.py"), root10, path(HELPERS),
@@ -138,16 +136,16 @@ def prepare(opt: Options) -> dict[str, str]:
                 memory.set("gpu", gpu)
             root6 = stack.enter_context(sources.mounted(image6))
             shutil.rmtree(path(TREE + ".new"), ignore_errors=True)
-            ios6.build_tree(root6, path(TREE + ".new"), helpers=path(HELPERS), ios10=root10, gpu=path(GPU),
+            ios6.build_tree(DEVICE, root6, path(TREE + ".new"), helpers=path(HELPERS), ios10=root10, gpu=path(GPU),
                             keychain=opt.keychain, ssh=ssh)
             _replace(path(TREE + ".new"), path(TREE))
             memory.set("tree", fingerprint("tree", *package, path(HELPERS), memory.get("gpu"), opt.keychain, *with_ssh))
 
-    chain = [os.path.join(_ROOT, "n0ir", n) for n in ("images.py", "bootlogo.py", "keys.py", "kernel")] + [memory.get("tools")]
+    chain = [os.path.join(_ROOT, "n0ir", n) for n in ("images.py", "bootlogo.py", "devices", "kernel")] + [memory.get("tools")]
     fw = firmware.Firmware(ipsw10)
     if new := todo("boot", BOOT, *chain, opt.verbose):
         console.info("· boot images for iOS 6")
-        images.Preparer(fw, IPOD_TOUCH_6, workdir=path(BOOT)).build(
+        images.Preparer(fw, DEVICE, workdir=path(BOOT)).build(
             ticket, boot_args=images.ios6_boot_args(verbose=opt.verbose), max_stage=3)
         with sources.mounted(sources.ios6_image(ipsw6)) as root6:
             bootlogo.build(root6, path(BOOT))
@@ -155,7 +153,7 @@ def prepare(opt: Options) -> dict[str, str]:
     if new := todo("installer", INSTALLER, *chain, path(f"{HELPERS}/{ipodtools.INSTALLER}"), os.path.join(_ROOT, "n0ir", "hfs.py"),
                       opt.verbose):
         console.info("· boot images for the installer")
-        prep = images.Preparer(fw, IPOD_TOUCH_6, workdir=path(INSTALLER))
+        prep = images.Preparer(fw, DEVICE, workdir=path(INSTALLER))
         prep.build(ticket, boot_args=images.installer_boot_args(verbose=opt.verbose), max_stage=2)
         _ramdisk(prep)
         memory.set("installer", new)
@@ -180,6 +178,7 @@ def ready(name: str = BOOT) -> bool:
 # ---------------------------------------------------------------- on the iPod
 def boot_ios6(*, tweaks: bool = True) -> None:
     """`tweaks` False: this start only, nothing installed through Cydia is loaded into iOS 6 or its apps."""
+    DEVICE.need("install")
     if not ready():
         raise N0irError("nothing to boot yet; run `n0ir install`, or `n0ir prepare` if the iPod already has iOS 6")
     chain = boot.BootImages.from_dir(path(BOOT))
@@ -190,15 +189,16 @@ def boot_ios6(*, tweaks: bool = True) -> None:
 
 
 def start_installer() -> tuple[agent.Installer, agent.Hello]:
+    DEVICE.need("ram")
     try:
         link, hello = agent.find(1)         # still running from `n0ir install --test`
     except DeviceError:
         boot.boot_images(boot.BootImages.from_dir(path(INSTALLER)))
         console.info("Waiting for the installer to start on the iPod")
         link, hello = agent.find()
-    if (hello.model, hello.board.upper()) != (IPOD_TOUCH_6.product_type, "N102AP"):
+    if (hello.model, hello.board.upper()) != (DEVICE.product_type, DEVICE.board.upper()):
         link.close()
-        raise N0irError(f"this is a {hello.model} ({hello.board}), not an iPod touch 6G; nothing was changed")
+        raise N0irError(f"this is a {hello.model} ({hello.board}), not an {DEVICE.name}; nothing was changed")
     console.ok(f"Connected (screen: {hello.display})")
     return link, hello
 
@@ -320,6 +320,7 @@ def confirm(erase: bool) -> None:
 
 
 def install(opt: Options, *, erase: bool = False) -> None:
+    DEVICE.need("install")
     image = sources.ios6_image(prepare(opt)[sources.IOS6.name])
     extra = jailbreak_files(image) if opt.jailbreak else None
     confirm(erase)
@@ -373,7 +374,7 @@ def jailbreak_files(image: str) -> jb.Tree:
     """Cydia and what comes with it, for the prepared iOS 6."""
     console.step("Preparing the jailbreak")
     debs = jb.fetch(path(DEBS))
-    ours = [*ios6.Live(path(TREE), "").tree_files(), ios6.CACHE]
+    ours = [*ios6.Live(DEVICE, path(TREE), "").tree_files(), ios6.CACHE]
     with sources.mounted(image) as stock:
         return jb.build(debs, stock, path(HELPERS), path(f"{toolchain.BUILT}/tweakfix_host"), ours)
 

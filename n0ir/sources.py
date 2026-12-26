@@ -36,26 +36,15 @@ class Source:
     sha256: str
 
 
-IOS10 = Source(
-    "iPodtouch_10.2.1_14D27_Restore.ipsw", "iOS 10.2.1 for this iPod: kernel, drivers and firmware",
-    "http://appldnld.apple.com/ios10.2.1/031-96702-20170112-61539B5E-D81D-11E6-A2F4-EA01D55B5B9D/"
-    "iPodtouch_10.2.1_14D27_Restore.ipsw",
-    2206939384, "dd72f555d6524d2b7aad04b47834e4d6027fb27100830baa1cf13241e5da4324")
 IOS6 = Source(
     "iPhone5,1_6.1.4_10B350_Restore.ipsw", "iOS 6.1.4 for the iPhone 5: the system that gets installed",
     "https://secure-appldnld.apple.com/iOS6.1/091-3403.20130502.Xerz1/iPhone5,1_6.1.4_10B350_Restore.ipsw",
     1037550400, "02f6073dbef688185f721455b795efd9501babd2976c8d2def70fdd9abadf20e")
-TICKET = Source(
-    "IM4M8", "a generic ticket for A8 devices, from Legacy iOS Kit",
-    "https://github.com/LukeZGD/Legacy-iOS-Kit/raw/20b96068dcc08731016e2494522b78bd87a059ed/resources/sshrd/IM4M8",
-    5792, "bc798a6f127d645f7b8d9ac1ddd725e901a9342b1663c11b6ceb60f1ff36f1c5")
 FFMPEG = Source(
     "ffmpeg-6.1.6.tar.xz", "FFmpeg's H.264 decoder, to play video",
     "https://ffmpeg.org/releases/ffmpeg-6.1.6.tar.xz",
     0, "d4fcb164028dd3beee5d92c0ac72e46aac6973c75ea12dc14de07bf8f407370a")
-ALL = (IOS10, IOS6, TICKET, FFMPEG)
 
-IOS10_ROOT = "058-66382-028.dmg"
 IOS6_ROOT = "048-2939-001.dmg"
 # Published key of that image (iPhone5,1 10B350).
 IOS6_ROOT_KEY = "1ab23a9c9e6c04f64cb817f3340e34bfba08f1d600c95cf568c8af0d97e9f8d25dabd066"
@@ -167,13 +156,12 @@ def vendored(*, yes: bool = False) -> None:
         raise N0irError(f"{how} failed: {r.stderr.strip()[-400:]}")
 
 
-def collect(memory: Memory, folders: list[str], *, yes: bool = False, video: bool = True,
-            only: tuple[Source, ...] = ALL) -> dict[str, str]:
-    """{source name: path} for all of them; asks before downloading what is missing. `video`: with FFmpeg's sources."""
+def collect(memory: Memory, folders: list[str], wanted: tuple[Source, ...], *, yes: bool = False) -> dict[str, str]:
+    """{source name: path} for all of them; asks before downloading what is missing."""
     console.step("Looking for the files n0ir starts from")
     where = [*folders, home(), os.getcwd(), os.path.expanduser("~/Downloads")]
     found, missing = {}, []
-    for src in (s for s in only if video or s is not FFMPEG):
+    for src in wanted:
         path = locate(src, memory, where)
         if path:
             found[src.name] = path
@@ -219,11 +207,11 @@ def ios6_image(ipsw: str) -> str:
 
 
 @contextlib.contextmanager
-def ios10_image(ipsw: str):
+def ios10_image(ipsw: str, member: str):
     """The iOS 10.2.1 root filesystem (2.1 GB), deleted again after use."""
     out = os.path.join(home(), "ios10_root.dmg")
     console.info("· extracting the iOS 10.2.1 system")
-    from_ipsw(ipsw, IOS10_ROOT, out)
+    from_ipsw(ipsw, member, out)
     try:
         yield out
     finally:

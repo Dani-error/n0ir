@@ -136,7 +136,7 @@ def cmd_pongo(args) -> int:
 
 def _live(port: int = 2223):
     from . import ios6
-    return ios6.Live(install.path(install.TREE), install.path(f"{install.KEYS}/id_ed25519"),
+    return ios6.Live(install.DEVICE, install.path(install.TREE), install.path(f"{install.KEYS}/id_ed25519"),
                      install.path(install.HELPERS), port)
 
 

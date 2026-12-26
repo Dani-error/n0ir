@@ -11,7 +11,7 @@ import subprocess
 import unittest
 from unittest import mock
 
-from n0ir import checkm8, device, targets
+from n0ir import checkm8, device, devices
 from n0ir.device import Device, _identify, _parse_serial, Mode
 from n0ir.errors import ExploitError
 
@@ -30,13 +30,13 @@ class TestIdentify(unittest.TestCase):
         self.assertEqual(d.mode, Mode.PONGO)
         self.assertEqual(d.cpid, 0x7000)
         self.assertEqual(d.bdid, 0x10)
-        self.assertIs(d.target, targets.IPOD_TOUCH_6)
+        self.assertIs(d.target, devices.IPOD_TOUCH_6)
         self.assertEqual(d.target.product_type, "iPod7,1")
 
     def test_dfu_is_identified(self):
         d = _identify(Mode.DFU, DFU_SERIAL)
         self.assertEqual(d.cpid, 0x7000)
-        self.assertIs(d.target, targets.IPOD_TOUCH_6)
+        self.assertIs(d.target, devices.IPOD_TOUCH_6)
         self.assertEqual(d.srtg, "[iBoot-2261.30.37]")
 
     def test_unknown_chip_has_no_target(self):
@@ -64,7 +64,7 @@ class TestPwndParsing(unittest.TestCase):
 
     def test_pwned_serial_still_identifies_chip(self):
         d = _identify(Mode.PWNED_DFU, PWNED_DFU_SERIAL)
-        self.assertIs(d.target, targets.IPOD_TOUCH_6)
+        self.assertIs(d.target, devices.IPOD_TOUCH_6)
 
 
 class TestNormalModeIdentification(unittest.TestCase):
@@ -80,7 +80,7 @@ class TestNormalModeIdentification(unittest.TestCase):
 
         self.assertEqual(d.mode, Mode.NORMAL)
         self.assertEqual(d.product_type, "iPod7,1")
-        self.assertIs(d.target, targets.IPOD_TOUCH_6)
+        self.assertIs(d.target, devices.IPOD_TOUCH_6)
         self.assertEqual(d.describe(), "iPod7,1 in normal (booted iOS)")
         run.assert_called_once_with(
             ["/usr/bin/ideviceinfo", "-k", "ProductType"],

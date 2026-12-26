@@ -2,6 +2,7 @@
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Tests for the iOS 6 userland recipe (n0ir/ios6.py). No Apple files needed."""
+import dataclasses
 import os
 import plistlib
 import re
@@ -15,11 +16,14 @@ import unittest
 from unittest import mock
 
 from n0ir import images, ios6
+from n0ir.devices import IPOD_TOUCH_6 as IPOD
+from n0ir.devices import ipod7_1
 from n0ir.errors import N0irError
 from n0ir.kernel import KernelCache
 from n0ir.kernel import _apple80211 as wlan
 from n0ir.kernel import _camera as cam
 from n0ir.kernel import patches
+from n0ir.parts import Build, bluetooth, camera, gpu, motion, power, system, wifi
 
 from ._fixtures import build_macho
 
@@ -39,7 +43,7 @@ IPHONE5_CAPS = {
 
 class IpodCapabilities(unittest.TestCase):
     def test_phone_features_go_and_the_rest_stays(self):
-        pl = plistlib.loads(ios6.ipod_capabilities(plistlib.dumps(IPHONE5_CAPS)))
+        pl = plistlib.loads(ipod7_1.ipod_capabilities(plistlib.dumps(IPHONE5_CAPS)))
         self.assertEqual(pl["capabilities"], {
             "device-name": "iPod", "marketing-name": "iPod touch", "piezo-clicker": False,
             "any-telephony": True, "wifi": True, "gas-gauge-battery": True})
@@ -67,8 +71,13 @@ class Tmp(unittest.TestCase):
 
 
 class TestRecipeFile(unittest.TestCase):
+    def test_edits_for_one_model_stay_there(self):
+        def count(model):
+            return sum(len(edits) for _, edits in ios6.load_edits(model).values())
+        self.assertEqual(count("iPod7,1") - count("iPhone6,1"), 6)
+
     def test_edits_are_in_range_sorted_and_disjoint(self):
-        for rel, (size, edits) in ios6.load_edits().items():
+        for rel, (size, edits) in ios6.load_edits("iPod7,1").items():
             end = 0
             for e in edits:
                 self.assertGreaterEqual(e.off, end, rel)
@@ -187,12 +196,12 @@ class TestBuildTree(Tmp):
 
     def setUp(self):
         super().setUp()
-        root, sb = "root/", ios6.SPRINGBOARD
+        root, sb = "root/", system.SPRINGBOARD
         self.file(root + sb + "/N41AP.plist", plistlib.dumps(IPHONE5_CAPS))
         self.file(root + ios6.BACKBOARDD_PLIST, plistlib.dumps(
             {"Label": "com.apple.backboardd", "ProgramArguments": ["/usr/libexec/backboardd"]}))
         self.file(root + ios6.SPRINGBOARD_PLIST, plistlib.dumps({"Label": "sb", "ThrottleInterval": 5}))
-        self.file(root + ios6.USB_PLIST, plistlib.dumps({"configurations": {"standardMuxOnly": {"x": 1}}}))
+        self.file(root + system.USB_PLIST, plistlib.dumps({"configurations": {"standardMuxOnly": {"x": 1}}}))
         self.file(root + ios6.FTP_PROXY_JOB, plistlib.dumps({"Sockets": {"Listeners": {"SockNodeName": "localhost"}}}))
         for rel in ios6.realign_list():
             self.file(root + rel, macho32(0x3000))
@@ -204,7 +213,7 @@ class TestBuildTree(Tmp):
         self.addCleanup(patcher.stop)
 
     def build(self, **kw):
-        return ios6.build_tree(os.path.join(self.dir, "root"), os.path.join(self.dir, "out"), **{"helpers": self.helpers, **kw})
+        return ios6.build_tree(IPOD, os.path.join(self.dir, "root"), os.path.join(self.dir, "out"), **{"helpers": self.helpers, **kw})
 
     def test_the_tweak_converter_is_left_to_the_jailbreak(self):
         self.file("helpers/n0ir_tweakfix", b"program")
@@ -226,20 +235,30 @@ class TestBuildTree(Tmp):
         self.assertTrue(os.access(os.path.join(self.dir, "out", ios6.UI_LAUNCHER), os.X_OK))
         job = plistlib.loads(self.read("out/" + ios6.SPRINGBOARD_PLIST))
         self.assertEqual(job, {"Label": "sb", "ThrottleInterval": 1}, "no 5 s of black screen while iOS starts")
-        usb = plistlib.loads(self.read("out/" + ios6.USB_PLIST))["configurations"]
+        usb = plistlib.loads(self.read("out/" + system.USB_PLIST))["configurations"]
         self.assertEqual(usb, {"standardMuxOnly": {"x": 1}, "stdMuxPTPEthValIDA": {"x": 1}})
+
+    def test_two_parts_cannot_write_the_same_file(self):
+        twice = dataclasses.replace(IPOD, parts=(*IPOD.parts, power.Thermal()))
+        with self.assertRaisesRegex(N0irError, "com.n0ir.thermal.plist"):
+            ios6.build_tree(twice, os.path.join(self.dir, "root"), os.path.join(self.dir, "out"), helpers=self.helpers)
+
+    def test_4_kb_pages_need_no_realigned_plugins(self):
+        small = dataclasses.replace(IPOD, page_size=0x1000)
+        done = ios6.build_tree(small, os.path.join(self.dir, "root"), os.path.join(self.dir, "out"), helpers=self.helpers)
+        self.assertFalse(set(done) & set(ios6.realign_list()))
 
     def test_the_first_start_opens_setup(self):
         """SpringBoard opens Setup.app as long as com.apple.purplebuddy.plist does not say that it is done."""
         self.assertFalse([rel for rel in self.build() if "purplebuddy" in rel])
 
     def test_touch_survives_the_screen_lock(self):
-        pl = plistlib.loads(ios6.touch_settings(plistlib.dumps({"C1F58,1": {"ResetInterval": 1}})))
+        pl = plistlib.loads(system.touch_settings(plistlib.dumps({"C1F58,1": {"ResetInterval": 1}})))
         self.assertEqual(pl, {"C1F58,1": {"ResetInterval": 1, "DisablePowerForUILock": True}})
 
     def test_nothing_needs_a_shell(self):
         """Stock iOS 6 has none, so a script would not start on a fresh install."""
-        for rel in ios6.GPU_NEEDS:
+        for rel in gpu.GPU_NEEDS:
             self.file("gpu/" + rel, b"gl")
         for rel in self.build(gpu=os.path.join(self.dir, "gpu")):
             self.assertNotEqual(self.read("out/" + rel)[:2], b"#!", rel)
@@ -256,28 +275,28 @@ class TestBuildTree(Tmp):
     def test_gpu_overlay_is_merged_and_checked(self):
         with self.assertRaises(N0irError):
             self.build(gpu=os.path.join(self.dir, "root"))
-        for rel in ios6.GPU_NEEDS:
+        for rel in gpu.GPU_NEEDS:
             self.file("gpu/" + rel, b"gl")
-        self.assertIn(ios6.GPU_NEEDS[0], self.build(gpu=os.path.join(self.dir, "gpu")))
-        self.assertEqual(self.read("out/" + ios6.GPU_NEEDS[0]), b"gl")
+        self.assertIn(gpu.GPU_NEEDS[0], self.build(gpu=os.path.join(self.dir, "gpu")))
+        self.assertEqual(self.read("out/" + gpu.GPU_NEEDS[0]), b"gl")
 
 
     def test_wifi_files_and_jobs(self):
         root = "root/"
-        self.file(root + ios6.WIFI_JOB, plistlib.dumps({"ProgramArguments": ["/usr/libexec/wifiFirmwareLoader"]}))
-        self.file(root + ios6.CAPTIVE_PLIST, plistlib.dumps({"Enabled": True, "x": 1}))
+        self.file(root + wifi.WIFI_JOB, plistlib.dumps({"ProgramArguments": ["/usr/libexec/wifiFirmwareLoader"]}))
+        self.file(root + wifi.CAPTIVE_PLIST, plistlib.dumps({"Enabled": True, "x": 1}))
         self.file("fw/bacchus.trx", b"fw")
         self.file("fw/notes.md", b"no")
-        fw, helpers = os.path.join(self.dir, "fw"), self.helpers
+        part, b = wifi.Wifi("fw"), Build(*(os.path.join(self.dir, n) for n in ("root", "out", "helpers")), self.dir)
         with self.assertRaises(N0irError):
-            ios6._add_wifi(os.path.join(self.dir, "root"), os.path.join(self.dir, "out"), fw, helpers)
+            part.add(b)
         self.file("helpers/n0ir_wifiloader", b"loader")
-        done = ios6._add_wifi(os.path.join(self.dir, "root"), os.path.join(self.dir, "out"), fw, helpers)
-        self.assertIn(ios6.WIFI_FIRMWARE + "/bacchus.trx", done)
-        self.assertNotIn(ios6.WIFI_FIRMWARE + "/notes.md", done)
-        self.assertEqual(plistlib.loads(self.read("out/" + ios6.WIFI_JOB))["ProgramArguments"],
+        done = part.add(b)
+        self.assertIn("fw/bacchus.trx", done)
+        self.assertNotIn("fw/notes.md", done)
+        self.assertEqual(plistlib.loads(self.read("out/" + wifi.WIFI_JOB))["ProgramArguments"],
                          ["/usr/libexec/n0ir_wifiloader"])
-        self.assertEqual(plistlib.loads(self.read("out/" + ios6.CAPTIVE_PLIST)), {"Enabled": False, "x": 1})
+        self.assertEqual(plistlib.loads(self.read("out/" + wifi.CAPTIVE_PLIST)), {"Enabled": False, "x": 1})
 
 
     def test_keychain_is_opt_in_and_keeps_the_job(self):
@@ -299,15 +318,16 @@ class TestBuildTree(Tmp):
                     + b"\x4e\xfc\x04\xff\xff\xff\xff")
         want = hcd(b"BCM4345B0 Bacchus USI")
         tool = b"Bacchus USI in a table\0" + hcd(b"BCM4345B0 Bacchus TDK") + want + b"tail"
-        self.assertEqual(ios6.bluetooth_firmware(tool), want)
+        self.assertEqual(bluetooth.bluetooth_firmware(tool, b"Bacchus USI"), want)
         with self.assertRaises(N0irError):
-            ios6.bluetooth_firmware(tool.replace(b"Bacchus USI", b"Bacchus MUR"))
-        path = self.file("BlueTool", tool)
-        done = ios6._add_bluetooth(os.path.join(self.dir, "out"), path)
-        boot = f"{ios6.BT_DIR}/{ios6.BT_PRODUCT_ID}.boot.script"
+            bluetooth.bluetooth_firmware(tool.replace(b"Bacchus USI", b"Bacchus MUR"), b"Bacchus USI")
+        self.file(bluetooth.BLUETOOL, tool)
+        part = next(p for p in IPOD.parts if isinstance(p, bluetooth.Bluetooth))
+        done = part.add(Build("", os.path.join(self.dir, "out"), ios10=self.dir))
+        boot = f"{bluetooth.BT_DIR}/{part.product_id}.boot.script"
         self.assertIn(boot, done)
-        self.assertIn(f"bcm -w /etc/bluetool/{ios6.BT_HCD}\n".encode(), self.read("out/" + boot))
-        self.assertEqual(self.read(f"out/{ios6.BT_DIR}/{ios6.BT_HCD}"), want)
+        self.assertIn(f"bcm -w /etc/bluetool/{part.hcd}\n".encode(), self.read("out/" + boot))
+        self.assertEqual(self.read(f"out/{bluetooth.BT_DIR}/{part.hcd}"), want)
 
 
 class TestLauncher(Tmp):
@@ -385,7 +405,7 @@ class TestLive(Tmp):
         patcher = mock.patch.object(ios6, "load_edits", return_value=recipe)
         patcher.start()
         self.addCleanup(patcher.stop)
-        return dev, ios6.Live(os.path.join(self.dir, "tree"), "", os.path.join(self.dir, "h"),
+        return dev, ios6.Live(IPOD, os.path.join(self.dir, "tree"), "", os.path.join(self.dir, "h"),
                               runner=dev)
 
     def test_check_reports_without_writing(self):
@@ -448,8 +468,8 @@ class TestLive(Tmp):
     def test_debug_gives_the_jobs_logs_and_keeps_the_jailbreak(self):
         dev, live = self.live(b"")
         board = plistlib.dumps({"EnvironmentVariables": {"DYLD_INSERT_LIBRARIES": "/usr/lib/tweaks.dylib"}})
-        motion = plistlib.dumps({"Label": "com.n0ir.oscar"})
-        dev.files.update({"/" + ios6.SPRINGBOARD_PLIST: board, "/" + ios6.MOTION_JOB: motion})
+        oscar = plistlib.dumps({"Label": "com.n0ir.oscar"})
+        dev.files.update({"/" + ios6.SPRINGBOARD_PLIST: board, "/" + motion.MOTION_JOB: oscar})
         for name in ("n0ir_frametrace", "n0ir_crashlog"):
             self.file(f"helpers/{name}.dylib", b"x")
         live.helpers = os.path.join(self.dir, "helpers")
@@ -457,9 +477,9 @@ class TestLive(Tmp):
         live.set_debug(True)
         self.assertEqual(plistlib.loads(dev.files["/" + ios6.SPRINGBOARD_PLIST])["EnvironmentVariables"],
                          {"DYLD_INSERT_LIBRARIES": "/usr/lib/tweaks.dylib:/usr/lib/n0ir_crashlog.dylib"})
-        self.assertEqual(plistlib.loads(dev.files["/" + ios6.MOTION_JOB])["StandardErrorPath"], "/var/log/n0ir_oscar.log")
+        self.assertEqual(plistlib.loads(dev.files["/" + motion.MOTION_JOB])["StandardErrorPath"], "/var/log/n0ir_oscar.log")
         live.set_debug(False)
-        for rel, stock in ((ios6.SPRINGBOARD_PLIST, board), (ios6.MOTION_JOB, motion)):
+        for rel, stock in ((ios6.SPRINGBOARD_PLIST, board), (motion.MOTION_JOB, oscar)):
             self.assertEqual(plistlib.loads(dev.files["/" + rel]), plistlib.loads(stock))
 
     def test_update_keeps_the_tweaks(self):
@@ -494,7 +514,7 @@ class TestMisc(unittest.TestCase):
 
     def test_location_knows_this_ipod(self):
         """locationd and CoreLocation look for their model names at the start of "N102AP"."""
-        edits = ios6.load_edits()
+        edits = ios6.load_edits("iPod7,1")
         for rel, off in ((ios6.CACHE, 0x165CC5B), ("usr/libexec/locationd", 0x38A07A)):
             e = next(e for e in edits[rel][1] if e.off == off)
             self.assertEqual((e.new, e.state(b"78"), e.state(b"41")), (b"10", "todo", "unknown"))
@@ -502,7 +522,7 @@ class TestMisc(unittest.TestCase):
 
     def test_connections_from_a_computer_and_crash_reports(self):
         """lockbot must be able to return to root, and ReportCrash must not make a system call that is gone."""
-        edits = ios6.load_edits()
+        edits = ios6.load_edits("iPod7,1")
         (e,) = edits["usr/libexec/lockbot"][1]
         self.assertEqual((e.new.hex(), e.state(bytes.fromhex("2146"))), ("0021", "todo"))      # mov r1, r4 -> movs r1, #0
         alert = edits["System/Library/CoreServices/SpringBoard.app/SpringBoard"][1][3]         # beq -> nop
@@ -665,7 +685,7 @@ class TestMisc(unittest.TestCase):
     def test_capture_settings_drop_hdr_and_stabilisation(self):
         src = {"AVCaptureDevices": [{"Photo": {"HDR": True, "Width": 3264}, "hdrSupported": True,
                                      "p": {"SupportedStabilizationMethod": 2}}]}
-        got = plistlib.loads(ios6.capture_settings(plistlib.dumps(src)))
+        got = plistlib.loads(camera.capture_settings(plistlib.dumps(src)))
         self.assertEqual(got, {"AVCaptureDevices": [{"Photo": {"HDR": False, "Width": 3264},
                                                      "hdrSupported": False, "p": {}}]})
 
@@ -676,29 +696,30 @@ class TestMisc(unittest.TestCase):
                     "VideoCompressionProperties": {"AverageBitRate": rate}}
         src = {"AVCaptureDevices": [{"AVCaptureSessionPresetHigh": preset(1920, 1080, 17),
                                      "AVCaptureSessionPreset1280x720": preset(1280, 720, 10)}]}
-        got = plistlib.loads(ios6.capture_settings(plistlib.dumps(src)))["AVCaptureDevices"][0]
+        got = plistlib.loads(camera.capture_settings(plistlib.dumps(src)))["AVCaptureDevices"][0]
         self.assertEqual(got["AVCaptureSessionPresetHigh"], preset(1280, 720, 10))
 
     def test_motion_loader_needs_the_firmware(self):
         with tempfile.TemporaryDirectory() as src, tempfile.TemporaryDirectory() as out:
+            part, b = motion.Motion("chip.image"), Build("", out, src, src)
             with self.assertRaises(N0irError):
-                ios6._add_motion(out, src, src)
-            for name in ("n0ir_oscar", os.path.basename(ios6.MOTION_FIRMWARE)):
+                part.add(b)
+            for name in ("n0ir_oscar", part.firmware):
                 with open(os.path.join(src, name), "wb") as f:
                     f.write(b"x")
-            self.assertEqual(len(ios6._add_motion(out, src, src)), 3)
-            with open(os.path.join(out, ios6.MOTION_JOB), "rb") as f:
+            self.assertEqual(len(part.add(b)), 3)
+            with open(os.path.join(out, motion.MOTION_JOB), "rb") as f:
                 job = plistlib.load(f)
             self.assertTrue(job["KeepAlive"])
             self.assertNotIn("UserName", job)
 
     def test_cpu_speed_job_runs_as_root_at_boot(self):
         with tempfile.TemporaryDirectory() as helpers, tempfile.TemporaryDirectory() as out:
-            self.assertEqual(ios6._add_cpu_speed(out, helpers), [])
+            self.assertEqual(power.CpuSpeed().add(Build("", out, helpers)), [])
             with open(os.path.join(helpers, "n0ir_clpc"), "wb") as f:
                 f.write(b"tool")
-            self.assertEqual(len(ios6._add_cpu_speed(out, helpers)), 2)
-            with open(os.path.join(out, ios6.CPU_SPEED_JOB), "rb") as f:
+            self.assertEqual(len(power.CpuSpeed().add(Build("", out, helpers))), 2)
+            with open(os.path.join(out, power.CPU_SPEED_JOB), "rb") as f:
                 job = plistlib.load(f)
             self.assertTrue(job["RunAtLoad"])
             self.assertNotIn("UserName", job)
@@ -736,12 +757,12 @@ class TestMisc(unittest.TestCase):
 
     def test_video_plugins_are_optional(self):
         with tempfile.TemporaryDirectory() as helpers, tempfile.TemporaryDirectory() as out:
-            self.assertEqual(ios6._add_video(out, helpers), [])
-            for rel, _what, _script in ios6.VIDEO_PLUGINS:
+            self.assertEqual(camera.Video().add(Build("", out, helpers)), [])
+            for rel, _what, _script in camera.VIDEO_PLUGINS:
                 with open(os.path.join(helpers, os.path.basename(rel)), "wb") as f:
                     f.write(b"plugin")
-            self.assertEqual(ios6._add_video(out, helpers), [v[0] for v in ios6.VIDEO_PLUGINS])
-            self.assertTrue(all(os.path.isfile(os.path.join(out, v[0])) for v in ios6.VIDEO_PLUGINS))
+            self.assertEqual(camera.Video().add(Build("", out, helpers)), [v[0] for v in camera.VIDEO_PLUGINS])
+            self.assertTrue(all(os.path.isfile(os.path.join(out, v[0])) for v in camera.VIDEO_PLUGINS))
 
     def test_wifi_patch_refuses_other_code(self):
         last = max(range(len(wlan.EDITS)), key=lambda i: wlan.EDITS[i][0])

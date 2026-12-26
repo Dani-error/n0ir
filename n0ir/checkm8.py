@@ -36,11 +36,9 @@ def pwn(*, retries: int = 3) -> Device:
         console.ok("Device is already in pwned DFU.")
         return dev
 
-    if dev.target is not None and dev.target.cpid != 0x7000:
-        console.warn(
-            f"Connected CPID is {dev.cpid:#06x}; n0ir is built and tested for "
-            f"the iPod touch 6G (0x7000). Continuing, but behaviour is untested."
-        )
+    if dev.target is None:
+        chip = f"chip {dev.cpid:#06x}" if dev.cpid is not None else "unknown chip"
+        console.warn(f"n0ir does not know this device ({chip}). Continuing, but this is untested.")
 
     console.step("Running checkm8 (gaster)")
     console.info("This takes up to half a minute. Leave the iPod plugged in, and don't press its buttons.")

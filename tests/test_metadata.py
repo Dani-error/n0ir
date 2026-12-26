@@ -1,39 +1,41 @@
 # n0ir - iOS 6 on the iPod touch 6G.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Tests for keys, targets and BuildManifest/Firmware parsing (no firmware)."""
+"""Tests for device profiles and BuildManifest/Firmware parsing (no firmware)."""
+import dataclasses
 import os
 import plistlib
 import tempfile
 import unittest
 
-from n0ir import keys, targets, firmware
+from n0ir import devices, firmware
+from n0ir.devices import IPOD_TOUCH_6 as IPOD
 from n0ir.errors import N0irError
+from n0ir.kernel import known
 
 
 class TestKeys(unittest.TestCase):
     def test_known_key(self):
-        kp = keys.key_for("14D27", "iBEC")
+        kp = IPOD.keys["iBEC"]
         self.assertIsNotNone(kp)
         self.assertEqual(len(bytes.fromhex(kp.iv)), 16)
         self.assertEqual(len(bytes.fromhex(kp.key)), 32)
 
     def test_unknown_key_is_none(self):
-        self.assertIsNone(keys.key_for("99Z999", "KernelCache"))
-        self.assertIsNone(keys.key_for("14D27", "NoSuchComponent"))
+        self.assertIsNone(IPOD.keys.get("NoSuchComponent"))
 
 
 class TestTargets(unittest.TestCase):
     def test_ipod7_identity(self):
-        t = targets.IPOD_TOUCH_6
+        t = IPOD
         self.assertEqual(t.product_type, "iPod7,1")
         self.assertEqual((t.cpid, t.bdid), (0x7000, 0x10))
 
     def test_lookups(self):
-        self.assertIs(targets.by_chip(0x7000, 0x10), targets.IPOD_TOUCH_6)
-        self.assertIs(targets.by_product_type("iPod7,1"), targets.IPOD_TOUCH_6)
-        self.assertIsNone(targets.by_chip(0x1234, 0x0))
-        self.assertIsNone(targets.by_product_type("iPhone0,0"))
+        self.assertIs(devices.by_chip(0x7000, 0x10), IPOD)
+        self.assertIs(devices.by_product_type("iPod7,1"), IPOD)
+        self.assertIsNone(devices.by_chip(0x1234, 0x0))
+        self.assertIsNone(devices.by_product_type("iPhone0,0"))
 
 
 def _manifest_plist() -> bytes:
@@ -75,6 +77,26 @@ class TestManifest(unittest.TestCase):
         m = firmware.BuildManifest(_manifest_plist())
         with self.assertRaises(N0irError):
             m.identity_for("n102ap").path("DeviceTree")
+
+
+class TestStatus(unittest.TestCase):
+    def test_a_device_gets_no_more_than_its_status(self):
+        IPOD.need("daily")
+        for status, allowed in (("study", ["study"]), ("ram", ["study", "ram"]), ("install", ["study", "ram", "install"])):
+            device = dataclasses.replace(IPOD, status=status)
+            for wanted in devices.profile.STATUSES:
+                if wanted in allowed:
+                    device.need(wanted)
+                else:
+                    with self.assertRaises(N0irError):
+                        device.need(wanted)
+
+    def test_profiles_fit_their_kernel(self):
+        for device in devices.ALL:
+            kernel = known.KERNELS[device.kernel]
+            self.assertIn(device.status, devices.profile.STATUSES)
+            self.assertTrue(device.tested)
+            self.assertEqual(bool(kernel.unused), device.page_size == 0x1000, device.name)
 
 
 class TestFirmwareDir(unittest.TestCase):

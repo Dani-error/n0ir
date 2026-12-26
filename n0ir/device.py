@@ -17,7 +17,7 @@ from enum import Enum
 
 from . import usb
 from . import toolchain
-from .targets import Target, by_chip, by_product_type
+from .devices import Profile, by_chip, by_product_type
 
 
 class Mode(Enum):
@@ -35,7 +35,7 @@ _FIELD = re.compile(r"(CPID|CPRV|CPFM|SCEP|BDID|ECID|IBFL|SRTG|SRNM|MODE|PWND):\
 @dataclass
 class Device:
     mode: Mode
-    target: Target | None = None
+    target: Profile | None = None
     cpid: int | None = None
     bdid: int | None = None
     ecid: str | None = None
