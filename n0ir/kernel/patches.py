@@ -993,7 +993,9 @@ def hid_user_access(kc: KernelCache) -> PatchResult:
     """
     name = "hid_user_access"
     desc = "iOS 6 HID: skip user-access entitlement + always allocate the event queue"
-    ent = _find_sig(kc, [0xF0FFE2C1, 0x911FD421, 0xAA1403E0])
+    # adrp x1; add x1, x1, #page offset; mov x0, x20. The adrp depends on where the kernel puts the string.
+    text = arm64.find_cstring(kc, b"com.apple.hid.system.user-access-service")
+    ent = [va for va in (arm64.xrefs_to_va(kc, text) if text else []) if kc.u32(va + 8) == 0xAA1403E0]
     qs = _find_sig(kc, [0x1A808294, 0xB40000B5, 0xF94002A8])
     if not ent or not qs:
         return PatchResult(name, "not_found", desc, stage=3)
@@ -1001,7 +1003,7 @@ def hid_user_access(kc: KernelCache) -> PatchResult:
         return PatchResult(name, "located", desc, stage=3, note="ambiguous signature")
     e, q = ent[0], qs[0]
     return PatchResult(name, "applied", desc, anchor_va=e, stage=3,
-                       edits=[Edit(e, 0xF0FFE2C1, _b(e, e + 0xBC),
+                       edits=[Edit(e, kc.u32(e), _b(e, e + 0xBC),
                                    "adrp -> B (skip HID user-access entitlement)"),
                               Edit(q, 0x1A808294, NOP,
                                    "drop min(QueueSize,0x4000) clamp -> always 16K queue")],
@@ -1076,7 +1078,8 @@ def amfi_inherit_ipc_ports(kc: KernelCache) -> PatchResult:
     """
     name = "amfi_inherit_ipc_ports"
     desc = "AMFI: allow Mach-port inheritance across exec (iOS 6 / Cydia apps)"
-    s = _find_sig(kc, [0x320003F5, 0x17FFFF92, 0xD0004BA8])
+    # The next word is `adrp x8`, whose distance is different in every kernel.
+    s = [va for va in _find_pair(kc, 0x320003F5, 0x17FFFF92) if kc.u32(va + 8) & 0x9F00001F == 0x90000008]
     if not s:
         return PatchResult(name, "not_found", desc, stage=3)
     if len(s) > 1:

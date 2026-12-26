@@ -17,7 +17,9 @@ Typical use:
 """
 from __future__ import annotations
 
+from . import known
 from .macho import KernelCache
+from ..errors import N0irError
 from .patches import PatchResult, scan as _scan, ALL_PATCHES
 
 __all__ = ["KernelPatcher", "KernelCache", "PatchResult"]
@@ -35,6 +37,12 @@ class KernelPatcher:
         """Locate every known patch site, without writing anything."""
         return _scan(self.kc)
 
+    def check(self) -> None:
+        """Raise unless this is a known kernel with every patch it needs in its place. Call it before `apply`."""
+        wrong = known.problems(bytes(self.kc.data), self.scan())
+        if wrong:
+            raise N0irError("this kernel cannot be patched safely, so nothing was built:\n    " + "\n    ".join(wrong))
+
     def apply(self, *, names: set[str] | None = None, max_stage: int = 2) -> bytes:
         """Apply the patches whose edits are resolved. Returns patched bytes.
 
@@ -44,7 +52,10 @@ class KernelPatcher:
         stage-2 ramdisk boot is never altered by unproven stage-3 edits.
         """
         applied: list[str] = []
+        here = known.KERNELS.get(known.version(bytes(self.kc.data)))
         for result in self.scan():
+            if here and result.name in here.unused:
+                continue
             if result.status != "applied":
                 continue
             if result.stage > max_stage:

@@ -80,6 +80,7 @@ class Preparer:
         with open(path, "rb") as f:
             kernel, trailer = _split_complzss(bytes(pyimg4.IM4P(f.read()).payload.output().data))
         patcher = KernelPatcher(kernel)
+        patcher.check()
         kernel = patcher.apply(max_stage=max_stage)
         console.info(f"· {len(patcher.last_applied)} kernel patches")
         im4p = self._path("kernelcache.im4p")

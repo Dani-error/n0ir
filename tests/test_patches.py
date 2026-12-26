@@ -5,8 +5,10 @@
 instruction patterns the real finders key on — no Apple firmware required."""
 import struct
 import unittest
+from unittest import mock
 
-from n0ir.kernel import KernelPatcher, patches
+from n0ir.errors import N0irError
+from n0ir.kernel import KernelPatcher, known, patches
 from n0ir.kernel.macho import KernelCache
 from tests import _fixtures as fx
 
@@ -449,14 +451,16 @@ class TestFeaturePatches(unittest.TestCase):
     """Portable feature patches: HID user-access (buttons/sensors) + AMFI."""
 
     EXEC = 0x8000
+    ADRP = 0x90000001 | 0x38 >> 2 << 5      # adrp x1, 0x40000 from 0x8000
 
     def _build(self):
         w = fx.words
-        body = (w(0xF0FFE2C1, 0x911FD421, 0xAA1403E0)      # HID entitlement @ +0x00
+        body = (w(self.ADRP, 0x91000021, 0xAA1403E0)        # HID entitlement @ +0x00: its text, in x1
                 + b"\x00" * (0xBC - 0x0C)                    # so +0xBC is a valid in-segment target
                 + w(0x1A808294, 0xB40000B5, 0xF94002A8)    # HID QueueSize   @ +0xBC
                 + w(0x320003F5, 0x17FFFF92, 0xD0004BA8))   # AMFI inherit    @ +0xC8
-        return fx.build_macho([("__TEXT_EXEC", self.EXEC, body)])
+        return fx.build_macho([("__TEXT_EXEC", self.EXEC, body),
+                               ("__DATA", 0x40000, b"com.apple.hid.system.user-access-service\0")])
 
     def test_madvise_gives_back_whole_pages_only(self):
         w = fx.words
@@ -485,7 +489,7 @@ class TestFeaturePatches(unittest.TestCase):
         self.assertEqual((r.status, r.stage), ("applied", 3))
         e = {x.va - self.EXEC: (x.old, x.new) for x in r.edits}
         ent = self.EXEC
-        self.assertEqual(e[0x00], (0xF0FFE2C1, _b(ent, ent + 0xBC)))   # skip entitlement
+        self.assertEqual(e[0x00], (self.ADRP, _b(ent, ent + 0xBC)))   # skip entitlement
         self.assertEqual(e[0xBC], (0x1A808294, 0xD503201F))            # QueueSize -> NOP
 
     def test_amfi_inherit_ipc_ports(self):
@@ -499,6 +503,50 @@ class TestFeaturePatches(unittest.TestCase):
         kp.apply()
         self.assertNotIn("hid_user_access", kp.last_applied)
         self.assertNotIn("amfi_inherit_ipc_ports", kp.last_applied)
+
+
+class TestKnownKernels(unittest.TestCase):
+    """A kernel with a patch missing, moved or unknown must never be built."""
+
+    VERSION = b"Darwin Kernel Version 1: root:xnu-1.2.3~4/RELEASE_ARM64_TEST\0"
+
+    def problems(self, results, **known_kernel):
+        kernel = known.Known("test", **known_kernel)
+        with mock.patch.dict(known.KERNELS, {"xnu-1.2.3~4/RELEASE_ARM64_TEST": kernel}):
+            return known.problems(self.VERSION, results)
+
+    def result(self, status="applied", at=0x10):
+        return patches.PatchResult("one", status, "", anchor_va=known.BASE + at)
+
+    def test_in_place(self):
+        self.assertEqual(self.problems([self.result()], sites={"one": 0x10}), [])
+
+    def test_missing_moved_or_without_address(self):
+        for result, sites in ((self.result("not_found"), {"one": 0x10}), (self.result("located"), {"one": 0x10}),
+                              (self.result(at=0x14), {"one": 0x10}), (self.result(), {}), (self.result(), {"one": 0x10, "two": 1})):
+            self.assertEqual(len(self.problems([result], sites=sites)), 1)
+
+    def test_unused(self):
+        self.assertEqual(self.problems([self.result("not_found")], sites={}, unused=("one",)), [])
+
+    def test_unknown_kernel_is_refused(self):
+        img = fx.build_macho([("__TEXT_EXEC", 0x8000, bytes(0x1000))])
+        with self.assertRaisesRegex(N0irError, "unknown kernel"):
+            KernelPatcher(img).check()
+
+    def test_unused_patches_are_not_applied(self):
+        img = _build()[0] + self.VERSION
+        with mock.patch.dict(known.KERNELS, {"xnu-1.2.3~4/RELEASE_ARM64_TEST": known.Known("t", {}, ("amfi_get_out_of_my_way",))}):
+            kp = KernelPatcher(img)
+            kp.apply()
+        self.assertNotIn("amfi_get_out_of_my_way", kp.last_applied)
+        self.assertIn("cs_enforcement_disable", kp.last_applied)
+
+    def test_every_patch_has_a_decision(self):
+        names = {p.__name__ for p in patches.ALL_PATCHES}
+        for kernel in known.KERNELS.values():
+            self.assertEqual(set(kernel.sites) | set(kernel.unused), names, kernel.name)
+            self.assertFalse(set(kernel.sites) & set(kernel.unused), kernel.name)
 
 
 if __name__ == "__main__":

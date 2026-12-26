@@ -178,9 +178,10 @@ def cmd_ssh(args) -> int:
 
 
 def cmd_kernel(args) -> int:
-    from .kernel import KernelPatcher
+    from .kernel import KernelPatcher, known
     with open(args.kernelcache, "rb") as f:
-        found = KernelPatcher(f.read()).scan()
+        data = f.read()
+    found = KernelPatcher(data).scan()
     for r in found:
         colour = {"applied": console.GREEN, "located": console.YELLOW}.get(r.status, console.RED)
         at = f" @ {r.anchor_va:#x}" if r.anchor_va else ""
@@ -189,7 +190,16 @@ def cmd_kernel(args) -> int:
             console.info(f"          {console.GREY}{r.description}{' - ' + r.note if r.note else ''}{console.RESET}")
             for e in r.edits:
                 console.info(f"          {e.va:#x}: {e.old:#010x} -> {e.new:#010x}  {console.GREY}{e.note}{console.RESET}")
-    return 0 if all(r.status == "applied" for r in found) else 1
+    here = known.KERNELS.get(known.version(data))
+    console.step(here.name if here else "Unknown kernel")
+    if here and here.unused:
+        console.info(f"not used here: {', '.join(here.unused)}")
+    wrong = known.problems(data, found)
+    for line in wrong:
+        console.warn(line)
+    if not wrong:
+        console.ok("every patch it needs is in its place")
+    return 1 if wrong else 0
 
 
 # --------------------------------------------------------------------- menu
