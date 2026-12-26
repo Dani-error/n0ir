@@ -10,10 +10,19 @@ typedef unsigned mach_msg_timeout_t, mach_msg_type_name_t;
 typedef integer_t *task_info_t;
 typedef struct { mach_msg_bits_t msgh_bits; mach_msg_size_t msgh_size; mach_port_t msgh_remote_port, msgh_local_port, msgh_voucher_port;
                  mach_msg_id_t msgh_id; } mach_msg_header_t;
-enum { KERN_SUCCESS = 0, MACH_PORT_NULL = 0, MACH_PORT_RIGHT_SEND = 0, MACH_PORT_RIGHT_RECEIVE = 1 };
-enum { MACH_MSG_TYPE_MOVE_SEND = 17, MACH_MSG_TYPE_MOVE_SEND_ONCE = 18, MACH_MSG_TYPE_COPY_SEND = 19, MACH_MSG_TYPE_MAKE_SEND = 20,
-       MACH_MSG_TYPE_MAKE_SEND_ONCE = 21 };
-enum { MACH_SEND_MSG = 1, MACH_RCV_MSG = 2, MACH_SEND_TIMEOUT = 0x10, MACH_RCV_TIMEOUT = 0x100 };
+#define KERN_SUCCESS 0
+#define MACH_PORT_NULL 0
+#define MACH_PORT_RIGHT_SEND 0
+#define MACH_PORT_RIGHT_RECEIVE 1
+#define MACH_MSG_TYPE_MOVE_SEND 17
+#define MACH_MSG_TYPE_MOVE_SEND_ONCE 18
+#define MACH_MSG_TYPE_COPY_SEND 19
+#define MACH_MSG_TYPE_MAKE_SEND 20
+#define MACH_MSG_TYPE_MAKE_SEND_ONCE 21
+#define MACH_SEND_MSG 1
+#define MACH_RCV_MSG 2
+#define MACH_SEND_TIMEOUT 0x10
+#define MACH_RCV_TIMEOUT 0x100
 #define MACH_MSGH_BITS(remote, local) ((remote) | (local) << 8)
 #define MACH_MSGH_BITS_COMPLEX 0x80000000u
 extern mach_port_t mach_task_self_;

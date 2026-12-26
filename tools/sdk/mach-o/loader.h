@@ -10,6 +10,10 @@ struct section { char sectname[16], segname[16]; uint32_t addr, size, offset, al
 struct symtab_command { uint32_t cmd, cmdsize, symoff, nsyms, stroff, strsize; };
 struct dysymtab_command { uint32_t cmd, cmdsize, ilocalsym, nlocalsym, iextdefsym, nextdefsym, iundefsym, nundefsym, tocoff, ntoc, modtaboff,
                           nmodtab, extrefsymoff, nextrefsyms, indirectsymoff, nindirectsyms, extreloff, nextrel, locreloff, nlocrel; };
-enum { LC_SEGMENT = 1, LC_SYMTAB = 2, LC_DYSYMTAB = 11 };
-enum { SECTION_TYPE = 0xff, S_NON_LAZY_SYMBOL_POINTERS = 6, S_LAZY_SYMBOL_POINTERS = 7 };
+#define LC_SEGMENT 1
+#define LC_SYMTAB 2
+#define LC_DYSYMTAB 11
+#define SECTION_TYPE 0xff
+#define S_NON_LAZY_SYMBOL_POINTERS 6
+#define S_LAZY_SYMBOL_POINTERS 7
 #endif

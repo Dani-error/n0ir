@@ -23,9 +23,28 @@ struct timezone { int tz_minuteswest, tz_dsttime; };
 /* errors */
 int *__error(void);
 #define errno (*__error())
-enum { EPERM = 1, ENOENT = 2, EINTR = 4, EIO = 5, EBADF = 9, EDEADLK = 11, ENOMEM = 12, EACCES = 13, EFAULT = 14, EBUSY = 16, EEXIST = 17,
-       ENODEV = 19, EINVAL = 22, ENOSPC = 28, EPIPE = 32, EDOM = 33, ERANGE = 34, EAGAIN = 35, ENOTSUP = 45, ENAMETOOLONG = 63, ENOSYS = 78,
-       EILSEQ = 92 };
+#define EPERM 1
+#define ENOENT 2
+#define EINTR 4
+#define EIO 5
+#define EBADF 9
+#define EDEADLK 11
+#define ENOMEM 12
+#define EACCES 13
+#define EFAULT 14
+#define EBUSY 16
+#define EEXIST 17
+#define ENODEV 19
+#define EINVAL 22
+#define ENOSPC 28
+#define EPIPE 32
+#define EDOM 33
+#define ERANGE 34
+#define EAGAIN 35
+#define ENOTSUP 45
+#define ENAMETOOLONG 63
+#define ENOSYS 78
+#define EILSEQ 92
 void __assert_rtn(const char *, const char *, int, const char *) __attribute__((noreturn));
 
 /* memory and text */
@@ -97,10 +116,23 @@ long sysconf(int);
 #define MAP_FAILED ((void *)-1)
 void *mmap(void *, size_t, int, int, int, off_t);
 int munmap(void *, size_t);
-enum { O_RDONLY = 0, O_WRONLY = 1, O_RDWR = 2, O_NONBLOCK = 4, O_APPEND = 8, O_NOFOLLOW = 0x100, O_CREAT = 0x200, O_TRUNC = 0x400,
-       O_EXCL = 0x800, O_EVTONLY = 0x8000 };
-enum { F_SETFD = 2, F_SETFL = 4, F_FULLFSYNC = 51, FD_CLOEXEC = 1 };
-enum { F_OK = 0, X_OK = 1, SEEK_SET = 0 };
+#define O_RDONLY 0
+#define O_WRONLY 1
+#define O_RDWR 2
+#define O_NONBLOCK 4
+#define O_APPEND 8
+#define O_NOFOLLOW 0x100
+#define O_CREAT 0x200
+#define O_TRUNC 0x400
+#define O_EXCL 0x800
+#define O_EVTONLY 0x8000
+#define F_SETFD 2
+#define F_SETFL 4
+#define F_FULLFSYNC 51
+#define FD_CLOEXEC 1
+#define F_OK 0
+#define X_OK 1
+#define SEEK_SET 0
 int open(const char *, int, ...), fcntl(int, int, ...), close(int), dup2(int, int), pipe(int *), fsync(int), access(const char *, int);
 ssize_t read(int, void *, size_t), write(int, const void *, size_t), pread(int, void *, size_t, off_t), pwrite(int, const void *, size_t, off_t);
 off_t lseek(int, off_t, int);
@@ -136,13 +168,23 @@ int ioctl(int, unsigned long, ...);
 
 /* waiting for changes */
 struct kevent { uintptr_t ident; int16_t filter; uint16_t flags; uint32_t fflags; intptr_t data; void *udata; };
-enum { EVFILT_VNODE = -4, EV_ADD = 1, EV_CLEAR = 0x20, NOTE_DELETE = 1, NOTE_WRITE = 2, NOTE_EXTEND = 4, NOTE_RENAME = 0x20 };
+#define EVFILT_VNODE (-4)
+#define EV_ADD 1
+#define EV_CLEAR 0x20
+#define NOTE_DELETE 1
+#define NOTE_WRITE 2
+#define NOTE_EXTEND 4
+#define NOTE_RENAME 0x20
 #define EV_SET(event, a, b, c, d, e, f) do { struct kevent *n0ir_e = (event); n0ir_e->ident = (a); n0ir_e->filter = (b); \
     n0ir_e->flags = (c); n0ir_e->fflags = (d); n0ir_e->data = (e); n0ir_e->udata = (f); } while (0)
 int kqueue(void), kevent(int, const struct kevent *, int, struct kevent *, int, const struct timespec *);
 
 /* programs */
-enum { SIGKILL = 9, SIGPIPE = 13, SIGALRM = 14, SIGTERM = 15, WNOHANG = 1 };
+#define SIGKILL 9
+#define SIGPIPE 13
+#define SIGALRM 14
+#define SIGTERM 15
+#define WNOHANG 1
 #define SIG_IGN ((void (*)(int))1)
 #define SIG_DFL ((void (*)(int))0)
 void (*signal(int, void (*)(int)))(int);
@@ -170,8 +212,15 @@ int sysctl(int *, unsigned, void *, size_t *, void *, size_t);
 int sysctlbyname(const char *, void *, size_t *, void *, size_t);
 
 /* network */
-enum { AF_UNIX = 1, AF_INET = 2, SOCK_STREAM = 1, SOL_SOCKET = 0xffff, SO_REUSEADDR = 4, SO_SNDTIMEO = 0x1005, SO_RCVTIMEO = 0x1006,
-       MSG_WAITALL = 0x40, SHUT_RDWR = 2 };
+#define AF_UNIX 1
+#define AF_INET 2
+#define SOCK_STREAM 1
+#define SOL_SOCKET 0xffff
+#define SO_REUSEADDR 4
+#define SO_SNDTIMEO 0x1005
+#define SO_RCVTIMEO 0x1006
+#define MSG_WAITALL 0x40
+#define SHUT_RDWR 2
 #define INADDR_ANY 0u
 struct in_addr { in_addr_t s_addr; };
 struct sockaddr { uint8_t sa_len; sa_family_t sa_family; char sa_data[14]; };
@@ -213,7 +262,8 @@ int pthread_setschedparam(pthread_t, int, const struct sched_param *), sched_get
 int pthread_mutex_lock(pthread_mutex_t *), pthread_mutex_unlock(pthread_mutex_t *);
 
 /* libraries */
-enum { RTLD_LAZY = 1, RTLD_NOW = 2 };
+#define RTLD_LAZY 1
+#define RTLD_NOW 2
 #define RTLD_DEFAULT ((void *)-2)
 typedef struct { const char *dli_fname; void *dli_fbase; const char *dli_sname; void *dli_saddr; } Dl_info;
 void *dlopen(const char *, int), *dlsym(void *, const char *);

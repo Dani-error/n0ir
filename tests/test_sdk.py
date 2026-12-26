@@ -20,12 +20,17 @@ def headers() -> list[str]:
     return sorted(os.path.relpath(os.path.join(base, f), SDK) for base, _, files in os.walk(SDK) for f in files)
 
 
-def expressions() -> list[str]:
-    """The size and place of every field, every constant, and the size and sign of every type."""
+def source_text() -> str:
     text = ""
     for name in headers():
-        with open(os.path.join(SDK, name)) as f:
+        with open(os.path.join(SDK, name), encoding="utf-8") as f:
             text += re.sub(r"/\*.*?\*/", "", f.read(), flags=re.S)
+    return text
+
+
+def expressions() -> list[str]:
+    """The size and place of every field, every constant, and the size and sign of every type."""
+    text = source_text()
     out = []
     for name, body in re.findall(r"struct (\w+) \{(.*?)\};", text, re.S):
         out.append(f"sizeof(struct {name})")
@@ -39,7 +44,7 @@ def expressions() -> list[str]:
         out.append(f"sizeof({name})")
         if re.search(rf"typedef [\w ]*\b(?:int|long|unsigned|u?int\d+_t)\b[\w, ]*\b{name}\b", text):
             out.append(f"({name})-1 < ({name})1")
-    out += re.findall(r"^#define ([A-Z_]\w*) (?:\(-1\)|[\d.][\w.]*|__builtin_\w+\([^)]*\))$", text, re.M)
+    out += re.findall(r"^#define ([A-Z_]\w*) (?:\(-?\w+\)|[\d.][\w.]*|__builtin_\w+\([^)]*\))$", text, re.M)
     return out + list(MACROS)
 
 
@@ -64,6 +69,14 @@ class TestHeaders(unittest.TestCase):
             self.assertEqual(len(ours), len(wanted) + 2)
             wrong = [wanted[int(k[1:])] if k[0] == "v" else k for k in ours if ours[k] != theirs.get(k)]
             self.assertEqual(wrong, [], target)
+
+    def test_macros_are_macros(self):
+        """FFmpeg asks `#if EDOM > 0`. That is false for an enum, and the video decoder never stopped."""
+        names = {e.split("=")[0].strip() for body in re.findall(r"enum \{(.*?)\};", source_text(), re.S) for e in body.split(",")}
+        source = "".join(f"#include <{h}>\n" for h in headers() if h != "darwin.h")
+        made = subprocess.run(["xcrun", "--sdk", "iphoneos", "clang", "-target", "arm64-apple-ios10.0", "-dM", "-E", "-x", "c", "-"],
+                              input=source, capture_output=True, text=True, check=True)
+        self.assertEqual(names & set(re.findall(r"^#define (\w+)", made.stdout, re.M)), set())
 
 
 if __name__ == "__main__":

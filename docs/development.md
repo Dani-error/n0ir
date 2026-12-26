@@ -49,7 +49,10 @@ A Mac with Xcode uses that. Linux, and a Mac without Xcode, use ordinary clang; 
 If a program needs another function, add it to `tools/sdk/darwin.h` and to the `.tbd` symbol list it links with. On a Mac,
 `tests/test_sdk.py` compares every struct, constant and type with the real SDK.
 
-A different compiler makes different machine code. Only the programs built with Xcode have run on an iPod so far.
+Constants there have to be `#define`, as in Apple's headers: FFmpeg checks some with `#if`, which cannot see an `enum`.
+
+A different compiler makes different machine code. The programs built with clang run on the iPod too, except for the installer, which was
+only tried with Xcode's build.
 
 ## macOS and Linux
 
