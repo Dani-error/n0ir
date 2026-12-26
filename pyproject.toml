@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=61", "setuptools-scm>=8"]
+requires = ["setuptools>=77", "setuptools-scm>=8"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,7 +8,7 @@ dynamic = ["version"]
 description = "Genuine iOS 6 on the iPod touch 6G, installed with one command"
 readme = "README.md"
 requires-python = ">=3.9"
-license = { text = "GPL-2.0-or-later" }
+license = "GPL-2.0-or-later"
 authors = [{ name = "n0ir contributors" }]
 keywords = ["ios6", "ipod", "checkm8", "dfu", "a8"]
 classifiers = [

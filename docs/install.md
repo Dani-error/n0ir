@@ -35,7 +35,8 @@ Package names for other distributions are not known. You do not need Xcode: the 
 - **A live session forgets everything at power-off**, including the files `n0ir boot` needs. Its disk is also in memory, so space runs
   out quickly.
 
-Tested on Ubuntu 26.10 on an x86_64 PC, as root: a complete install with the jailbreak, and starting iOS 6.
+Tested on Ubuntu 26.10 on an x86_64 PC: a complete install with the jailbreak, and starting iOS 6, both as root. As a normal user,
+setting n0ir up and finding a running iPod were tested, but not DFU mode.
 
 ### Getting n0ir
 
