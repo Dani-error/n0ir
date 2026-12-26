@@ -28,8 +28,7 @@ def branch(pc: int, to: int) -> bytes:
 def edits() -> list[tuple[int, bytes, str]]:
     with tempfile.TemporaryDirectory() as d:
         obj = os.path.join(d, "s.o")
-        subprocess.run(["xcrun", "clang", "-target", "armv7s-apple-ios6.0", "-c", STUB,
-                        "-o", obj], check=True)
+        subprocess.run(["xcrun", "clang", "-target", "armv7s-apple-ios6.0", "-c", STUB, "-o", obj], check=True)
         raw = open(obj, "rb").read()
     text = raw.index(b"__text\0")               # first section header: name, segment, address, size, offset
     size, off = struct.unpack_from("<II", raw, text + 36)

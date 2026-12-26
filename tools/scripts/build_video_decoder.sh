@@ -1,5 +1,6 @@
 #!/bin/bash
-# Build H264H2.videodecoder, iOS 6's H.264 decoder plug-in, on FFmpeg's libavcodec (LGPL-2.1-or-later as configured here).
+# Build H264H2.videodecoder, iOS 6's H.264 decoder plug-in, on FFmpeg's libavcodec (LGPL-2.1-or-later as configured
+# here).
 #
 # usage: build_video_decoder.sh <ffmpeg-6.1.6.tar.xz> <x264 source folder> <output folder>
 #
@@ -7,7 +8,10 @@
 # (sha256 d4fcb164028dd3beee5d92c0ac72e46aac6973c75ea12dc14de07bf8f407370a)
 # x264 is only needed for its gas-preprocessor.pl.
 set -euo pipefail
-[ $# -eq 3 ] || { echo "usage: build_video_decoder.sh <ffmpeg-6.1.6.tar.xz> <x264 source folder> <output folder>"; exit 2; }
+[ $# -eq 3 ] || {
+    echo "usage: build_video_decoder.sh <ffmpeg-6.1.6.tar.xz> <x264 source folder> <output folder>"
+    exit 2
+}
 . "$(dirname "$0")/lib/toolchain.sh"
 FFMPEG=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 X264=$(cd "$2" && pwd)

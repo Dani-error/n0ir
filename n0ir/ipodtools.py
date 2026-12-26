@@ -65,8 +65,9 @@ def _parts() -> list[tuple[str, str, str, list[str], list[str]]]:
     x264 = os.path.join(sources.VENDOR, "x264")
     shared = tool("scripts/lib", "ipod/symbols", "ipod/entitlements", "sdk")
     helpers = tool("scripts/build_ipod.sh", "scripts/build_gpu_compat.sh", "scripts/build_gl_redirector.sh",
-                   "scripts/build_installer.sh", "ipod/system", "ipod/tweaks", "ipod/gpu", "ipod/debug", "ipod/installer",
-                   "ipod/media/n0ir_h6isp.c")
+                   "scripts/build_installer.sh", "ipod/common.h", "ipod/system", "ipod/tweaks", "ipod/gpu",
+                   "ipod/debug", "ipod/installer", "ipod/media/n0ir_h6isp.c",
+                   "ipod/media/n0ir_h6isp_system.h")
     encoder = tool("scripts/build_video_encoder.sh", "ipod/media/n0ir_h264enc.c")
     decoder = tool("scripts/build_video_decoder.sh", "ipod/media/n0ir_h264dec.c")
     return [

@@ -5,9 +5,14 @@
 
 usage: build_overlay.py <mounted iOS 10.2.1 (14D27) iPod7,1 root filesystem> <helpers dir> <new output directory>
 
-The helpers directory is the output of tools/scripts/build_ipod.sh. The output holds Apple files: keep it under work/, never commit it.
+The helpers directory is the output of tools/scripts/build_ipod.sh. The output holds Apple files: keep it under work/,
+never commit it.
 """
-import os, plistlib, shutil, subprocess, sys
+import os
+import plistlib
+import shutil
+import subprocess
+import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(os.path.dirname(HERE))
@@ -18,11 +23,13 @@ CACHES = "System/Library/Caches/com.apple.dyld"
 CORE = "System/Library/PrivateFrameworks/AGXCompilerCore.framework"
 ARM64 = "private/var/n0ir64"
 
+
 def put(src, out, rel, mode=0o755):
     dst = os.path.join(out, rel)
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     shutil.copyfile(src, dst)
     os.chmod(dst, mode)
+
 
 def main():
     if len(sys.argv) != 4:
@@ -63,6 +70,7 @@ def main():
     plist = "com.n0ir.agxcompilerd.plist"
     put(os.path.join(TOOLS, "ipod/gpu", plist), out, f"System/Library/LaunchDaemons/{plist}", 0o644)
     print(f"GPU overlay in {out}")
+
 
 if __name__ == "__main__":
     main()

@@ -29,10 +29,13 @@ Relocates:
   3. All internal rebase pointers in __DATA* (from LC_DYLD_INFO rebase stream)
   4. LC_SEGMENT / section vmaddrs, LC_SYMTAB n_value, and LC_DYLD_INFO export trie
 """
-import os, struct, sys
+import os
+import struct
+import sys
 from link_se_gpu_compat import read_uleb, encode_uleb
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
 from n0ir import sign
+
 
 def decode_movw_movt(hw1, hw2):
     # Thumb-2 T3 encoding:
@@ -46,6 +49,7 @@ def decode_movw_movt(hw1, hw2):
     imm16 = (imm4 << 12) | (i << 11) | (imm3 << 8) | imm8
     return rd, imm16
 
+
 def encode_movw_movt(is_movt, rd, imm16):
     imm4 = (imm16 >> 12) & 0xf
     i = (imm16 >> 11) & 1
@@ -56,24 +60,32 @@ def encode_movw_movt(is_movt, rd, imm16):
     hw2 = (imm3 << 12) | (rd << 8) | imm8
     return hw1, hw2
 
+
 def is_movw(hw1, hw2):
     return (hw1 & 0xfbf0) == 0xf240 and (hw2 & 0x8000) == 0
 
+
 def is_movt(hw1, hw2):
     return (hw1 & 0xfbf0) == 0xf2c0 and (hw2 & 0x8000) == 0
+
 
 def is_thumb32(hw):
     top = hw >> 11
     return top in (0x1d, 0x1e, 0x1f)
 
+
 def parse_rebase_offsets(stream):
     """Return list of (seg_idx, seg_off) from LC_DYLD_INFO rebase stream."""
     out = []
-    pos = 0; n = len(stream)
-    seg_idx = 0; seg_off = 0
+    pos = 0
+    n = len(stream)
+    seg_idx = 0
+    seg_off = 0
     while pos < n:
-        b = stream[pos]; pos += 1
-        op = b & 0xf0; imm = b & 0x0f
+        b = stream[pos]
+        pos += 1
+        op = b & 0xf0
+        imm = b & 0x0f
         if op == 0x00:
             break
         elif op == 0x10:
@@ -107,6 +119,7 @@ def parse_rebase_offsets(stream):
                 seg_off = (seg_off + 4 + skp) & 0xffffffff
     return out
 
+
 def rewrite_export_trie(trie, text_vm, map_va):
     """Rebuild export trie adjusting any symbol offset whose VA moved."""
     if not trie:
@@ -131,7 +144,8 @@ def rewrite_export_trie(trie, text_vm, map_va):
                 new_va = map_va(old_va)
                 exports.append((prefix, flags, new_va - text_vm, extra))
             pos = end_term
-        nchild = trie[pos]; pos += 1
+        nchild = trie[pos]
+        pos += 1
         for _ in range(nchild):
             end_e = trie.index(0, pos)
             edge = trie[pos:end_e]
@@ -154,7 +168,8 @@ def rewrite_export_trie(trie, text_vm, map_va):
                 if map_va(text_vm + sym_off) != text_vm + sym_off:
                     return True
             pos = end_term
-        nchild = trie[pos]; pos += 1
+        nchild = trie[pos]
+        pos += 1
         for _ in range(nchild):
             pos = trie.index(0, pos) + 1
             child_off, pos = read_uleb(trie, pos)
@@ -235,13 +250,15 @@ def rewrite_export_trie(trie, text_vm, map_va):
         out.append(0)
     return bytes(out)
 
+
 def compact_dylib(path):
     sign.unsign(path)
     buf = bytearray(open(path, "rb").read())
     ncmds, sizeofcmds = struct.unpack_from("<II", buf, 16)
 
     # Strip trailing LC_CODE_SIGNATURE if present
-    o = 28; last_o = last_c = last_s = None
+    o = 28
+    last_o = last_c = last_s = None
     for _ in range(ncmds):
         c, s = struct.unpack_from("<II", buf, o)
         last_o, last_c, last_s = o, c, s
@@ -249,7 +266,8 @@ def compact_dylib(path):
     if last_c == 0x1d:
         cs_off = struct.unpack_from("<I", buf, last_o + 8)[0]
         buf[last_o:last_o + last_s] = b"\x00" * last_s
-        ncmds -= 1; sizeofcmds -= last_s
+        ncmds -= 1
+        sizeofcmds -= last_s
         struct.pack_into("<II", buf, 16, ncmds, sizeofcmds)
         if cs_off and cs_off < len(buf):
             del buf[cs_off:]
@@ -369,7 +387,8 @@ def compact_dylib(path):
             elif isz == 2 and (hw1 & 0xf800) == 0x4800:
                 # ldr rT, [pc, #imm8*4] - clear tracking for rT
                 rd = (hw1 >> 8) & 7
-                last_movw.pop(rd, None); last_movt.pop(rd, None)
+                last_movw.pop(rd, None)
+                last_movt.pop(rd, None)
 
     # 2. Relocate ARM stubs & stub_helper literal offsets
     stub_hits = 0
@@ -431,7 +450,8 @@ def compact_dylib(path):
                     buf[di[8]:di[8]+len(new_exp)] = new_exp
                     di[9] = len(new_exp)
                 else:
-                    while len(buf) % 4: buf.append(0)
+                    while len(buf) % 4:
+                        buf.append(0)
                     di[8] = len(buf)
                     di[9] = len(new_exp)
                     buf.extend(new_exp)
@@ -466,7 +486,9 @@ def compact_dylib(path):
     with open(path, "wb") as wf:
         wf.write(buf)
     sign.sign(path)
-    print(f"  {os.path.basename(path):26s}: {span_old:3d} MB -> {span_new:4d} KB  (text={text_hits}, stubs={stub_hits}, rebases={rebase_hits})")
+    print(f"  {os.path.basename(path):26s}: {span_old:3d} MB -> {span_new:4d} KB  "
+          f"(text={text_hits}, stubs={stub_hits}, rebases={rebase_hits})")
+
 
 if __name__ == "__main__":
     for p in sys.argv[1:]:

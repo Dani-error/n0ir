@@ -5,48 +5,68 @@
  * battery's temperature every 30 seconds: level 0 is normal, and from 10 on iOS 6 forbids the light.
  * No reading means no new level.
  *
- * iOS 6 trusts the levels only while the "ready" state is 11. After one boot every state but the first read 16, and the light
- * was off again. So the states are read back; if they are wrong the job ends, and launchd starts it afresh.
+ * iOS 6 trusts the levels only while the "ready" state is 11. After one boot every state but the first read 16, and the
+ * light was off again. So the states are read back; if they are wrong the job ends, and launchd starts it afresh.
  * Build: tools/scripts/build_ipod.sh */
 #include <dlfcn.h>
 #include <stdint.h>
 #include <unistd.h>
 
-#define HOT  4500       /* 0.01 C: forbid the light ... */
-#define NO_LIGHT 10     /* the level from which the camera service forbids it */
-#define NEVER 100
-#define READY 11        /* what iOS 6 itself writes to state 10 */
-#define COOL 4200       /* ... until it is back below this */
-#define SYM(ret, name, args) ret (*name) args = (ret (*) args)dlsym(RTLD_DEFAULT, #name); if (!name) return 1
+/* Battery temperatures, in 0.01 C: from HOT on the light is forbidden, until it is below COOL again. */
+#define HOT  4500
+#define COOL 4200
+
+/* Thermal levels */
+#define NO_LIGHT 10 /* from here on the camera service forbids the light */
+#define NEVER    100
+#define READY    11 /* what iOS 6 itself writes to state 10 */
+
+#define FIND(result, name, arguments)                                                                                  \
+    result(*name) arguments = (result(*) arguments)dlsym(RTLD_DEFAULT, #name);                                         \
+    if (!name) {                                                                                                       \
+        return 1;                                                                                                      \
+    }                                                                                                                  \
+    _Static_assert(1, "") /* takes the semicolon */
 
 int main(void) {
     dlopen("/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit", RTLD_NOW);
     dlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", RTLD_NOW);
-    SYM(void *, IOServiceMatching, (const char *));
-    SYM(uint32_t, IOServiceGetMatchingService, (uint32_t, void *));
-    SYM(void *, IORegistryEntryCreateCFProperty, (uint32_t, void *, void *, uint32_t));
-    SYM(void *, CFStringCreateWithCString, (void *, const char *, uint32_t));
-    SYM(unsigned char, CFNumberGetValue, (void *, int, void *));
-    SYM(void, CFRelease, (void *));
-    SYM(void, _OSThermalNotificationSetLevelForBehavior, (int, int));
-    SYM(int, _OSThermalNotificationLevelForBehavior, (int));
-    SYM(uint32_t, notify_post, (const char *));
+    FIND(void *, IOServiceMatching, (const char *));
+    FIND(uint32_t, IOServiceGetMatchingService, (uint32_t, void *));
+    FIND(void *, IORegistryEntryCreateCFProperty, (uint32_t, void *, void *, uint32_t));
+    FIND(void *, CFStringCreateWithCString, (void *, const char *, uint32_t));
+    FIND(unsigned char, CFNumberGetValue, (void *, int, void *));
+    FIND(void, CFRelease, (void *));
+    FIND(void, _OSThermalNotificationSetLevelForBehavior, (int, int));
+    FIND(int, _OSThermalNotificationLevelForBehavior, (int));
+    FIND(uint32_t, notify_post, (const char *));
 
     uint32_t battery = IOServiceGetMatchingService(0, IOServiceMatching("AppleARMPMUCharger"));
-    if (!battery) return 1;
+    if (!battery) {
+        return 1;
+    }
     void *key = CFStringCreateWithCString(0, "Temperature", 0x08000100);
-    int checks = 0;     /* every 2 s in the first minute, while the other services start */
+    int checks = 0; /* every 2 s in the first minute, while the other services start */
     for (int level = -1;; sleep(checks++ < 30 ? 2 : 30)) {
         int temp = 0, now;
-        if (level >= 0 && (_OSThermalNotificationLevelForBehavior(10) != READY || _OSThermalNotificationLevelForBehavior(0) != level
-                           || _OSThermalNotificationLevelForBehavior(5) != NO_LIGHT)) return 1;
+        if (level >= 0 && (_OSThermalNotificationLevelForBehavior(10) != READY ||
+                           _OSThermalNotificationLevelForBehavior(0) != level ||
+                           _OSThermalNotificationLevelForBehavior(5) != NO_LIGHT)) {
+            return 1;
+        }
         void *n = IORegistryEntryCreateCFProperty(battery, key, 0, 0);
-        if (!n) continue;
+        if (!n) {
+            continue;
+        }
         unsigned char ok = CFNumberGetValue(n, 9 /* kCFNumberIntType */, &temp);
         CFRelease(n);
-        if (!ok) continue;
+        if (!ok) {
+            continue;
+        }
         now = temp >= HOT ? NO_LIGHT : temp < COOL || level < 0 ? 0 : level;
-        if (now == level) continue;
+        if (now == level) {
+            continue;
+        }
         _OSThermalNotificationSetLevelForBehavior(now, 0);
         /* The others are the levels at which iOS 6 acts: 8 closes apps, 9 locks the screen with the temperature
          * warning. A limit of 0 means always, so they are set out of reach; only 5, no light, is used.

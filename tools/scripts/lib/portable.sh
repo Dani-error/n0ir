@@ -64,7 +64,8 @@ ios_library() {
 ios_program64() {
     local source=$1 output=$2 framework=${3:-} object status=0
     object=$(mktemp)
-    ios_clang -target arm64-apple-ios10.0 -Os -fno-stack-protector -Wall -Wno-unused-function -c "$source" -o "$object" &&
+    ios_clang -target arm64-apple-ios10.0 -Os -fno-stack-protector -Wall -Wno-unused-function \
+        -c "$source" -o "$object" &&
         ios_ld -arch arm64 -platform_version ios 10.0 10.0 -e _main -o "$output" "$object" \
             "$SYMBOLS/libSystem_arm64.tbd" ${framework:+"$SYMBOLS/${framework}_arm64.tbd"} || status=$?
     rm -f "$object"

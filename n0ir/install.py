@@ -132,7 +132,7 @@ def prepare(opt: Options) -> dict[str, str]:
             if gpu:
                 shutil.rmtree(path(GPU + ".new"), ignore_errors=True)
                 script("GPU drawing", sys.executable, *tool("python/gpu/build_overlay.py"), root10, path(HELPERS),
-                        path(GPU + ".new"))
+                       path(GPU + ".new"))
                 _replace(path(GPU + ".new"), path(GPU))
                 memory.set("gpu", gpu)
             root6 = stack.enter_context(sources.mounted(image6))

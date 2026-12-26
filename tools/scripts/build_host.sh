@@ -49,7 +49,8 @@ fi
 
 # ---- iBoot64Patcher
 # It and its libraries use autoconf and cmake, only to find each other and to fill in this header.
-sed 's/@LIBGENERAL_CLEANUP_IS_DISABLED@/0/' libgeneral/include/libgeneral/macros.h.in > libgeneral/include/libgeneral/macros.h
+MACROS=libgeneral/include/libgeneral/macros.h
+sed 's/@LIBGENERAL_CLEANUP_IS_DISABLED@/0/' $MACROS.in > $MACROS
 
 # These tables are assigned to, which C++ forbids with a const member. Only some compilers let it pass.
 for set in arm thumb; do

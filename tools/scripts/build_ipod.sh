@@ -19,8 +19,8 @@ write_tbd "$IOKIT" armv7 /System/Library/Frameworks/IOKit.framework/Versions/A/I
      _IOObjectRelease, _IOConnectCallScalarMethod, _IOConnectCallStructMethod, _IOConnectCallMethod, \
      _IORegistryEntryCreateCFProperty"
 write_tbd "$COREFOUNDATION" armv7 /System/Library/Frameworks/CoreFoundation.framework/CoreFoundation \
-    "_CFStringCreateWithCString, _CFStringGetCString, _CFArrayGetCount, _CFArrayGetValueAtIndex, _CFDictionaryGetValue, \
-     _CFGetTypeID, _CFStringGetTypeID, _CFArrayGetTypeID, _CFBooleanGetTypeID, _CFBooleanGetValue, _CFRelease, \
+    "_CFStringCreateWithCString, _CFStringGetCString, _CFArrayGetCount, _CFArrayGetValueAtIndex, \
+     _CFDictionaryGetValue, _CFGetTypeID, _CFStringGetTypeID, _CFArrayGetTypeID, _CFBooleanGetTypeID, _CFBooleanGetValue, _CFRelease, \
      _CFDataCreate, _CFDataGetBytePtr, _CFDataGetLength"
 
 # -marm in both: the linker drops the Thumb bit of constructors, and the program that loads the library would crash.
@@ -28,8 +28,8 @@ write_tbd "$COREFOUNDATION" armv7 /System/Library/Frameworks/CoreFoundation.fram
 # Compile C that relies on nothing the compiler adds by itself.
 # usage: compile_bare <folder> <name>
 compile_bare() {
-    ios_clang -target armv7-apple-ios6.0 -marm -Os -ffreestanding -fno-builtin -fno-stack-protector -w \
-        -c "$IPOD/$1/$2.c" -o "$TMP/$2.o"
+    ios_clang -target armv7-apple-ios6.0 -marm -Os -ffreestanding -fno-builtin -fno-stack-protector \
+        -D_FORTIFY_SOURCE=0 -w -c "$IPOD/$1/$2.c" -o "$TMP/$2.o"
 }
 
 # Compile ordinary C.

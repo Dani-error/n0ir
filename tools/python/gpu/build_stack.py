@@ -8,7 +8,11 @@ usage: build_stack.py <iOS 10.2.1 iPod7,1 dyld_shared_cache_armv7s> <new output 
 Packing matters: straight out of the cache each library reserves up to 425 MB of address space, so
 after a few of them dlopen fails with "out of address space" and no GL context can be created.
 """
-import os, struct, subprocess, sys
+import os
+import struct
+import subprocess
+import sys
+
 
 def fix_commpage(path):
     """iOS 10 code reads the 32-bit commpage at 0xffff4000; our kernel maps it at iOS 6's 0xffff1000."""
@@ -26,6 +30,7 @@ def fix_commpage(path):
     if fixed:
         open(path, "wb").write(buf)
         print(f"  {os.path.basename(path)}: {fixed} commpage address(es) moved to 0xffff1000")
+
 
 def main():
     if len(sys.argv) != 3:
@@ -58,6 +63,7 @@ def main():
         fix_commpage(dst)
         compact_gpu_dylib.compact_dylib(dst)
         os.chmod(dst, 0o755)
+
 
 if __name__ == "__main__":
     main()

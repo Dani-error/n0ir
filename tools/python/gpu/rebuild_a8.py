@@ -24,7 +24,10 @@
 align the segments, rename what clashes with iOS 6 (IOAccelerator -> IOAccelerat10, ...), point iOS 10 symbols at
 libn0irGPUCompat.dylib and sign. Run by build_stack.py, which sets N0IR_DSC10 (iOS 10's dyld_shared_cache_armv7s) and
 N0IR_GPU_OUT (where the libraries are)."""
-import struct, os, sys, shutil
+import os
+import shutil
+import struct
+import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from link_se_gpu_compat import (
     rewrite_bind_stream, encode_uleb, read_uleb, read_sleb, encode_sleb,
@@ -81,6 +84,7 @@ TARGETS = [
      _OUT+"/System/Library/PrivateFrameworks/IOAccelerat10.framework/IOAccelerat10"),
 ]
 
+
 def load_slide_info2(f, maps):
     f.seek(0x38)
     slide_off, slide_sz = struct.unpack("<QQ", f.read(16))
@@ -105,19 +109,25 @@ def load_slide_info2(f, maps):
         "data_fo": data_fo,
     }
 
+
 def collect_bound_slots(streams_with_lazy):
     """Return set of (seg_idx, seg_off) already bound by bind/weak/lazy streams."""
     bound = set()
     for stream, is_lazy in streams_with_lazy:
         if not stream:
             continue
-        pos = 0; n = len(stream)
-        seg_idx = 0; seg_off = 0
+        pos = 0
+        n = len(stream)
+        seg_idx = 0
+        seg_off = 0
         while pos < n:
-            b = stream[pos]; pos += 1
-            op = b & 0xf0; imm = b & 0x0f
+            b = stream[pos]
+            pos += 1
+            op = b & 0xf0
+            imm = b & 0x0f
             if op == 0x00:
-                if not is_lazy: break
+                if not is_lazy:
+                    break
             elif op in (0x10, 0x30, 0x50):
                 pass
             elif op == 0x20:
@@ -150,6 +160,7 @@ def collect_bound_slots(streams_with_lazy):
                     seg_off += 4 + skp
     return bound
 
+
 def collect_rebases_for_seg(f, si, seg_vm, seg_sz, seg_pad, dylib_ranges, out_buf, seg_new_fo,
                             seg_idx, bound_slots, sel_sections, text_range, va2fo_fn, sel_pool, sel_map, sel_base_va):
     """Return sorted list of offsets within the (padded) segment that hold internal pointers,
@@ -178,7 +189,8 @@ def collect_rebases_for_seg(f, si, seg_vm, seg_sz, seg_pad, dylib_ranges, out_bu
             idx = ps & 0x3fff
             chain_starts = []
             while True:
-                e = si["page_extras"][idx]; idx += 1
+                e = si["page_extras"][idx]
+                idx += 1
                 chain_starts.append((e & 0x7fff) * 4)
                 if e & 0x8000:
                     break
@@ -233,6 +245,7 @@ def collect_rebases_for_seg(f, si, seg_vm, seg_sz, seg_pad, dylib_ranges, out_bu
     offsets.sort()
     return offsets, sels_fixed
 
+
 def build_multi_seg_rebase_stream(seg_offsets_list):
     """seg_offsets_list: list of (seg_idx, sorted_offsets)."""
     out = bytearray()
@@ -260,6 +273,7 @@ def build_multi_seg_rebase_stream(seg_offsets_list):
         out.append(0x00) # REBASE_OPCODE_DONE
     return bytes(out)
 
+
 def adjust_bind_stream_seg_pads(stream, seg_pads, is_lazy=False):
     """Add seg_pads[seg_idx] to SET_SEGMENT_AND_OFFSET_ULEB offsets."""
     if not stream or not any(seg_pads.values()):
@@ -268,8 +282,10 @@ def adjust_bind_stream_seg_pads(stream, seg_pads, is_lazy=False):
     pos = 0
     n = len(stream)
     while pos < n:
-        b = stream[pos]; pos += 1
-        op = b & 0xf0; imm = b & 0x0f
+        b = stream[pos]
+        pos += 1
+        op = b & 0xf0
+        imm = b & 0x0f
         if op == 0x00:
             out.append(b)
             if not is_lazy:
@@ -278,28 +294,36 @@ def adjust_bind_stream_seg_pads(stream, seg_pads, is_lazy=False):
             out.append(b)
         elif op in (0x20, 0x80, 0xa0):
             val, pos = read_uleb(stream, pos)
-            out.append(b); out.extend(encode_uleb(val))
+            out.append(b)
+            out.extend(encode_uleb(val))
         elif op == 0x40:
             end = stream.index(0, pos)
-            out.append(b); out.extend(stream[pos:end+1])
+            out.append(b)
+            out.extend(stream[pos:end+1])
             pos = end + 1
         elif op == 0x60:
             val, pos = read_sleb(stream, pos)
-            out.append(b); out.extend(encode_sleb(val))
+            out.append(b)
+            out.extend(encode_sleb(val))
         elif op == 0x70: # SET_SEGMENT_AND_OFFSET_ULEB
             val, pos = read_uleb(stream, pos)
             val += seg_pads.get(imm, 0)
-            out.append(b); out.extend(encode_uleb(val))
+            out.append(b)
+            out.extend(encode_uleb(val))
         elif op == 0xc0:
             c, pos = read_uleb(stream, pos)
             s, pos = read_uleb(stream, pos)
-            out.append(b); out.extend(encode_uleb(c)); out.extend(encode_uleb(s))
+            out.append(b)
+            out.extend(encode_uleb(c))
+            out.extend(encode_uleb(s))
         else:
             raise RuntimeError(f"Unknown bind opcode {b:#x}")
     return bytes(out)
 
+
 def align4k(x):
     return (x + 0xfff) & ~0xfff
+
 
 def decode_t32_branch(hw1, hw2, pc):
     if (hw1 & 0xf800) != 0xf000:
@@ -321,13 +345,16 @@ def decode_t32_branch(hw1, hw2, pc):
     I2 = 1 - (J2 ^ S)
     if kind == "BLX":
         imm = (S << 24) | (I1 << 23) | (I2 << 22) | (imm10 << 12) | ((imm11 & ~1) << 1)
-        if S: imm -= (1 << 25)
+        if S:
+            imm -= (1 << 25)
         target = ((pc + 4) & ~3) + imm
     else:
         imm = (S << 24) | (I1 << 23) | (I2 << 22) | (imm10 << 12) | (imm11 << 1)
-        if S: imm -= (1 << 25)
+        if S:
+            imm -= (1 << 25)
         target = (pc + 4) + imm
     return kind, target & 0xffffffff
+
 
 def encode_t32_blx(pc, target):
     assert (target & 3) == 0
@@ -342,6 +369,7 @@ def encode_t32_blx(pc, target):
     hw1 = 0xf000 | (S << 10) | imm10
     hw2 = 0xc000 | (J1 << 13) | (J2 << 11) | (imm10L << 1)
     return hw1, hw2
+
 
 def main():
     ioa10_dir = _OUT+"/System/Library/PrivateFrameworks/IOAccelerat10.framework"
@@ -404,7 +432,8 @@ def main():
                 o += sz
 
             def read_blob(boff, bsz):
-                if not boff or not bsz: return b""
+                if not boff or not bsz:
+                    return b""
                 f.seek(boff)
                 return f.read(bsz)
 
@@ -417,7 +446,10 @@ def main():
             src_buf = bytearray(open(out_path, "rb").read())
             # Strip LC_CODE_SIGNATURE if still present as last load command
             _nc, _szc = struct.unpack_from("<II", src_buf, 16)
-            _o = 28; _last_o = None; _last_cmd = None; _last_sz = None
+            _o = 28
+            _last_o = None
+            _last_cmd = None
+            _last_sz = None
             for _ in range(_nc):
                 _c, _s = struct.unpack_from("<II", src_buf, _o)
                 _last_o, _last_cmd, _last_sz = _o, _c, _s
@@ -431,7 +463,8 @@ def main():
                 spos = 0
                 while True:
                     idx = src_buf.find(old_p, spos)
-                    if idx == -1: break
+                    if idx == -1:
+                        break
                     src_buf[idx:idx + len(new_p)] = new_p
                     ioa_hits += 1
                     spos = idx + len(new_p)
@@ -522,8 +555,10 @@ def main():
             le_delta = new_le_fo - orig_le_fo
             if symtab_off is not None:
                 symoff, nsyms, stroff, strsize = struct.unpack_from("<4I", out_buf, symtab_off + 8)
-                if symoff: symoff += le_delta
-                if stroff: stroff += le_delta
+                if symoff:
+                    symoff += le_delta
+                if stroff:
+                    stroff += le_delta
                 struct.pack_into("<4I", out_buf, symtab_off + 8, symoff, nsyms, stroff, strsize)
                 # Update nlist library ordinals for COMPAT_SYMS
                 if compat_ord is not None and symoff and stroff:
@@ -539,7 +574,8 @@ def main():
             if dysymtab_off is not None:
                 dy = list(struct.unpack_from("<18I", out_buf, dysymtab_off + 8))
                 for k in (6, 8, 10, 12, 14, 16): # file offset fields in dysymtab_command
-                    if dy[k]: dy[k] += le_delta
+                    if dy[k]:
+                        dy[k] += le_delta
                 struct.pack_into("<18I", out_buf, dysymtab_off + 8, *dy)
 
             for lc_off in (fnstarts_off, dicode_off, codesig_off):
@@ -569,32 +605,41 @@ def main():
                 # Strip trailing BIND_OPCODE_DONE(0x00) from bind_blob and all per-entry 0x00 from lazy_blob
                 def strip_done_opcodes(stream, is_lazy=True):
                     out = bytearray()
-                    pos = 0; n = len(stream)
+                    pos = 0
+                    n = len(stream)
                     while pos < n:
-                        b = stream[pos]; pos += 1
+                        b = stream[pos]
+                        pos += 1
                         op = b & 0xf0
                         if op == 0x00:
-                            if not is_lazy: break
+                            if not is_lazy:
+                                break
                             continue
                         elif op in (0x10, 0x30, 0x50, 0x90, 0xb0):
                             out.append(b)
                         elif op in (0x20, 0x80, 0xa0):
                             val, pos = read_uleb(stream, pos)
-                            out.append(b); out.extend(encode_uleb(val))
+                            out.append(b)
+                            out.extend(encode_uleb(val))
                         elif op == 0x40:
                             end = stream.index(0, pos)
-                            out.append(b); out.extend(stream[pos:end+1])
+                            out.append(b)
+                            out.extend(stream[pos:end+1])
                             pos = end + 1
                         elif op == 0x60:
                             val, pos = read_sleb(stream, pos)
-                            out.append(b); out.extend(encode_sleb(val))
+                            out.append(b)
+                            out.extend(encode_sleb(val))
                         elif op == 0x70:
                             val, pos = read_uleb(stream, pos)
-                            out.append(b); out.extend(encode_uleb(val))
+                            out.append(b)
+                            out.extend(encode_uleb(val))
                         elif op == 0xc0:
                             c, pos = read_uleb(stream, pos)
                             s, pos = read_uleb(stream, pos)
-                            out.append(b); out.extend(encode_uleb(c)); out.extend(encode_uleb(s))
+                            out.append(b)
+                            out.extend(encode_uleb(c))
+                            out.extend(encode_uleb(s))
                     return bytes(out)
                 eager_b = strip_done_opcodes(bind_blob, is_lazy=False) if bind_blob else b""
                 eager_l = strip_done_opcodes(lazy_blob, is_lazy=True)
@@ -649,14 +694,17 @@ def main():
             proto_rebase_adds = {} # seg_idx -> set of seg_offs
             def dsc_read_ptr(va):
                 pfo = va2fo(va)
-                if pfo is None: return 0
+                if pfo is None:
+                    return 0
                 f.seek(pfo)
                 raw = struct.unpack("<I", f.read(4))[0]
-                if not raw: return 0
+                if not raw:
+                    return 0
                 # If inside DSC10 DATA mapping, unmask slide_info_v2 delta bits
                 if maps[1][0] <= va < maps[1][0] + maps[1][1]:
                     v = (raw & ~si["delta_mask"])
-                    if v: v += si["value_add"]
+                    if v:
+                        v += si["value_add"]
                     return v & 0xffffffff
                 return raw
 
@@ -672,10 +720,12 @@ def main():
                 f.seek(nfo)
                 pname = f.read(128).split(b"\x00")[0] + b"\x00"
                 # Reserve stub slot first to break any cycles
-                while len(sel_pool) % 4: sel_pool.append(0)
+                while len(sel_pool) % 4:
+                    sel_pool.append(0)
                 name_va = sel_base_va + len(sel_pool)
                 sel_pool.extend(pname)
-                while len(sel_pool) % 4: sel_pool.append(0)
+                while len(sel_pool) % 4:
+                    sel_pool.append(0)
                 stub_off_in_pool = len(sel_pool)
                 stub_va = sel_base_va + stub_off_in_pool
                 stub = bytearray(40)
@@ -698,7 +748,8 @@ def main():
                             if psva is not None:
                                 parent_stubs.append(psva)
                         if parent_stubs:
-                            while len(sel_pool) % 4: sel_pool.append(0)
+                            while len(sel_pool) % 4:
+                                sel_pool.append(0)
                             pl_off = len(sel_pool)
                             pl_va = sel_base_va + pl_off
                             sel_pool.extend(struct.pack("<I", len(parent_stubs)))
@@ -718,9 +769,11 @@ def main():
             def fix_method_list_at(ml_va):
                 # Clear DSC10 fixed_up_method_list flags (0xf -> 12) so iOS 6 libobjc
                 # registers & sorts every method selector (safe now that __DATA_CONST is RW!)
-                if not ml_va: return
+                if not ml_va:
+                    return
                 loc = find_seg_for_va(ml_va)
-                if not loc: return
+                if not loc:
+                    return
                 _, nvm, nfo = loc
                 fo_ml = nfo + (ml_va - nvm)
                 ef = struct.unpack_from("<I", out_buf, fo_ml)[0]
@@ -728,13 +781,16 @@ def main():
                     struct.pack_into("<I", out_buf, fo_ml, 12)
 
             def fix_proto_list_at(pl_va):
-                if not pl_va or sel_base_va is None: return
+                if not pl_va or sel_base_va is None:
+                    return
                 loc = find_seg_for_va(pl_va)
-                if not loc: return
+                if not loc:
+                    return
                 sidx, nvm, nfo = loc
                 fo_pl = nfo + (pl_va - nvm)
                 cnt = struct.unpack_from("<I", out_buf, fo_pl)[0]
-                if cnt > 256: return
+                if cnt > 256:
+                    return
                 for k in range(cnt):
                     slot_fo = fo_pl + 4 + k * 4
                     # Always read original pointer from DSC10 so re-runs are 100% idempotent!
@@ -765,7 +821,8 @@ def main():
                         for k in range(ssz // 4):
                             pr = struct.unpack_from("<I", out_buf, sfo_s + k * 4)[0]
                             loc = find_seg_for_va(pr)
-                            if not loc: continue
+                            if not loc:
+                                continue
                             _, pvm, pfo = loc
                             base_p = pfo + (pr - pvm)
                             fix_proto_list_at(struct.unpack_from("<I", out_buf, base_p + 8)[0])
@@ -775,16 +832,19 @@ def main():
                         for k in range(ssz // 4):
                             cls = struct.unpack_from("<I", out_buf, sfo_s + k * 4)[0]
                             loc_c = find_seg_for_va(cls)
-                            if not loc_c: continue
+                            if not loc_c:
+                                continue
                             _, cvm, cfo = loc_c
                             meta = struct.unpack_from("<I", out_buf, cfo + (cls - cvm))[0]
                             for c_va in (cls, meta):
                                 lc = find_seg_for_va(c_va)
-                                if not lc: continue
+                                if not lc:
+                                    continue
                                 _, xvm, xfo = lc
                                 ro = struct.unpack_from("<I", out_buf, xfo + (c_va - xvm) + 16)[0] & ~1
                                 lro = find_seg_for_va(ro)
-                                if not lro: continue
+                                if not lro:
+                                    continue
                                 _, rvm, rfo = lro
                                 base_r = rfo + (ro - rvm)
                                 fix_method_list_at(struct.unpack_from("<I", out_buf, base_r + 20)[0])
@@ -793,7 +853,8 @@ def main():
                         for k in range(ssz // 4):
                             cat = struct.unpack_from("<I", out_buf, sfo_s + k * 4)[0]
                             lc = find_seg_for_va(cat)
-                            if not lc: continue
+                            if not lc:
+                                continue
                             _, cvm, cfo = lc
                             base_c = cfo + (cat - cvm)
                             fix_method_list_at(struct.unpack_from("<I", out_buf, base_c + 8)[0])
@@ -837,13 +898,16 @@ def main():
                 # Shift LINKEDIT-relative load commands by extra_sz
                 if symtab_off is not None:
                     symoff, nsyms, stroff, strsize = struct.unpack_from("<4I", out_buf, symtab_off + 8)
-                    if symoff: symoff += extra_sz
-                    if stroff: stroff += extra_sz
+                    if symoff:
+                        symoff += extra_sz
+                    if stroff:
+                        stroff += extra_sz
                     struct.pack_into("<4I", out_buf, symtab_off + 8, symoff, nsyms, stroff, strsize)
                 if dysymtab_off is not None:
                     dy = list(struct.unpack_from("<18I", out_buf, dysymtab_off + 8))
                     for k in (6, 8, 10, 12, 14, 16):
-                        if dy[k]: dy[k] += extra_sz
+                        if dy[k]:
+                            dy[k] += extra_sz
                     struct.pack_into("<18I", out_buf, dysymtab_off + 8, *dy)
                 for lc_off in (fnstarts_off, dicode_off, codesig_off):
                     if lc_off is not None:
@@ -854,8 +918,10 @@ def main():
             rebase_blob = build_multi_seg_rebase_stream(seg_rebases)
 
             def append_blob(blob):
-                if not blob: return 0, 0
-                while len(out_buf) % 4: out_buf.append(0)
+                if not blob:
+                    return 0, 0
+                while len(out_buf) % 4:
+                    out_buf.append(0)
                 pos = len(out_buf)
                 out_buf.extend(blob)
                 return pos, len(blob)
@@ -987,7 +1053,9 @@ def main():
             with open(out_path, "wb") as outf:
                 outf.write(out_buf)
             pass  # codesign disabled: sign once after patch_binary
-            print(f"  {os.path.basename(out_path):24s}: ioa10={ioa_hits} stubs={stubs_fixed:3d} blfix={branches_fixed:3d} sels={total_sels:4d}({len(sel_pool)}B) rebases={total_rebases:5d} compat={rebound}")
+            print(f"  {os.path.basename(out_path):24s}: ioa10={ioa_hits} stubs={stubs_fixed:3d} blfix={branches_fixed:3d} "
+                  f"sels={total_sels:4d}({len(sel_pool)}B) rebases={total_rebases:5d} compat={rebound}")
+
 
 if __name__ == "__main__":
     main()

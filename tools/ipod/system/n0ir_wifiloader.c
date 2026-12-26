@@ -28,9 +28,17 @@
 // stdio-free logging: snprintf + write.
 extern int snprintf(char *, unsigned long, const char *, ...);
 extern long write(int, const void *, unsigned long);
-static int g_logfd = 1;
-#define printf(...) ({ char _lb[768]; int _ln = snprintf(_lb, sizeof _lb, __VA_ARGS__); \
-    if (_ln > (int)sizeof _lb - 1) _ln = (int)sizeof _lb - 1; if (_ln > 0) write(g_logfd, _lb, (unsigned long)_ln); _ln; })
+static int log_file = 1;
+#define print(...)                                                                                                     \
+    ({                                                                                                                 \
+        char line_[768];                                                                                               \
+        int length_ = snprintf(line_, sizeof line_, __VA_ARGS__);                                                      \
+        if (length_ > (int)sizeof line_ - 1)                                                                           \
+            length_ = (int)sizeof line_ - 1;                                                                           \
+        if (length_ > 0)                                                                                               \
+            write(log_file, line_, (unsigned long)length_);                                                            \
+        length_;                                                                                                       \
+    })
 
 typedef unsigned int mach_port_t, io_object_t, io_service_t, io_connect_t, kern_return_t;
 typedef const void *CFTypeRef;
@@ -68,14 +76,18 @@ int strncmp(const char *, const char *, unsigned long);
 unsigned long strlen(const char *);
 unsigned int sleep(unsigned int);
 
-#define UTF8 0x08000100u
-#define WIFI_UC_TYPE 0x57694669u  // 'WiFi'
-#define FWDIR "/usr/share/firmware/wifi/"
+#define UTF8         0x08000100u
+#define WIFI_UC_TYPE 0x57694669u // 'WiFi'
+#define FWDIR        "/usr/share/firmware/wifi/"
+
+// AppleBCMWLANUserClient's methods
+enum { OPEN = 0, CLOSE = 1, PREPARE_IMAGE_MAP = 2, COMPLETE_IMAGE_MAP = 3, REPORT_FILE_ERROR = 4 };
 
 typedef struct {
     uint32_t firmwareSize, nvramSize, regSize, txCapSize;
     int32_t fwMatchIndex, nvramMatchIndex, regMatchIndex;
 } PrepIn;
+
 typedef struct {
     uint64_t firmwareAddress, firmwareLength;
     uint32_t isMfg, _pad0;
@@ -85,6 +97,7 @@ typedef struct {
     uint64_t txCapAddress, txCapLength;
     uint8_t txCapOverrideFlag, _pad2[7];
 } __attribute__((aligned(8))) ImageMap;
+
 _Static_assert(sizeof(PrepIn) == 0x1c, "PrepIn");
 _Static_assert(sizeof(ImageMap) == 0x58, "ImageMap");
 _Static_assert(offsetof(ImageMap, nvramAddress) == 0x18, "nvram");
@@ -92,10 +105,12 @@ _Static_assert(offsetof(ImageMap, regAddress) == 0x28, "reg");
 _Static_assert(offsetof(ImageMap, txCapAddress) == 0x40, "txcap");
 _Static_assert(offsetof(ImageMap, txCapOverrideFlag) == 0x50, "txflag");
 
-static CFStringRef S(const char *s) { return CFStringCreateWithCString(0, s, UTF8); }
+static CFStringRef cfstring(const char *s) {
+    return CFStringCreateWithCString(0, s, UTF8);
+}
 
 static CFTypeRef prop(io_service_t s, const char *k) {
-    CFStringRef key = S(k);
+    CFStringRef key = cfstring(k);
     CFTypeRef v = IORegistryEntryCreateCFProperty(s, key, 0, 0);
     CFRelease(key);
     return v;
@@ -104,14 +119,18 @@ static CFTypeRef prop(io_service_t s, const char *k) {
 // First RequestedFiles[i][key] that opens; returns fd, sets path/index/size.
 static int resolve(CFArrayRef req, const char *key, int32_t *idx, long *size, char *path, int plen) {
     *idx = -1;
-    if (!req) return -1;
-    CFStringRef k = S(key);
+    if (!req) {
+        return -1;
+    }
+    CFStringRef k = cfstring(key);
     int fd = -1;
     for (CFIndex i = 0; i < CFArrayGetCount(req) && fd < 0; i++) {
         CFDictionaryRef d = CFArrayGetValueAtIndex(req, i);
         CFStringRef rel = d ? CFDictionaryGetValue(d, k) : 0;
         char r[200];
-        if (!rel || CFGetTypeID(rel) != CFStringGetTypeID() || !CFStringGetCString(rel, r, sizeof r, UTF8)) continue;
+        if (!rel || CFGetTypeID(rel) != CFStringGetTypeID() || !CFStringGetCString(rel, r, sizeof r, UTF8)) {
+            continue;
+        }
         snprintf(path, plen, FWDIR "%s", r);
         fd = open(path, 0);
         if (fd >= 0) {
@@ -128,7 +147,9 @@ static int readall(int fd, void *dst, long n) {
     long got = 0;
     while (got < n) {
         long r = read(fd, (char *)dst + got, (unsigned long)(n - got));
-        if (r <= 0) return -1;
+        if (r <= 0) {
+            return -1;
+        }
         got += r;
     }
     return 0;
@@ -143,58 +164,105 @@ static long normalize(char *b, long n) {
         char c = i < n ? b[i] : '\n';
         int eol = (c == 0 || c == '\n' || c == '\r');
         if (st == 0) {
-            if (c == '#') st = 2;
-            else if ((unsigned char)c > 0x20) { ls = d; b[d++] = c; st = 1; sp = 0; }
+            if (c == '#') {
+                st = 2;
+            } else if ((unsigned char)c > 0x20) {
+                ls = d;
+                b[d++] = c;
+                st = 1;
+                sp = 0;
+            }
         } else if (st == 2) {
-            if (eol) st = 0;
+            if (eol) {
+                st = 0;
+            }
         } else if (c == '\t') {
             sp = 0;
         } else if (c == ' ') {
-            if (!sp) { b[d++] = ' '; sp = 1; }
+            if (!sp) {
+                b[d++] = ' ';
+                sp = 1;
+            }
         } else if (eol || c == '#') {
             int dropped = 0;
-            for (int j = 0; j < 5; j++)
-                if (d - ls >= (long)strlen(drop[j]) && !strncmp(b + ls, drop[j], strlen(drop[j]))) dropped = 1;
-            if (dropped) d = ls;
-            else { if (sp) d--; b[d++] = 0; }
-            st = (c == '#') ? 2 : 0; sp = 0;
+            for (int j = 0; j < 5; j++) {
+                if (d - ls >= (long)strlen(drop[j]) && !strncmp(b + ls, drop[j], strlen(drop[j]))) {
+                    dropped = 1;
+                }
+            }
+            if (dropped) {
+                d = ls;
+            } else {
+                if (sp) {
+                    d--;
+                }
+                b[d++] = 0;
+            }
+            st = (c == '#') ? 2 : 0;
+            sp = 0;
         } else {
-            b[d++] = c; sp = 0;
+            b[d++] = c;
+            sp = 0;
         }
     }
-    if (d == 0 || b[d - 1] != 0) { b[d++] = 0; b[d++] = 0; }
-    else if (d < 2 || b[d - 2] != 0) b[d++] = 0;
+    if (d == 0 || b[d - 1] != 0) {
+        b[d++] = 0;
+        b[d++] = 0;
+    } else if (d < 2 || b[d - 2] != 0) {
+        b[d++] = 0;
+    }
     return d;
 }
 
-#define BAIL(...) do { printf(__VA_ARGS__); IOConnectCallScalarMethod(c, 1, 0, 0, 0, 0); IOServiceClose(c); return 1; } while (0)
+#define GIVE_UP(...)                                                                                                   \
+    do {                                                                                                               \
+        print(__VA_ARGS__);                                                                                            \
+        IOConnectCallScalarMethod(c, CLOSE, 0, 0, 0, 0);                                                               \
+        IOServiceClose(c);                                                                                             \
+        return 1;                                                                                                      \
+    } while (0)
 
 int main(int argc, char **argv) {
-    g_logfd = open("/var/log/n0ir_wifiloader.log", 0x1 | 0x8);  // O_WRONLY|O_APPEND, only if `n0ir ios6 debug` made it
-    if (g_logfd < 0) g_logfd = 1;
-    printf("n0ir_wifiloader start\n");
+    log_file = open("/var/log/n0ir_wifiloader.log", 0x1 | 0x8); // O_WRONLY|O_APPEND, only if `n0ir ios6 debug` made it
+    if (log_file < 0) {
+        log_file = 1;
+    }
+    print("n0ir_wifiloader start\n");
     io_service_t svc = 0;
     for (int t = 0; t < 120 && !svc; t++) {
         svc = IOServiceGetMatchingService(kIOMasterPortDefault, IOServiceMatching("AppleBCMWLANCore"));
-        if (!svc) sleep(1);
+        if (!svc) {
+            sleep(1);
+        }
     }
-    if (!svc) { printf("AppleBCMWLANCore not found\n"); return 1; }
+    if (!svc) {
+        print("AppleBCMWLANCore not found\n");
+        return 1;
+    }
     CFTypeRef loaded = prop(svc, "FirmwareLoaded");
-    if (loaded && CFGetTypeID(loaded) == CFBooleanGetTypeID() && CFBooleanGetValue(loaded) && !(argc > 1 && (argv[1][0] == 'r' || (argv[1][0] == '-' && argv[1][1] == 'r')))) {
-        printf("FirmwareLoaded already true\n");
+    if (loaded && CFGetTypeID(loaded) == CFBooleanGetTypeID() && CFBooleanGetValue(loaded) &&
+        !(argc > 1 && (argv[1][0] == 'r' || (argv[1][0] == '-' && argv[1][1] == 'r')))) {
+        print("FirmwareLoaded already true\n");
         return 0;
     }
     io_connect_t c = 0;
     kern_return_t kr = IOServiceOpen(svc, mach_task_self_, WIFI_UC_TYPE, &c);
-    printf("IOServiceOpen('WiFi') = 0x%x\n", kr);
-    if (kr) return 1;
-    kr = IOConnectCallScalarMethod(c, 0, 0, 0, 0, 0);
-    printf("sel0 open = 0x%x\n", kr);
-    if (kr) { IOServiceClose(c); return 1; }
+    print("IOServiceOpen('WiFi') = 0x%x\n", kr);
+    if (kr) {
+        return 1;
+    }
+    kr = IOConnectCallScalarMethod(c, OPEN, 0, 0, 0, 0);
+    print("sel0 open = 0x%x\n", kr);
+    if (kr) {
+        IOServiceClose(c);
+        return 1;
+    }
 
     CFArrayRef req = (CFArrayRef)prop(svc, "RequestedFiles");
-    if (req && CFGetTypeID(req) != CFArrayGetTypeID()) req = 0;
-    printf("RequestedFiles entries: %ld\n", req ? (long)CFArrayGetCount(req) : -1L);
+    if (req && CFGetTypeID(req) != CFArrayGetTypeID()) {
+        req = 0;
+    }
+    print("RequestedFiles entries: %ld\n", req ? (long)CFArrayGetCount(req) : -1L);
 
     PrepIn in = {0};
     char pf[256], pn[256], pr[256], pt[256];
@@ -204,57 +272,89 @@ int main(int argc, char **argv) {
     int nfd = resolve(req, "NVRAM", &in.nvramMatchIndex, &nsz, pn, sizeof pn);
     int rfd = resolve(req, "Regulatory", &in.regMatchIndex, &rsz, pr, sizeof pr);
     int tfd = resolve(req, "TxCap", &ti, &tsz, pt, sizeof pt);
-    printf("fw  %s (%ld) idx %d\nnv  %s (%ld) idx %d\n", ffd >= 0 ? pf : "-", fsz, in.fwMatchIndex, nfd >= 0 ? pn : "-", nsz, in.nvramMatchIndex);
-    printf("reg %s (%ld) idx %d\ntx  %s (%ld)\n", rfd >= 0 ? pr : "-", rsz, in.regMatchIndex, tfd >= 0 ? pt : "-", tsz);
+    print("fw  %s (%ld) idx %d\nnv  %s (%ld) idx %d\n", ffd >= 0 ? pf : "-", fsz, in.fwMatchIndex, nfd >= 0 ? pn : "-",
+          nsz, in.nvramMatchIndex);
+    print("reg %s (%ld) idx %d\ntx  %s (%ld)\n", rfd >= 0 ? pr : "-", rsz, in.regMatchIndex, tfd >= 0 ? pt : "-", tsz);
     if (ffd < 0 || nfd < 0) {
-        IOConnectCallScalarMethod(c, 4, 0, 0, 0, 0);
-        IOConnectCallScalarMethod(c, 1, 0, 0, 0, 0);
+        IOConnectCallScalarMethod(c, REPORT_FILE_ERROR, 0, 0, 0, 0);
+        IOConnectCallScalarMethod(c, CLOSE, 0, 0, 0, 0);
         IOServiceClose(c);
         return 1;
     }
-    if (rfd >= 0 && !(rsz > 32 && rsz < 0x8000)) { close(rfd); rfd = -1; }
-    if (rfd < 0) { rsz = 0; in.regMatchIndex = -1; }
-    if (tfd >= 0 && !(tsz > 32 && tsz < 0x4000)) { close(tfd); tfd = -1; }
-    if (tfd < 0) tsz = 0;
+    if (rfd >= 0 && !(rsz > 32 && rsz < 0x8000)) {
+        close(rfd);
+        rfd = -1;
+    }
+    if (rfd < 0) {
+        rsz = 0;
+        in.regMatchIndex = -1;
+    }
+    if (tfd >= 0 && !(tsz > 32 && tsz < 0x4000)) {
+        close(tfd);
+        tfd = -1;
+    }
+    if (tfd < 0) {
+        tsz = 0;
+    }
 
     char *nv = malloc((unsigned long)nsz + 4);
-    if (!nv || readall(nfd, nv, nsz)) { IOConnectCallScalarMethod(c, 4, 0, 0, 0, 0); BAIL("nvram read failed\n"); }
+    if (!nv || readall(nfd, nv, nsz)) {
+        IOConnectCallScalarMethod(c, REPORT_FILE_ERROR, 0, 0, 0, 0);
+        GIVE_UP("nvram read failed\n");
+    }
     long nlen = normalize(nv, nsz);
     in.firmwareSize = (uint32_t)fsz;
     in.nvramSize = (uint32_t)nlen;
     in.regSize = (uint32_t)rsz;
     in.txCapSize = (uint32_t)tsz;
-    printf("normalized nvram %ld -> %ld bytes\n", nsz, nlen);
+    print("normalized nvram %ld -> %ld bytes\n", nsz, nlen);
 
     ImageMap m = {0};
     size_t osz = sizeof m;
-    kr = IOConnectCallStructMethod(c, 2, &in, sizeof in, &m, &osz);
-    printf("sel2 prepareImageMap = 0x%x out %lu fw@%llx/%llx nv@%llx/%llx reg@%llx/%llx tx@%llx/%llx\n", kr,
-           (unsigned long)osz, m.firmwareAddress, m.firmwareLength, m.nvramAddress, m.nvramLength,
-           m.regAddress, m.regLength, m.txCapAddress, m.txCapLength);
-    if (kr) { IOConnectCallScalarMethod(c, 1, 0, 0, 0, 0); IOServiceClose(c); return 1; }
+    kr = IOConnectCallStructMethod(c, PREPARE_IMAGE_MAP, &in, sizeof in, &m, &osz);
+    print("sel2 prepareImageMap = 0x%x out %lu fw@%llx/%llx nv@%llx/%llx reg@%llx/%llx tx@%llx/%llx\n", kr,
+          (unsigned long)osz, m.firmwareAddress, m.firmwareLength, m.nvramAddress, m.nvramLength, m.regAddress,
+          m.regLength, m.txCapAddress, m.txCapLength);
+    if (kr) {
+        IOConnectCallScalarMethod(c, CLOSE, 0, 0, 0, 0);
+        IOServiceClose(c);
+        return 1;
+    }
 
-    if (!m.firmwareAddress || m.firmwareLength < (uint64_t)fsz || readall(ffd, (void *)(uintptr_t)m.firmwareAddress, fsz)) BAIL("fw read failed\n");
+    if (!m.firmwareAddress || m.firmwareLength < (uint64_t)fsz ||
+        readall(ffd, (void *)(uintptr_t)m.firmwareAddress, fsz)) {
+        GIVE_UP("fw read failed\n");
+    }
     m.firmwareLength = (uint64_t)fsz;
-    if (!m.nvramAddress || m.nvramLength < (uint64_t)nlen) BAIL("nvram map too small\n");
+    if (!m.nvramAddress || m.nvramLength < (uint64_t)nlen) {
+        GIVE_UP("nvram map too small\n");
+    }
     memcpy((void *)(uintptr_t)m.nvramAddress, nv, (unsigned long)nlen);
     m.nvramLength = (uint64_t)nlen;
     if (rfd >= 0 && m.regAddress && m.regLength) {
-        if (readall(rfd, (void *)(uintptr_t)m.regAddress, rsz)) BAIL("reg read failed\n");
+        if (readall(rfd, (void *)(uintptr_t)m.regAddress, rsz)) {
+            GIVE_UP("reg read failed\n");
+        }
         m.regLength = (uint64_t)rsz;
-    } else m.regLength = 0;
+    } else {
+        m.regLength = 0;
+    }
     if (tfd >= 0 && m.txCapAddress) {
-        if (readall(tfd, (void *)(uintptr_t)m.txCapAddress, tsz)) BAIL("txcap read failed\n");
+        if (readall(tfd, (void *)(uintptr_t)m.txCapAddress, tsz)) {
+            GIVE_UP("txcap read failed\n");
+        }
         m.txCapLength = (uint64_t)tsz;
-    } else m.txCapLength = 0;
+    } else {
+        m.txCapLength = 0;
+    }
     m.isMfg = 0;
     m.regOverrideFlag = m.txCapOverrideFlag = 0;
 
-    kr = IOConnectCallStructMethod(c, 3, &m, sizeof m, 0, 0);
-    printf("sel3 completeImageMap = 0x%x\n", kr);
-    IOConnectCallScalarMethod(c, 1, 0, 0, 0, 0);
+    kr = IOConnectCallStructMethod(c, COMPLETE_IMAGE_MAP, &m, sizeof m, 0, 0);
+    print("sel3 completeImageMap = 0x%x\n", kr);
+    IOConnectCallScalarMethod(c, CLOSE, 0, 0, 0, 0);
     IOServiceClose(c);
     CFTypeRef now = prop(svc, "FirmwareLoaded");
-    printf("FirmwareLoaded now: %d\n", now && CFGetTypeID(now) == CFBooleanGetTypeID() ? CFBooleanGetValue(now) : -1);
+    print("FirmwareLoaded now: %d\n", now && CFGetTypeID(now) == CFBooleanGetTypeID() ? CFBooleanGetValue(now) : -1);
     return kr ? 1 : 0;
 }

@@ -17,13 +17,16 @@ typedef struct n0ir_value_callbacks CFDictionaryValueCallBacks;
 extern const CFDictionaryKeyCallBacks kCFTypeDictionaryKeyCallBacks;
 extern const CFDictionaryValueCallBacks kCFTypeDictionaryValueCallBacks;
 extern const CFAllocatorRef kCFAllocatorDefault;
+
 enum { kCFNumberSInt32Type = 3, kCFNumberSInt64Type = 4, kCFNumberIntType = 9 };
+
 #define CFSTR(text) ((CFStringRef)__builtin___CFStringMakeConstantString("" text ""))
 void CFRelease(CFTypeRef);
 CFTypeID CFGetTypeID(CFTypeRef), CFDataGetTypeID(void);
 CFIndex CFDataGetLength(CFDataRef);
 const uint8_t *CFDataGetBytePtr(CFDataRef);
 CFNumberRef CFNumberCreate(CFAllocatorRef, CFIndex, const void *);
-CFMutableDictionaryRef CFDictionaryCreateMutable(CFAllocatorRef, CFIndex, const CFDictionaryKeyCallBacks *, const CFDictionaryValueCallBacks *);
+CFMutableDictionaryRef CFDictionaryCreateMutable(CFAllocatorRef, CFIndex, const CFDictionaryKeyCallBacks *,
+                                                 const CFDictionaryValueCallBacks *);
 void CFDictionarySetValue(CFMutableDictionaryRef, const void *, const void *);
 #endif

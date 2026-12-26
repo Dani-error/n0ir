@@ -42,9 +42,9 @@ def expressions() -> list[str]:
         out += [e.split("=")[0].strip() for e in body.split(",")]
     for name in sorted(set(re.findall(r"\b(?:\w+_t|Dl_info|CF\w+Ref|CFIndex|CFTypeID|CFOptionFlags)\b", text)) - set(OPAQUE)):
         out.append(f"sizeof({name})")
-        if re.search(rf"typedef [\w ]*\b(?:int|long|unsigned|u?int\d+_t)\b[\w, ]*\b{name}\b", text):
+        if re.search(rf"typedef [\w ]*\b(?:int|long|unsigned|u?int\d+_t)\b[\w\s,]*\b{name}\b", text):
             out.append(f"({name})-1 < ({name})1")
-    out += re.findall(r"^#define ([A-Z_]\w*) (?:\(-?\w+\)|[\d.][\w.]*|__builtin_\w+\([^)]*\))$", text, re.M)
+    out += re.findall(r"^#define ([A-Z_]\w*) +(?:\(-?\w+\)|[\d.][\w.]*|__builtin_\w+\([^)]*\))$", text, re.M)
     return out + list(MACROS)
 
 

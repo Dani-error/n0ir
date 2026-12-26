@@ -22,7 +22,8 @@
 
 """Cut one 32-bit library out of iOS 10's dyld_shared_cache_armv7s as a Mach-O file. rebuild_a8.py then makes it
 loadable again; build_stack.py runs both."""
-import os, struct
+import os
+import struct
 
 
 def extract_one(f, maps, addr, out_path):
@@ -98,7 +99,8 @@ def extract_one(f, maps, addr, out_path):
         for ioff, isz in [(0,1), (2,3), (4,5), (6,7), (8,9)]:
             bo, bs = di[ioff], di[isz]
             if bo and bs:
-                while len(out) % 4: out.append(0)
+                while len(out) % 4:
+                    out.append(0)
                 new_di[ioff] = len(out)
                 new_di[isz] = bs
                 f.seek(bo)
@@ -110,7 +112,8 @@ def extract_one(f, maps, addr, out_path):
         if lcoff is not None:
             bo, bs = struct.unpack_from("<II", out, lcoff + 8)
             if bo and bs:
-                while len(out) % 4: out.append(0)
+                while len(out) % 4:
+                    out.append(0)
                 struct.pack_into("<I", out, lcoff + 8, len(out))
                 f.seek(bo)
                 out.extend(f.read(bs))
@@ -149,15 +152,18 @@ def extract_one(f, maps, addr, out_path):
             return new_idx
 
         new_iloc = 0
-        for i in range(dys[0], dys[0] + dys[1]): add_sym(i)
+        for i in range(dys[0], dys[0] + dys[1]):
+            add_sym(i)
         new_nloc = len(new_syms) // 12 - new_iloc
 
         new_iext = len(new_syms) // 12
-        for i in range(dys[2], dys[2] + dys[3]): add_sym(i)
+        for i in range(dys[2], dys[2] + dys[3]):
+            add_sym(i)
         new_next = len(new_syms) // 12 - new_iext
 
         new_iund = len(new_syms) // 12
-        for i in range(dys[4], dys[4] + dys[5]): add_sym(i)
+        for i in range(dys[4], dys[4] + dys[5]):
+            add_sym(i)
         new_nund = len(new_syms) // 12 - new_iund
 
         # Indirect symtab
@@ -172,16 +178,20 @@ def extract_one(f, maps, addr, out_path):
                 else:
                     new_ind.extend(struct.pack("<I", old_to_new_idx.get(idx, 0)))
 
-        while len(out) % 4: out.append(0)
+        while len(out) % 4:
+            out.append(0)
         new_symoff = len(out)
         out.extend(new_syms)
-        while len(out) % 4: out.append(0)
+        while len(out) % 4:
+            out.append(0)
         new_indoff = len(out) if new_ind else 0
         out.extend(new_ind)
-        while len(out) % 4: out.append(0)
+        while len(out) % 4:
+            out.append(0)
         new_stroff = len(out)
         out.extend(new_strs)
-        while len(out) % 4: out.append(0)
+        while len(out) % 4:
+            out.append(0)
 
         struct.pack_into("<4I", out, symtab_off + 8, new_symoff, len(new_syms) // 12, new_stroff, len(new_strs))
         new_dys = [0] * 18

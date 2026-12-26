@@ -25,7 +25,9 @@ symbols in the native 32-bit armv7s Apple A9 GPU binaries (AGXMetalA9,
 AppleMetalGLRenderer, Metal, IOAccelerator) to libSkeuSECompat.dylib so they
 load cleanly on iOS 6.1.4 dyld with two-level namespace intact.
 """
-import struct, sys, os
+import os
+import struct
+import sys
 
 COMPAT_PATH = b"/usr/lib/libn0irGPUCompat.dylib"
 COMPAT_SYMS = {
@@ -57,19 +59,26 @@ COMPAT_SYMS = {
     b"_xpc_connection_send_message_with_reply_sync",
 }
 
+
 def read_uleb(buf, pos):
-    res = 0; shift = 0
+    res = 0
+    shift = 0
     while True:
-        b = buf[pos]; pos += 1
+        b = buf[pos]
+        pos += 1
         res |= (b & 0x7f) << shift
-        if (b & 0x80) == 0: break
+        if (b & 0x80) == 0:
+            break
         shift += 7
     return res, pos
 
+
 def read_sleb(buf, pos):
-    res = 0; shift = 0
+    res = 0
+    shift = 0
     while True:
-        b = buf[pos]; pos += 1
+        b = buf[pos]
+        pos += 1
         res |= (b & 0x7f) << shift
         shift += 7
         if (b & 0x80) == 0:
@@ -78,15 +87,19 @@ def read_sleb(buf, pos):
             break
     return res, pos
 
+
 def encode_uleb(v):
     out = bytearray()
     while True:
         b = v & 0x7f
         v >>= 7
-        if v: b |= 0x80
+        if v:
+            b |= 0x80
         out.append(b)
-        if not v: break
+        if not v:
+            break
     return bytes(out)
+
 
 def encode_sleb(v):
     out = bytearray()
@@ -101,6 +114,7 @@ def encode_sleb(v):
         out.append(b)
     return bytes(out)
 
+
 def emit_dylib_ord(ord_val):
     if 0 <= ord_val <= 15:
         return bytes([0x10 | ord_val])
@@ -108,6 +122,7 @@ def emit_dylib_ord(ord_val):
         return bytes([0x20]) + encode_uleb(ord_val)
     else:
         return bytes([0x30 | (ord_val & 0x0f)])
+
 
 def rewrite_bind_stream(stream, compat_ord, is_lazy=False):
     """Rewrite a dyld bind / lazy_bind opcode stream so any symbol in COMPAT_SYMS
@@ -121,7 +136,8 @@ def rewrite_bind_stream(stream, compat_ord, is_lazy=False):
     rebound = 0
 
     while pos < n:
-        op_byte = stream[pos]; pos += 1
+        op_byte = stream[pos]
+        pos += 1
         op = op_byte & 0xf0
         imm = op_byte & 0x0f
 
@@ -160,27 +176,34 @@ def rewrite_bind_stream(stream, compat_ord, is_lazy=False):
             out.append(op_byte)
         elif op == 0x60: # SET_ADDEND_SLEB
             val, pos = read_sleb(stream, pos)
-            out.append(op_byte); out.extend(encode_sleb(val))
+            out.append(op_byte)
+            out.extend(encode_sleb(val))
         elif op == 0x70: # SET_SEGMENT_AND_OFFSET_ULEB
             val, pos = read_uleb(stream, pos)
-            out.append(op_byte); out.extend(encode_uleb(val))
+            out.append(op_byte)
+            out.extend(encode_uleb(val))
         elif op == 0x80: # ADD_ADDR_ULEB
             val, pos = read_uleb(stream, pos)
-            out.append(op_byte); out.extend(encode_uleb(val))
+            out.append(op_byte)
+            out.extend(encode_uleb(val))
         elif op == 0x90: # DO_BIND
             out.append(op_byte)
         elif op == 0xa0: # DO_BIND_ADD_ADDR_ULEB
             val, pos = read_uleb(stream, pos)
-            out.append(op_byte); out.extend(encode_uleb(val))
+            out.append(op_byte)
+            out.extend(encode_uleb(val))
         elif op == 0xb0: # DO_BIND_ADD_ADDR_IMM_SCALED
             out.append(op_byte)
         elif op == 0xc0: # DO_BIND_ULEB_TIMES_SKIPPING_ULEB
             cnt, pos = read_uleb(stream, pos)
             skp, pos = read_uleb(stream, pos)
-            out.append(op_byte); out.extend(encode_uleb(cnt)); out.extend(encode_uleb(skp))
+            out.append(op_byte)
+            out.extend(encode_uleb(cnt))
+            out.extend(encode_uleb(skp))
         else:
             raise RuntimeError(f"Unknown bind opcode {op_byte:#x}")
     return bytes(out), rebound
+
 
 def patch_binary(path):
     buf = bytearray(open(path, "rb").read())
@@ -240,7 +263,8 @@ def patch_binary(path):
                     di[idx_sz] = len(new_stream)
                 else:
                     # Append to end of file and grow __LINKEDIT filesize/vmsize
-                    while len(buf) % 4: buf.append(0)
+                    while len(buf) % 4:
+                        buf.append(0)
                     new_off = len(buf)
                     buf.extend(new_stream)
                     di[idx_off] = new_off
@@ -270,7 +294,9 @@ def patch_binary(path):
 
     with open(path, "wb") as f:
         f.write(buf)
-    print(f"  {os.path.basename(path)}: added libSkeuSECompat (ord={compat_ord}), rebound {total_rebound} symbol entries cleanly.")
+    print(f"  {os.path.basename(path)}: added libSkeuSECompat (ord={compat_ord}), "
+          f"rebound {total_rebound} symbol entries cleanly.")
+
 
 if __name__ == "__main__":
     for p in sys.argv[1:]:

@@ -6,9 +6,11 @@
 
 usage: checksums.py <file for the full list>      prints one line per group
 
-The iPod's programs, and what contains them, are only the same with the same compiler. It covers the images for both starts, our programs, and everything an install writes to the iPod: names, contents, permissions,
-owners and dates. Left out are the root certificates, which each computer has its own list of, and the jailbreak's copy of the
-files it replaces, which holds the time they were built.
+It covers the images for both starts, our programs, and everything an install writes to the iPod: names, contents,
+permissions, owners and dates. Left out are the root certificates, which each computer has its own list of, and the
+jailbreak's copy of the files it replaces, which holds the time they were built.
+
+The iPod's programs, and what contains them, are only the same with the same compiler.
 """
 import contextlib
 import hashlib
@@ -63,7 +65,8 @@ def main() -> None:
                         dated = isinstance(i.source, str) and i.source.startswith(stock + os.sep)
                         date = int(os.lstat(i.source).st_mtime) if dated else "-"
                         group = f"{kind}: {place or '/' + (i.name.split('/')[0] if kind == 'iOS 6' else '')}"
-                        groups.setdefault(group, []).append(f"{name} {i.mode:o} {i.owner[0]}:{i.owner[1]} {date} {content(i.source)}")
+                        line = f"{name} {i.mode:o} {i.owner[0]}:{i.owner[1]} {date} {content(i.source)}"
+                        groups.setdefault(group, []).append(line)
 
     with open(sys.argv[1], "w", encoding="utf-8") as f:
         for group, lines in groups.items():

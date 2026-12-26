@@ -45,19 +45,35 @@
  * …/Logs/sb.log (SpringBoard), so markers land there with no new file open. */
 extern long write(int, const void *, unsigned long);
 extern const char *getprogname(void);
+
 static void n0ir_mark(const char *tag) {
-    const char *p = getprogname(); if (!p) p = "?";
-    char b[160]; int n = 0;
+    const char *p = getprogname();
+    if (!p) {
+        p = "?";
+    }
+    char b[160];
+    int n = 0;
     const char pre[] = "[n0ir-gl] ";
-    for (const char *s = pre; *s; s++) b[n++] = *s;
-    for (const char *s = tag; *s && n < 80; s++) b[n++] = *s;
+    for (const char *s = pre; *s; s++) {
+        b[n++] = *s;
+    }
+    for (const char *s = tag; *s && n < 80; s++) {
+        b[n++] = *s;
+    }
     b[n++] = ' ';
-    for (const char *s = p; *s && n < 150; s++) b[n++] = *s;
+    for (const char *s = p; *s && n < 150; s++) {
+        b[n++] = *s;
+    }
     b[n++] = '\n';
     write(2, b, (unsigned long)n);
 }
-#define N0IR_MARK_ONCE(tag) do { static int _m = 0; \
-    if (__sync_bool_compare_and_swap(&_m, 0, 1)) n0ir_mark(tag); } while (0)
+
+#define N0IR_MARK_ONCE(tag)                                                                                            \
+    do {                                                                                                               \
+        static int _m = 0;                                                                                             \
+        if (__sync_bool_compare_and_swap(&_m, 0, 1))                                                                   \
+            n0ir_mark(tag);                                                                                            \
+    } while (0)
 #else
 #define N0IR_MARK_ONCE(tag) ((void)0)
 #endif
@@ -71,8 +87,8 @@ extern void CFRelease(void *cf);
 extern bool CFBooleanGetValue(void *boolean);
 extern void *CFBooleanGetTypeID(void);
 extern void *CFGetTypeID(void *cf);
-extern void *CFDictionaryCreate(void *alloc, const void **keys, const void **values,
-                                long numValues, const void *keyCallBacks, const void *valueCallBacks);
+extern void *CFDictionaryCreate(void *alloc, const void **keys, const void **values, long numValues,
+                                const void *keyCallBacks, const void *valueCallBacks);
 
 /* ---- 1. os_log / os_activity / kdebug (no-op shims) ---- */
 uint64_t _os_log_default = 0;
@@ -86,17 +102,26 @@ bool os_log_type_enabled(void *oslog, uint8_t type) {
 }
 
 void _os_log_impl(void *dso, void *log, uint8_t type, const char *format, uint8_t *buf, uint32_t size) {
-    (void)dso; (void)log; (void)type; (void)format; (void)buf; (void)size;
+    (void)dso;
+    (void)log;
+    (void)type;
+    (void)format;
+    (void)buf;
+    (void)size;
     N0IR_MARK_ONCE("os_log_impl");
 }
 
 void *_os_activity_create(void *dso, const char *description, void *activity, uint32_t flags) {
-    (void)dso; (void)description; (void)activity; (void)flags;
+    (void)dso;
+    (void)description;
+    (void)activity;
+    (void)flags;
     return (void *)0;
 }
 
 void os_activity_scope_enter(void *activity, void *state) {
-    (void)activity; (void)state;
+    (void)activity;
+    (void)state;
 }
 
 void os_activity_scope_leave(void *state) {
@@ -104,12 +129,18 @@ void os_activity_scope_leave(void *state) {
 }
 
 uint64_t kdebug_trace_string(uint32_t debugid, uint64_t str_id, const char *str) {
-    (void)debugid; (void)str_id; (void)str;
+    (void)debugid;
+    (void)str_id;
+    (void)str;
     return 0;
 }
 
 int kdebug_trace(uint32_t code, uintptr_t a1, uintptr_t a2, uintptr_t a3, uintptr_t a4) {
-    (void)code; (void)a1; (void)a2; (void)a3; (void)a4;
+    (void)code;
+    (void)a1;
+    (void)a2;
+    (void)a3;
+    (void)a4;
     N0IR_MARK_ONCE("kdebug_trace(gpu-submit)");
     return 0;
 }
@@ -129,23 +160,24 @@ void _os_nospin_lock_unlock(volatile uint32_t *lock) {
 /* Pointer to an immutable empty CFDictionary, initialized on library load */
 void *__NSDictionary0__ = (void *)0;
 
-__attribute__((constructor))
-static void skeuse_compat_init(void) {
+__attribute__((constructor)) static void skeuse_compat_init(void) {
     if (!__NSDictionary0__) {
-    N0IR_MARK_ONCE("ctor(stack-mapped)");
-        __NSDictionary0__ = CFDictionaryCreate((void *)0, (const void **)0, (const void **)0,
-                                               0, (const void *)0, (const void *)0);
+        N0IR_MARK_ONCE("ctor(stack-mapped)");
+        __NSDictionary0__ =
+            CFDictionaryCreate((void *)0, (const void **)0, (const void **)0, 0, (const void *)0, (const void *)0);
     }
 }
 
 /* ---- 4. libdispatch iOS 8+/10+ queue helpers ---- */
 void *dispatch_queue_attr_make_with_qos_class(void *attr, uint32_t qos_class, int relative_priority) {
-    (void)qos_class; (void)relative_priority;
+    (void)qos_class;
+    (void)relative_priority;
     return attr;
 }
 
-void *dispatch_queue_create_with_target_v2(const char *label, void *attr, void *target)
-    __asm__("_dispatch_queue_create_with_target$V2");
+void *dispatch_queue_create_with_target_v2(const char *label, void *attr,
+                                           void *target) __asm__("_dispatch_queue_create_with_target$V2");
+
 void *dispatch_queue_create_with_target_v2(const char *label, void *attr, void *target) {
     void *q = dispatch_queue_create(label, attr);
     if (q && target) {
@@ -160,10 +192,14 @@ void *dispatch_pthread_root_queue_copy_current(void) {
 
 /* ---- 5. MobileGestalt MGGetBoolAnswer ---- */
 bool MGGetBoolAnswer(void *property) {
-    if (!property) return false;
+    if (!property) {
+        return false;
+    }
     N0IR_MARK_ONCE("MGGetBoolAnswer");
     void *ans = MGCopyAnswer(property);
-    if (!ans) return false;
+    if (!ans) {
+        return false;
+    }
     bool res = false;
     if (CFGetTypeID(ans) == CFBooleanGetTypeID()) {
         res = CFBooleanGetValue(ans);
@@ -180,12 +216,17 @@ bool IOSurfaceAllowsPixelSizeCasting(void *surface) {
 }
 
 int fscache_open_with_key(void *cache, const void *key, size_t key_len, void *out_elem) {
-    (void)cache; (void)key; (void)key_len; (void)out_elem;
+    (void)cache;
+    (void)key;
+    (void)key_len;
+    (void)out_elem;
     return -1;
 }
 
 int fscache_get_cache_keys(void *cache, void *callback, void *ctx) {
-    (void)cache; (void)callback; (void)ctx;
+    (void)cache;
+    (void)callback;
+    (void)ctx;
     return 0;
 }
 
@@ -211,12 +252,19 @@ typedef struct {
 
 static void *(*g_real_CFRuntimeCreateInstance)(void *, unsigned long, long, unsigned char *) = 0;
 static void *g_aligned_cf_alloc = 0;
-static struct { long sig; char opaque[4]; } g_cf_alloc_once = { 0x30B1BCBA, {0} };
+
+static struct {
+    long sig;
+    char opaque[4];
+} g_cf_alloc_once = {0x30B1BCBA, {0}};
 
 static void *aligned_cf_allocate(long allocSize, unsigned long hint, void *info) {
-    (void)hint; (void)info;
+    (void)hint;
+    (void)info;
     uint8_t *raw = (uint8_t *)malloc((size_t)allocSize + 32);
-    if (!raw) return (void *)0;
+    if (!raw) {
+        return (void *)0;
+    }
     uintptr_t cf_addr = ((uintptr_t)(raw + 12) + 15U) & ~(uintptr_t)15U;
     uint8_t *ret = (uint8_t *)(cf_addr - 4);
     *(void **)(ret - 4) = raw;
@@ -225,14 +273,18 @@ static void *aligned_cf_allocate(long allocSize, unsigned long hint, void *info)
 
 static void aligned_cf_deallocate(void *ptr, void *info) {
     (void)info;
-    if (!ptr) return;
+    if (!ptr) {
+        return;
+    }
     void *raw = *(void **)((uint8_t *)ptr - 4);
     free(raw);
 }
 
 static void init_aligned_cf_alloc(void) {
     void *hCF = dlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", 1);
-    if (!hCF) return;
+    if (!hCF) {
+        return;
+    }
     g_real_CFRuntimeCreateInstance = dlsym(hCF, "_CFRuntimeCreateInstance");
     void *(*pCreate)(void *, skeuse_CFAllocatorContext *) = dlsym(hCF, "CFAllocatorCreate");
     void **pUseCtx = dlsym(hCF, "kCFAllocatorUseContext");
@@ -254,7 +306,9 @@ static void init_aligned_cf_alloc(void) {
 void *_CFRuntimeCreateInstance(void *allocator, unsigned long typeID, long extraBytes, unsigned char *category) {
     N0IR_MARK_ONCE("CFRuntimeCreateInstance(IOAccel-init)");
     pthread_once(&g_cf_alloc_once, init_aligned_cf_alloc);
-    if (!g_real_CFRuntimeCreateInstance) return (void *)0;
+    if (!g_real_CFRuntimeCreateInstance) {
+        return (void *)0;
+    }
     void *use_alloc = g_aligned_cf_alloc ? g_aligned_cf_alloc : allocator;
     return g_real_CFRuntimeCreateInstance(use_alloc, typeID, extraBytes, category);
 }
@@ -266,16 +320,24 @@ extern float sinf(float x);
 extern float cosf(float x);
 
 size_t __strlcpy_chk(char *dst, const char *src, size_t len, size_t dstlen) {
-    if (len > dstlen) __builtin_trap();   /* _FORTIFY_SOURCE: abort like Apple's __chk_fail (r19 B) */
+    if (len > dstlen) {
+        __builtin_trap(); /* _FORTIFY_SOURCE: abort like Apple's __chk_fail (r19 B) */
+    }
     return strlcpy(dst, src, len);
 }
 
 size_t __strlcat_chk(char *dst, const char *src, size_t len, size_t dstlen) {
-    if (len > dstlen) __builtin_trap();   /* _FORTIFY_SOURCE: abort like Apple's __chk_fail (r19 B) */
+    if (len > dstlen) {
+        __builtin_trap(); /* _FORTIFY_SOURCE: abort like Apple's __chk_fail (r19 B) */
+    }
     return strlcat(dst, src, len);
 }
 
-typedef struct { float sinval; float cosval; } skeuse_sincosf_t;
+typedef struct {
+    float sinval;
+    float cosval;
+} skeuse_sincosf_t;
+
 skeuse_sincosf_t __sincosf_stret(float x) {
     N0IR_MARK_ONCE("sincosf(render-math)");
     skeuse_sincosf_t r;
@@ -286,24 +348,42 @@ skeuse_sincosf_t __sincosf_stret(float x) {
 
 /* ======== n0ir A8 additions (iPod7,1 GX6450) ======== */
 /* os_trace buffer variant (iOS10) -> no-op, like os_log */
-void _os_trace_with_buffer(void *dso, const char *fmt, uint8_t type,
-                           const void *buf, uint32_t sz, void *x) {
-    (void)dso; (void)fmt; (void)type; (void)buf; (void)sz; (void)x;
+void _os_trace_with_buffer(void *dso, const char *fmt, uint8_t type, const void *buf, uint32_t sz, void *x) {
+    (void)dso;
+    (void)fmt;
+    (void)type;
+    (void)buf;
+    (void)sz;
+    (void)x;
     N0IR_MARK_ONCE("os_trace_with_buffer");
 }
+
 /* CoreFSCache async maps (iOS10) -> stub success-with-no-data */
 int fscache_maps_async(void *cache, void *cb, void *ctx) {
-    (void)cache; (void)cb; (void)ctx;
+    (void)cache;
+    (void)cb;
+    (void)ctx;
     return 0;
 }
+
 /* GPU crash-log generator (GPUSupport) -> no-op */
-void gpusGenerateCrashLog(void *a, void *b) { (void)a; (void)b;
-    N0IR_MARK_ONCE("gpusGenerateCrashLog(GPU-FAULT)"); }
+void gpusGenerateCrashLog(void *a, void *b) {
+    (void)a;
+    (void)b;
+    N0IR_MARK_ONCE("gpusGenerateCrashLog(GPU-FAULT)");
+}
+
 /* GPU texture readback (GPUSupport). Not on the CA composite path (readback only).
  * Stub returns 0 (no data) and sets an observable flag so P3 can detect if it IS hit. */
 volatile int n0ir_gpumread_hit = 0;
+
 long gpumReadTextureData(void *ctx, void *tex, void *dst, void *a, void *b, void *c) {
-    (void)ctx; (void)tex; (void)dst; (void)a; (void)b; (void)c;
+    (void)ctx;
+    (void)tex;
+    (void)dst;
+    (void)a;
+    (void)b;
+    (void)c;
     n0ir_gpumread_hit = 1;
     N0IR_MARK_ONCE("gpumReadTextureData(readback)");
     return 0;
@@ -314,48 +394,67 @@ long gpumReadTextureData(void *ctx, void *tex, void *dst, void *a, void *b, void
  * which iOS 6 cannot start. Only its send call is rebound here: the same request goes to
  * agx_compilerd.c over a Unix socket and the answer comes back as the { error, reply }
  * dictionary the driver expects. On any failure the driver gets the usual "connection invalid" error. */
-#define AGXC_SOCK "/private/var/n0ir64/run/agx.sock"
+#define AGXC_SOCK  "/private/var/n0ir64/run/agx.sock"
 #define AGXC_MAGIC 0x43584741u
-#define AGXC_MAX (32u << 20)
-extern int socket(int, int, int), connect(int, const void *, unsigned), close(int), setsockopt(int, int, int, const void *, unsigned);
+#define AGXC_MAX   (32u << 20)
+extern int socket(int, int, int), connect(int, const void *, unsigned), close(int),
+    setsockopt(int, int, int, const void *, unsigned);
 extern int *__error(void);
 extern long read(int, void *, unsigned long), write(int, const void *, unsigned long);
 extern const void *xpc_dictionary_get_data(void *, const char *, size_t *);
 extern uint64_t xpc_dictionary_get_uint64(void *, const char *);
 extern void *xpc_dictionary_create(const char *const *, void *const *, size_t), *xpc_retain(void *);
-extern void xpc_dictionary_set_bool(void *, const char *, bool), xpc_dictionary_set_data(void *, const char *, const void *, size_t);
+extern void xpc_dictionary_set_bool(void *, const char *, bool),
+    xpc_dictionary_set_data(void *, const char *, const void *, size_t);
 extern const char _xpc_error_connection_invalid[];
 
 static int agxc_all(int fd, void *buf, size_t n, int out) {
     for (char *p = buf; n;) {
         long r = out ? write(fd, p, n) : read(fd, p, n);
-        if (r < 0 && *__error() == 4 /* EINTR */) continue;
-        if (r <= 0) return -1;
-        p += r; n -= (size_t)r;
+        if (r < 0 && *__error() == 4 /* EINTR */) {
+            continue;
+        }
+        if (r <= 0) {
+            return -1;
+        }
+        p += r;
+        n -= (size_t)r;
     }
     return 0;
 }
 
 void *xpc_connection_send_message_with_reply_sync(void *conn, void *msg) {
     (void)conn;
-    struct { uint8_t len, family; char path[104]; } a = { sizeof a, 1 /* AF_UNIX */, AGXC_SOCK };
+
+    struct {
+        uint8_t len, family;
+        char path[104];
+    } a = {sizeof a, 1 /* AF_UNIX */, AGXC_SOCK};
+
     size_t sn = 0, cn = 0;
-    const void *state = xpc_dictionary_get_data(msg, "state", &sn), *code = xpc_dictionary_get_data(msg, "bitcode", &cn);
+    const void *state = xpc_dictionary_get_data(msg, "state", &sn),
+               *code = xpc_dictionary_get_data(msg, "bitcode", &cn);
     void *reply = (void *)0, *data = (void *)0;
     int fd = socket(1, 1 /* SOCK_STREAM */, 0), one = 1;
     if (fd >= 0 && sn <= AGXC_MAX && cn <= AGXC_MAX) {
-        uint32_t q[4] = { AGXC_MAGIC, (uint32_t)xpc_dictionary_get_uint64(msg, "architecture"), state ? sn : 0, code ? cn : 0 }, r[3];
+        uint32_t q[4] = {AGXC_MAGIC, (uint32_t)xpc_dictionary_get_uint64(msg, "architecture"), state ? sn : 0,
+                         code ? cn : 0},
+                 r[3];
         setsockopt(fd, 0xffff, 0x1022 /* SO_NOSIGPIPE */, &one, sizeof one);
-        if (!connect(fd, &a, sizeof a) && !agxc_all(fd, q, sizeof q, 1) && !agxc_all(fd, (void *)state, q[2], 1)
-            && !agxc_all(fd, (void *)code, q[3], 1) && !agxc_all(fd, r, sizeof r, 0) && r[0] == AGXC_MAGIC
-            && r[2] <= AGXC_MAX && (data = malloc(r[2] + 1)) && !agxc_all(fd, data, r[2], 0)
-            && (reply = xpc_dictionary_create((void *)0, (void *)0, 0))) {
+        if (!connect(fd, &a, sizeof a) && !agxc_all(fd, q, sizeof q, 1) && !agxc_all(fd, (void *)state, q[2], 1) &&
+            !agxc_all(fd, (void *)code, q[3], 1) && !agxc_all(fd, r, sizeof r, 0) && r[0] == AGXC_MAGIC &&
+            r[2] <= AGXC_MAX && (data = malloc(r[2] + 1)) && !agxc_all(fd, data, r[2], 0) &&
+            (reply = xpc_dictionary_create((void *)0, (void *)0, 0))) {
             xpc_dictionary_set_bool(reply, "error", r[1] != 0);
             xpc_dictionary_set_data(reply, "reply", data, r[2]);
         }
     }
-    if (data) free(data);
-    if (fd >= 0) close(fd);
+    if (data) {
+        free(data);
+    }
+    if (fd >= 0) {
+        close(fd);
+    }
     N0IR_MARK_ONCE(reply ? "compiler-bridge ok" : "compiler-bridge FAILED");
     return reply ? reply : xpc_retain((void *)_xpc_error_connection_invalid);
 }

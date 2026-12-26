@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build libn0irGPUCompat.dylib, what iOS 10's GPU libraries miss on iOS 6 (armv7), and the shader compiler service (arm64).
+# Build libn0irGPUCompat.dylib (armv7), what iOS 10's GPU libraries miss on iOS 6, and the shader compiler service (arm64).
 #
 # usage: build_gpu_compat.sh <output folder>
 set -euo pipefail
@@ -14,14 +14,14 @@ write_tbd "$TMP/MobileGestalt.tbd" armv7 /usr/lib/libMobileGestalt.dylib \
     "_MGCopyAnswer"
 write_tbd "$TMP/libSystem.tbd" armv7 /usr/lib/libSystem.B.dylib \
     "_cosf, _sinf, _dispatch_queue_create, _dispatch_set_target_queue, _dlopen, _dlsym, _free, _malloc, _pthread_once, \
-     _memcpy, _strlcat, _strlcpy, _socket, _connect, _close, __dyld_register_func_for_add_image, _setsockopt, ___error, \
-     _read, _write, _getprogname, _xpc_dictionary_get_data, _xpc_dictionary_get_uint64, _xpc_dictionary_create, \
+     _memcpy, _strlcat, _strlcpy, _socket, _connect, _close, __dyld_register_func_for_add_image, _setsockopt, \
+     ___error, _read, _write, _getprogname, _xpc_dictionary_get_data, _xpc_dictionary_get_uint64, _xpc_dictionary_create, \
      _xpc_retain, _xpc_dictionary_set_bool, _xpc_dictionary_set_data, __xpc_error_connection_invalid, dyld_stub_binder"
 
 # -marm: see build_ipod.sh.
 for name in n0ir_gpucompat n0ir_gl_rowbytes; do
-    ios_clang -target armv7-apple-ios6.0 -marm -Os -ffreestanding -fno-builtin -fno-stack-protector -Wall ${N0IR_CFLAGS:-} \
-        -c "$IPOD/gpu/$name.c" -o "$TMP/$name.o"
+    ios_clang -target armv7-apple-ios6.0 -marm -Os -ffreestanding -fno-builtin -fno-stack-protector \
+        -D_FORTIFY_SOURCE=0 -Wall ${N0IR_CFLAGS:-} -c "$IPOD/gpu/$name.c" -o "$TMP/$name.o"
 done
 ios_ld -arch armv7 -platform_version ios 6.0 6.0 -dylib \
     -install_name /usr/lib/libn0irGPUCompat.dylib -compatibility_version 1.0.0 -current_version 1.0.0 \
