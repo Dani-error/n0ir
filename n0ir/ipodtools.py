@@ -4,7 +4,7 @@
 """Our own programs for the iPod, built from tools/ on this computer.
 
 A Mac with Xcode uses that. Every other computer uses clang, our own headers, Apple's open-source linker and sign.py; see
-tools/common/toolchain.sh.
+tools/scripts/lib/toolchain.sh.
 """
 from __future__ import annotations
 
@@ -60,18 +60,21 @@ def xcode() -> bool:
         ["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], capture_output=True).returncode
 
 
-def _parts() -> list[tuple[str, str, str, list[str], tuple]]:
-    """(name, a file it makes, what to say, script and its folders, what it depends on)."""
+def _parts() -> list[tuple[str, str, str, list[str], list[str]]]:
+    """(name, a file it makes, what to say, script and its arguments, what it depends on)."""
     x264 = os.path.join(sources.VENDOR, "x264")
-    video = [("encoder", "H264H2.videoencoder", "media/build_encoder.sh", [x264]),
-             ("decoder", "H264H2.videodecoder", "media/build_decoder.sh", [sources.FFMPEG.name, x264])]
-    return [("helpers", "n0ir_ui", "helper programs", tool("build.sh"),
-             tuple(tool("build.sh", "common", "sdk", "system", "tweaks", "debug", "installer", "media/n0ir_h6isp.c",
-                        "gpu/build_shim.sh", "gpu/build_redirector.sh", "gpu/agx_compilerd.c", "gpu/n0ir_chroot.c",
-                        "gpu/n0ir_gltest.c", "gpu/n0ir_gpucompat.c", "gpu/n0ir_gl_rowbytes.c")))] + [
-        (name, plugin, f"video {name} (a few minutes)", tool(file) + tars,
-         (*tool(file, f"media/n0ir_h264{name[:3]}.c", f"media/{name}.tbd", "common", "sdk"), x264, sources.FFMPEG.sha256))
-        for name, plugin, file, tars in video]
+    shared = tool("scripts/lib", "ipod/symbols", "ipod/entitlements", "sdk")
+    helpers = tool("scripts/build_ipod.sh", "scripts/build_gpu_compat.sh", "scripts/build_gl_redirector.sh",
+                   "scripts/build_installer.sh", "ipod/system", "ipod/tweaks", "ipod/gpu", "ipod/debug", "ipod/installer",
+                   "ipod/media/n0ir_h6isp.c")
+    encoder = tool("scripts/build_video_encoder.sh", "ipod/media/n0ir_h264enc.c")
+    decoder = tool("scripts/build_video_decoder.sh", "ipod/media/n0ir_h264dec.c")
+    return [
+        ("helpers", "n0ir_ui", "helper programs", helpers[:1], helpers + shared),
+        ("encoder", "H264H2.videoencoder", "video encoder (a few minutes)", [encoder[0], x264], [*encoder, *shared, x264]),
+        ("decoder", "H264H2.videodecoder", "video decoder (a few minutes)", [decoder[0], sources.FFMPEG.name, x264],
+         [*decoder, *shared, x264, sources.FFMPEG.sha256]),
+    ]
 
 
 def _linker(yes: bool) -> str:
@@ -81,7 +84,7 @@ def _linker(yes: bool) -> str:
         console.info("The iPod's programs need Apple's open-source linker, from github.com/tpoechtrager (cctools-port, apple-libdispatch)")
         if not yes and not console.ask("Download and build it now?", default=False):
             raise N0irError("the linker for iOS is missing")
-        script("the linker (a few minutes)", *tool("host/build_ld.sh"), os.path.dirname(linker))
+        script("the linker (a few minutes)", *tool("scripts/build_linker.sh"), os.path.dirname(linker))
     return linker
 
 

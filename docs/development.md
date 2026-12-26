@@ -18,10 +18,10 @@
 
 | Folder | Made by | Contents |
 |---|---|---|
-| `tools` | `tools/host/build.sh` | gaster, img4, iBoot64Patcher and the tweak converter, for the computer |
+| `tools` | `tools/scripts/build_host.sh` | gaster, img4, iBoot64Patcher and the tweak converter, for the computer |
 | `ssh_root` | `jailbreak.py` | OpenSSH and bash, with `--ssh` |
 | `ios6_helpers` | `ipodtools.py` | our programs and plug-ins, built from `tools/` or unpacked |
-| `ios6_gpu` | `tools/gpu/` | iOS 10's OpenGL ES, changed to load in iOS 6 |
+| `ios6_gpu` | `tools/python/gpu/` | iOS 10's OpenGL ES, changed to load in iOS 6 |
 | `ios6_adapted` | `ios6.py` | every file that differs from stock iOS 6 |
 | `boot`, `installer` | `images.py`, `kernel/` | the two patched boot chains |
 | `jailbreak/debs` | `jailbreak.py` | Cydia's packages |
@@ -31,19 +31,19 @@ except `ssh/` (the login key of an installed iPod) and your own files; `n0ir pre
 
 `install()` boots Apple's 10.2.1 restore ramdisk with our program in place of `restored_external`. That program draws the screen and
 carries out simple requests over USB: read and write blocks, mount, unpack a tar. The computer makes all decisions. The requests are listed
-at the top of `tools/installer/installer.c`.
+at the top of `tools/ipod/installer/installer.c`.
 
 ## Programs for the iPod
 
 `n0ir prepare` builds everything in `tools/` from source, and builds it again when you change something. Edit, run `n0ir prepare`, and
 the change is in the next install. `n0ir tools` builds only these programs, without Apple's firmware.
 
-A Mac with Xcode uses that. Linux, and a Mac without Xcode, use ordinary clang; `tools/common/toolchain.sh` picks the rest:
+A Mac with Xcode uses that. Linux, and a Mac without Xcode, use ordinary clang; `tools/scripts/lib/toolchain.sh` picks the rest:
 
 | Xcode | Without it |
 |---|---|
 | iPhone SDK | `tools/sdk`, headers written for n0ir with only what its programs, x264 and FFmpeg use |
-| `ld` | Apple's open-source linker for Linux; `tools/host/build_ld.sh` downloads and builds it in `work/ld64/` |
+| `ld` | Apple's open-source linker for Linux; `tools/scripts/build_linker.sh` downloads and builds it in `work/ld64/` |
 | `codesign` | `n0ir/sign.py` |
 
 If a program needs another function, add it to `tools/sdk/darwin.h` and to the `.tbd` symbol list it links with. On a Mac,
@@ -67,7 +67,7 @@ Both use `sign.py` to sign the GPU libraries and `hfs.py` to put the installer i
 Mac, except for the iPod's programs if Xcode is there. Everything but those programs, and the images and files that contain them, should
 be identical to the normal build.
 
-`tools/host/checksums.py list.txt`, after `n0ir prepare --jailbreak`, prints checksums of all of it. To compare a Mac with Linux, run the
+`tools/python/checksums.py list.txt`, after `n0ir prepare --jailbreak`, prints checksums of all of it. To compare a Mac with Linux, run the
 `linux` workflow on GitHub by hand, or put `[full build]` in a commit message. Use the same `--keychain` and `--ssh` choices on both sides.
 
 Linux's usbmuxd hides an iPod that does not say what it is, so the installer answers its question on port 62078.

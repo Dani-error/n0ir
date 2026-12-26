@@ -15,7 +15,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang make cmake xxd libusb-1.0-0-dev libssl-dev usbmuxd irecovery libusbmuxd-tools libimobiledevice-utils openssh-client
       - run: python3 -m venv .venv && .venv/bin/pip install -e .
-      - run: tools/host/build.sh work/tools
+      - run: tools/scripts/build_host.sh work/tools
       - run: .venv/bin/n0ir doctor
       - name: the iPod's programs
         run: |
@@ -47,7 +47,7 @@ jobs:
       - run: python3 -m venv .venv && .venv/bin/pip install -e .
       - run: .venv/bin/n0ir prepare --keychain --jailbreak --no-ssh --yes 2>&1 | tee prepare.log
         shell: bash
-      - run: .venv/bin/python tools/host/checksums.py checksums.txt | tee sums.txt
+      - run: .venv/bin/python tools/python/checksums.py checksums.txt | tee sums.txt
         shell: bash
       - if: always()
         run: |

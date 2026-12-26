@@ -4,7 +4,7 @@ iOS 6 has no driver for the A8's GPU (PowerVR GX6450), only the iPhone 5's. n0ir
 10.2.1's shared cache and loads them into iOS 6's backboardd, which draws the whole interface. A full-screen frame takes about 3 ms.
 Drawing in software works too, at 12 to 20 fps in heavy scenes.
 
-The scripts in `tools/gpu` come from Skeuse and were changed for the A8. On the A9, OpenGL ES runs on top of Metal. On the A8 it does not:
+The scripts in `tools/python/gpu` come from Skeuse and were changed for the A8. On the A9, OpenGL ES runs on top of Metal. On the A8 it does not:
 
 ```
 OpenGLES > GLEngine > AGXGLDriver > AGXCompilerConnection, IOAccelerator > kernel
@@ -19,8 +19,8 @@ OpenGLES > GLEngine > AGXGLDriver > AGXCompilerConnection, IOAccelerator > kerne
 | cut the libraries out of the cache | `extract_a8gpu.py` |
 | rebuild their link information, align, rename | `rebuild_a8.py`, `link_se_gpu_compat.py` |
 | pack the segments | `compact_gpu_dylib.py` |
-| build the replacement for functions iOS 6 lacks | `build_shim.sh`, `n0ir_gpucompat.c`, `n0ir_gl_rowbytes.c` |
-| build a stand-in for `OpenGLES` that points to the new one | `build_redirector.sh` |
+| build the replacement for functions iOS 6 lacks | `build_gpu_compat.sh`, `n0ir_gpucompat.c`, `n0ir_gl_rowbytes.c` |
+| build a stand-in for `OpenGLES` that points to the new one | `build_gl_redirector.sh` |
 
 - **Names.** Libraries that iOS 6 has too are renamed, always to the same length: `GLEngin1`, `libGFXShar10`, `libGLProgrammabilit1`,
   `IOAccelerat10`, `libGPUSupportMercur1`, `OpenGLE1`. iOS 6's own `libGPUSupportMercury` passes the wrong structure sizes

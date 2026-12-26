@@ -79,8 +79,8 @@ BT_SCRIPTS = {
     "deepsleep": ["device -D -S", "wake on", "hci reset", _BT_SLEEP, "wake off", "quit"],
 }
 CAMERA_PLUGIN = "System/Library/MediaCapture/H6ISP.mediacapture"
-VIDEO_PLUGINS = (("System/Library/VideoEncoders/H264H2.videoencoder", "record", "tools/media/build_encoder.sh"),
-                 ("System/Library/VideoDecoders/H264H2.videodecoder", "play", "tools/media/build_decoder.sh"))
+VIDEO_PLUGINS = (("System/Library/VideoEncoders/H264H2.videoencoder", "record", "tools/scripts/build_video_encoder.sh"),
+                 ("System/Library/VideoDecoders/H264H2.videodecoder", "play", "tools/scripts/build_video_decoder.sh"))
 CAMERA_DIR = "System/Library/MediaCapture/H6ISP"
 CAMERA_FIRMWARE = "System/Library/PrivateFrameworks/H6ISPServices.framework/adc-athena.bin.gz"
 # Sensor calibration inside iOS 10.2.1's own plug-in: name, offset, size, truncated SHA-256.
@@ -101,7 +101,7 @@ PASSCODE_LIB = "usr/lib/n0ir_passcode.dylib"
 PASSCODE_TOOL = "usr/libexec/n0ir_passcoded"
 PASSCODE_JOB = "System/Library/LaunchDaemons/com.n0ir.passcoded.plist"
 PASSCODE_FILE = "db/n0ir_passcode"      # below /private/var; an empty file means no passcode
-# Only with the jailbreak: converts what packages install (tools/tweaks/n0ir_tweakfix.c).
+# Only with the jailbreak: converts what packages install (tools/ipod/tweaks/n0ir_tweakfix.c).
 TWEAKFIX_TOOL = "usr/libexec/n0ir_tweakfix"
 TWEAKFIX_JOB = "System/Library/LaunchDaemons/com.n0ir.tweakfix.plist"
 SECURITYD_JOB = "System/Library/LaunchDaemons/com.apple.securityd.plist"
@@ -295,7 +295,7 @@ def ipod_capabilities(iphone5: bytes) -> bytes:
 def _helper(helpers: str | None, name: str) -> bytes:
     path = os.path.join(helpers or "", name)
     if not os.path.isfile(path):
-        raise N0irError(f"no {path}; run tools/build.sh first")
+        raise N0irError(f"no {path}; run tools/scripts/build_ipod.sh first")
     with open(path, "rb") as f:
         return f.read()
 
@@ -304,9 +304,9 @@ def build_tree(rootfs: str, out: str, *, helpers: str, ios10: str | None = None,
                keychain: bool = False, ssh: tuple[str, str] | None = None) -> list[str]:
     """Write the adapted files under `out`; returns their relative paths.
 
-    `rootfs` is the mounted stock 6.1.4 root and `helpers` the output of tools/build.sh.
+    `rootfs` is the mounted stock 6.1.4 root and `helpers` the output of tools/scripts/build_ipod.sh.
     `ios10` is the mounted iPod7,1 10.2.1 root: firmware for touch, Wi-Fi, Bluetooth, cameras and motion.
-    `gpu` is a directory made by tools/gpu/build_overlay.py; without it the UI is drawn in software.
+    `gpu` is a directory made by tools/python/gpu/build_overlay.py; without it the UI is drawn in software.
     `keychain` lets iOS 6 save passwords under a random key kept on the iPod, weaker than Apple's
     hardware keys. `ssh` is (root with armv7 OpenSSH and bash, folder for the login key).
     """
@@ -504,7 +504,7 @@ def capture_settings(iphone5: bytes) -> bytes:
 def _add_camera(rootfs: str, out: str, camera: str, helpers: str | None) -> list[str]:
     plugin = os.path.join(helpers or "", os.path.basename(CAMERA_PLUGIN))
     if not os.path.isfile(plugin):
-        raise N0irError(f"no {plugin}; run tools/build.sh first")
+        raise N0irError(f"no {plugin}; run tools/scripts/build_ipod.sh first")
     apple = _read(camera, CAMERA_PLUGIN)
     files = {f"{CAMERA_DIR}/adc-athena.bin": gzip.decompress(_read(camera, CAMERA_FIRMWARE))}
     for name, off, size, want in CAMERA_SETFILES:
@@ -540,10 +540,10 @@ def _add_video(out: str, helpers: str | None) -> list[str]:
 
 
 def _add_motion(out: str, motion: str, helpers: str | None) -> list[str]:
-    """Firmware for the M8 motion chip and the job that loads it (see tools/system/n0ir_oscar.c)."""
+    """Firmware for the M8 motion chip and the job that loads it (see tools/ipod/system/n0ir_oscar.c)."""
     tool = os.path.join(helpers or "", os.path.basename(MOTION_TOOL))
     if not os.path.isfile(tool):
-        raise N0irError(f"no {tool}; run tools/build.sh first")
+        raise N0irError(f"no {tool}; run tools/scripts/build_ipod.sh first")
     _write(out, MOTION_FIRMWARE, _read(motion, os.path.basename(MOTION_FIRMWARE)))
     with open(tool, "rb") as f:
         _write(out, MOTION_TOOL, f.read(), 0o755)
@@ -554,10 +554,10 @@ def _add_motion(out: str, motion: str, helpers: str | None) -> list[str]:
 
 
 def _add_cpu_speed(out: str, helpers: str | None) -> list[str]:
-    """Let the CPU speed follow the load while the screen moves too (see tools/system/n0ir_clpc.c)."""
+    """Let the CPU speed follow the load while the screen moves too (see tools/ipod/system/n0ir_clpc.c)."""
     tool = os.path.join(helpers or "", os.path.basename(CPU_SPEED_TOOL))
     if not os.path.isfile(tool):
-        console.warn(f"no {tool}: the CPU stays slow while the screen moves (tools/build.sh builds it)")
+        console.warn(f"no {tool}: the CPU stays slow while the screen moves (tools/scripts/build_ipod.sh builds it)")
         return []
     with open(tool, "rb") as f:
         _write(out, CPU_SPEED_TOOL, f.read(), 0o755)
@@ -569,7 +569,7 @@ def _add_cpu_speed(out: str, helpers: str | None) -> list[str]:
 
 
 def _add_thermal(out: str, helpers: str | None) -> list[str]:
-    """Publish the iPod's temperature: without a level iOS 6 never lights the camera LED as a torch (tools/system/n0ir_thermal.c)."""
+    """Publish the iPod's temperature: without a level iOS 6 never lights the camera LED as a torch (tools/ipod/system/n0ir_thermal.c)."""
     _write(out, THERMAL_TOOL, _helper(helpers, os.path.basename(THERMAL_TOOL)), 0o755)
     job = {"Label": "com.n0ir.thermal", "ProgramArguments": ["/" + THERMAL_TOOL], "RunAtLoad": True, "KeepAlive": True}
     _write(out, THERMAL_JOB, plistlib.dumps(job, fmt=plistlib.FMT_BINARY))
@@ -577,7 +577,7 @@ def _add_thermal(out: str, helpers: str | None) -> list[str]:
 
 
 def _add_passcode(out: str, helpers: str | None) -> list[str]:
-    """The service and library that the shared-cache edits for MobileKeyBag call (see tools/system/n0ir_passcoded.c)."""
+    """The service and library that the shared-cache edits for MobileKeyBag call (see tools/ipod/system/n0ir_passcoded.c)."""
     _write(out, PASSCODE_LIB, _helper(helpers, os.path.basename(PASSCODE_LIB)), 0o755)
     _write(out, PASSCODE_TOOL, _helper(helpers, os.path.basename(PASSCODE_TOOL)), 0o755)
     job = {"Label": "com.n0ir.passcoded", "ProgramArguments": ["/" + PASSCODE_TOOL], "RunAtLoad": True, "KeepAlive": True,
@@ -598,7 +598,7 @@ def _add_tweakfix(out: str, helpers: str | None) -> list[str]:
 def _add_keychain(rootfs: str, out: str, helpers: str | None) -> list[str]:
     path = os.path.join(helpers or "", os.path.basename(KEYWRAP_LIB))
     if not os.path.isfile(path):
-        raise N0irError(f"no {path}; run tools/build.sh first")
+        raise N0irError(f"no {path}; run tools/scripts/build_ipod.sh first")
     with open(path, "rb") as f:
         _write(out, KEYWRAP_LIB, f.read(), 0o755)
     job = plistlib.loads(_read(rootfs, SECURITYD_JOB))
@@ -610,7 +610,7 @@ def _add_keychain(rootfs: str, out: str, helpers: str | None) -> list[str]:
 def _add_wifi(rootfs: str, out: str, wifi: str, helpers: str | None) -> list[str]:
     loader = os.path.join(helpers or "", os.path.basename(WIFI_LOADER))
     if not os.path.isfile(loader):
-        raise N0irError(f"no {loader}; run tools/build.sh first")
+        raise N0irError(f"no {loader}; run tools/scripts/build_ipod.sh first")
     names = sorted(n for n in os.listdir(wifi) if n.endswith((".trx", ".txt", ".clmb", ".txcb")))
     if not any(n.endswith(".trx") for n in names):
         raise N0irError(f"{wifi} holds no Wi-Fi firmware (.trx)")
@@ -633,7 +633,7 @@ def _add_wifi(rootfs: str, out: str, wifi: str, helpers: str | None) -> list[str
 def _add_gpu(gpu: str, out: str) -> list[str]:
     for rel in GPU_NEEDS:
         if not os.path.isfile(os.path.join(gpu, rel)):
-            raise N0irError(f"{gpu} has no /{rel}; make it with tools/gpu/build_overlay.py")
+            raise N0irError(f"{gpu} has no /{rel}; make it with tools/python/gpu/build_overlay.py")
     added = []
     for base, _dirs, names in os.walk(gpu):
         for n in names:
@@ -741,7 +741,7 @@ class Live:
         lines = self.run(f"/var/root/n0ir_poke -r /{CACHE} {spans}").split()
         if len(lines) != len(edits):
             raise N0irError("could not read the shared cache; push the helpers first "
-                            "(tools/build.sh, then `n0ir ios6 update`)")
+                            "(tools/scripts/build_ipod.sh, then `n0ir ios6 update`)")
         out: dict[str, list[tuple[ByteEdit, bytes]]] = {"done": [], "todo": [], "unknown": []}
         for e, hexed in zip(edits, lines):
             cur = bytes.fromhex(hexed.decode())
@@ -759,7 +759,7 @@ class Live:
         for name in ("n0ir_poke", "n0ir_stackshot", "n0ir_prof", "n0ir_catest", "n0ir_ioreg", "n0ir_chroot"):
             path = os.path.join(self.helpers or "", name)
             if not os.path.isfile(path):
-                raise N0irError(f"no {path}; run tools/build.sh")
+                raise N0irError(f"no {path}; run tools/scripts/build_ipod.sh")
             with open(path, "rb") as f:
                 self.push(f"private/var/root/{name}", f.read(), 0o755)
 

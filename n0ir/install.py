@@ -4,7 +4,7 @@
 """`n0ir install`: from an iPod on Apple's latest iOS to iOS 6.
 
 prepare()  on the computer only: collect the inputs, build every file once, keep them in work/.
-install()  boot the installer (a ramdisk that runs tools/installer/installer.c) and drive it:
+install()  boot the installer (a ramdisk that runs tools/ipod/installer/installer.c) and drive it:
            partition, format, copy both volumes, check. Everything it decides is decided here.
 """
 from __future__ import annotations
@@ -44,7 +44,7 @@ def path(name: str) -> str:
 
 BOOT, INSTALLER, TREE = "boot", "installer", "ios6_adapted"
 HELPERS, GPU, KEYS, DEBS = "ios6_helpers", "ios6_gpu", "ssh", "jailbreak/debs"
-# What tools/gpu takes from iOS 10.
+# What tools/python/gpu takes from iOS 10.
 GPU_FROM_IOS10 = ("System/Library/Caches/com.apple.dyld", "usr/lib/dyld", *(f"System/Library/{n}" for n in (
     "PrivateFrameworks/AGXCompilerCore.framework", "PrivateFrameworks/IOAccelerator.framework",
     "Frameworks/OpenGLES.framework", "Extensions/AGXGLDriver.bundle")))
@@ -109,13 +109,13 @@ def prepare(opt: Options) -> dict[str, str]:
 
     console.step("Building the iPod's files (only what changed)")
     ours = [os.path.join(sources.VENDOR, m) for m in sources.MODULES if "/" not in m and m != "x264"]
-    if new := todo("tools", toolchain.BUILT, *tool("host", "tweaks/n0ir_tweakfix.c"), *ours):
-        script("gaster, img4 and iBoot64Patcher", *tool("host/build.sh"), path(toolchain.BUILT))
+    if new := todo("tools", toolchain.BUILT, *tool("scripts/build_host.sh", "ipod/tweaks/n0ir_tweakfix.c"), *ours):
+        script("gaster, img4 and iBoot64Patcher", *tool("scripts/build_host.sh"), path(toolchain.BUILT))
         memory.set("tools", new)
     os.makedirs(path(HELPERS), exist_ok=True)
     ipodtools.build(path(HELPERS), found[sources.FFMPEG.name], memory, yes=opt.yes)
 
-    gpu = todo("gpu", GPU, *tool("gpu"), os.path.join(_ROOT, "n0ir", "sign.py"),
+    gpu = todo("gpu", GPU, *tool("python/gpu", "ipod/gpu"), os.path.join(_ROOT, "n0ir", "sign.py"),
                *(path(f"{HELPERS}/{n}") for n in ("n0ir_chroot", "OpenGLES", "libn0irGPUCompat.dylib", "agx_compilerd")))
     package = [os.path.join(_ROOT, "n0ir", n) for n in ("ios6.py", "data")]
     ssh = (jb.ssh_root(path(DEBS), path("ssh_root")), path(KEYS)) if opt.ssh else None
@@ -131,7 +131,7 @@ def prepare(opt: Options) -> dict[str, str]:
                                                          only=ios6.FROM_IOS10 + GPU_FROM_IOS10))
             if gpu:
                 shutil.rmtree(path(GPU + ".new"), ignore_errors=True)
-                script("GPU drawing", sys.executable, *tool("gpu/build_overlay.py"), root10, path(HELPERS),
+                script("GPU drawing", sys.executable, *tool("python/gpu/build_overlay.py"), root10, path(HELPERS),
                         path(GPU + ".new"))
                 _replace(path(GPU + ".new"), path(GPU))
                 memory.set("gpu", gpu)

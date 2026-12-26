@@ -20,7 +20,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MAC = sys.platform == "darwin"
 
 
-RIGHTS = os.path.join(ROOT, "tools", "common", "program.ent.plist")
+RIGHTS = os.path.join(ROOT, "tools", "ipod", "entitlements", "debug.plist")
 
 
 def library(kind: int = 6) -> bytes:
@@ -149,8 +149,8 @@ class TestPrograms(unittest.TestCase):
 
         def script(what, *argv, env=None):
             ran.append((os.path.basename(argv[0]), env))
-            for name in {"build.sh": ["n0ir_ui"], "build_encoder.sh": ["H264H2.videoencoder"],
-                         "build_decoder.sh": ["H264H2.videodecoder"]}[ran[-1][0]]:
+            for name in {"build_ipod.sh": ["n0ir_ui"], "build_video_encoder.sh": ["H264H2.videoencoder"],
+                         "build_video_decoder.sh": ["H264H2.videodecoder"]}[ran[-1][0]]:
                 with open(os.path.join(argv[-1], name), "wb"):
                     pass
 
@@ -162,14 +162,14 @@ class TestPrograms(unittest.TestCase):
     def test_with_and_without_xcode(self):
         with tempfile.TemporaryDirectory() as d:
             memory = sources.Memory(f"{d}/m.json")
-            everything = ["build.sh", "build_encoder.sh", "build_decoder.sh"]
+            everything = ["build_ipod.sh", "build_video_encoder.sh", "build_video_decoder.sh"]
             self.assertEqual(self.build(d, memory, True), [(n, None) for n in everything])
             self.assertEqual(self.build(d, memory, True), [])
             ran = self.build(d, memory, False)
             self.assertEqual([n for n, _ in ran], everything)
             self.assertTrue(all(e["N0IR_PORTABLE"] == "1" and e["N0IR_LD"] == sys.executable for _, e in ran))
             os.remove(f"{d}/H264H2.videodecoder")
-            self.assertEqual([n for n, _ in self.build(d, memory, False)], ["build_decoder.sh"])
+            self.assertEqual([n for n, _ in self.build(d, memory, False)], ["build_video_decoder.sh"])
 
     def test_the_linker_is_not_downloaded_without_asking(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"N0IR_HOME": d}), contextlib.redirect_stdout(None), \
@@ -215,7 +215,7 @@ class TestIntroduction(unittest.TestCase):
     def test_only_usbmuxd_gets_an_answer(self):
         with tempfile.TemporaryDirectory() as d:
             with open(f"{d}/t.c", "w", encoding="utf-8") as f:
-                f.write(HARNESS % os.path.join(ROOT, "tools/installer/installer.c"))
+                f.write(HARNESS % os.path.join(ROOT, "tools/ipod/installer/installer.c"))
             subprocess.run(["cc", "-w", f"{d}/t.c", "-o", f"{d}/t", "-framework", "CoreFoundation"], check=True)
             with subprocess.Popen([f"{d}/t"], stdout=subprocess.PIPE, text=True) as p:
                 try:

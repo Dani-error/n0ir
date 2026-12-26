@@ -11,7 +11,7 @@ Other projects that n0ir builds or installs. All folders except `ssh/` are git s
 | `ssh/` | OpenSSH 6.7p1 and OpenSSL 0.9.8zg for armv7, unchanged from `apt.saurik.com` |
 
 Playing video uses FFmpeg 6.1.6, which n0ir downloads from <https://ffmpeg.org/releases/ffmpeg-6.1.6.tar.xz>. The build scripts of both
-are in `tools/media/`.
+are in `tools/ipod/media/`.
 
 To get the submodules after a plain `git clone`:
 

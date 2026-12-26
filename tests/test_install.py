@@ -413,7 +413,7 @@ class TestUnpackingCode(Trees):
         with open(path, "wb") as f:
             f.write(b"z" * 700001)
         what, _ = flash.items(os.path.join(self.dir, "stock"), os.path.join(self.dir, "new"))
-        code = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools/installer/installer.c")
+        code = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools/ipod/installer/installer.c")
         src, prog, out = (os.path.join(self.dir, n) for n in ("t.c", "t", "out"))
         with open(src, "w", encoding="utf-8") as f:
             f.write(HARNESS % code)
@@ -472,7 +472,7 @@ class TestChoices(unittest.TestCase):
 
 class TestLooks(unittest.TestCase):
     def test_terminal_and_ipod_share_the_logo(self):
-        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools/installer/screen.h")
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools/ipod/installer/screen.h")
         with open(path, encoding="utf-8") as f:
             body = re.search(r"LOGO\[[^=]*=\s*\{(.*?)\};", f.read(), re.S).group(1)
         self.assertEqual(re.findall(r'"([^"]*)"', body), console.LOGO)
