@@ -223,7 +223,7 @@ With SSH, `n0ir --device iPhone6,1 ssh` can look into a start that does not reac
 |---|---|
 | Capabilities | `N51AP.plist`, from iPhone5,1's list (N41AP) with the phone features |
 | USB | `stdMuxPTPEthValIDA`, as on iPod7,1 |
-| Touch | `N51.mtprops` from its iOS 10. To check: touch after the screen was locked |
+| Touch | `N51.mtprops` from its iOS 10. The lock commands of iOS 6 (report 0x70) leave the chip dead, so an edit in MultitouchSupport switches its power instead |
 | Sound | the iPhone5,2 (N42) entry becomes N51 |
 | Location, motion | the iPod5,1 (N78) entries become N51: Wi-Fi positioning, no GPS |
 | Wi-Fi | firmware `43342a0`, sent by `n0ir_wifiloader`: the older driver has the same methods, with 64-bit file sizes |
@@ -236,6 +236,10 @@ To check: whether the phone asks for an address after it first joins a network. 
 
 Order: starts to the home screen, USB, touch, sound, Wi-Fi. The storage driver allows writing only with the boot-arg
 `nand-enable-reformat` (**iPhone6,1 port**, with an iOS 12 ramdisk). n0ir's installer already sets it for iPod7,1.
+
+**2026-12-27, first install:** iOS 6 starts to the home screen with software drawing. Wi-Fi, vibration, the ringer switch, the volume
+buttons and automatic brightness work. Touch stopped at the first lock. BTServer crashes about every 12 seconds: the
+profile has no Bluetooth part yet.
 
 Done when the phone starts twice in a row and connects to Wi-Fi.
 
