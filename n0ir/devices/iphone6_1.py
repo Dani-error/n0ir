@@ -59,6 +59,8 @@ IPHONE6_1 = Profile(
         parts.Wifi("usr/share/firmware/wifi/43342a0"),
         # The maker of the module is V=m (Murata) in AppleBCMWLANCore's ModuleInfo; TDK and USI modules exist, too.
         parts.Bluetooth("dcd1fcb1ee141995ffe4c593b7fdce9a30b5ab01", b"Chardonnay Murata", "BCM43342A1_Chardonnay_Murata.hcd"),
+        # The driver names no file, so the loader sends the default one.
+        parts.Motion("usr/standalone/firmware/oscar/CoreMotionOscarFirmware.image"),
         parts.Gpu(),
         parts.CpuSpeed(),
     ))

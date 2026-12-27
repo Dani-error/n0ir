@@ -254,7 +254,13 @@ crashes. It found AirPods
 once; pairing and sound are open. Phones with a TDK or USI module need that maker's firmware; `ModuleInfo` of AppleBCMWLANCore says
 which it is (`V=m` is Murata).
 
-One at a time, each with its own test: camera and flash, motion, location, video, vibration, proximity sensor.
+**Motion, 2026-12-27.** The M7 starts with `CoreMotionOscarFirmware.image` out of its own iOS 10; the driver names no file, so `n0ir_oscar`
+sends the default one. To check: rotation.
+
+**Compass, 2026-12-27.** locationd, CoreLocation and CoreMotion hold one feature mask per board. The iPod5,1 entry (0xa3d2) has no compass:
+bit 5 is the compass, bit 6 the gyroscope, bit 3 the GPS. The three edits set bit 5 only, so nothing asks the modem. Confirmed: the Compass app.
+
+One at a time, each with its own test: camera and flash, location, video, vibration, proximity sensor.
 
 ### 7. Jailbreak
 
