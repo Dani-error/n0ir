@@ -30,11 +30,11 @@ build_gpu() {
     "$TOOLS/scripts/build_gl_redirector.sh" "$OUT"
 }
 
-# n0ir_h6isp.c holds the sensors of iPod7,1. It needs hardware division, so armv7s.
+# With the sensors in the model's camera.h. It needs hardware division, so armv7s.
 build_camera() {
     sed 's/armv7-ios/armv7s-ios/' "$LIBSYSTEM" > "$TMP/libSystem_armv7s.tbd"
     ios_clang -target armv7s-apple-ios6.0 -marm -O2 -fno-stack-protector -Wall -Wno-unused-function \
-        -c "$DEVICE/media/n0ir_h6isp.c" -o "$TMP/n0ir_h6isp.o"
+        -I"$MODEL" -c "$DEVICE/media/n0ir_h6isp.c" -o "$TMP/n0ir_h6isp.o"
     ios_ld -arch armv7s -platform_version ios 6.0 6.0 -dylib \
         -install_name /System/Library/MediaCapture/H6ISP.mediacapture \
         -exported_symbol _H6ISPCaptureDeviceCreate \

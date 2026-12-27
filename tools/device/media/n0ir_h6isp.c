@@ -1,5 +1,5 @@
 /*
- * n0ir: camera plug-in for iOS 6.1.4 on iPod7,1 (A8).
+ * n0ir: camera plug-in for iOS 6.1.4. The sensors are in tools/models/<model>/camera.h.
  * Changed 2026-12-25 from Skeuse's h6isp_mediacapture.c (iPhone8,4, A9): A8 firmware
  * (adc-athena), sensors IMX229 (rear) and IMX190 (front), their modes and calibration files.
  * Copyright (C) 2026  KiwiOnGit
@@ -21,6 +21,24 @@
 /* h6isp_mediacapture.c — Skeuse Camera Milestone 2 (32-bit armv7s)
  * Pure 32-bit armv7s MediaCapture plugin loaded in-process by iOS 6.1.4 */
 #include "n0ir_h6isp_system.h"
+
+typedef struct {
+    uint32_t cfg_idx;
+    int use_fes;
+    uint32_t fes_out_w, fes_out_h;
+    uint32_t fes_crop_x, fes_crop_y, fes_crop_w, fes_crop_h;
+    uint32_t sc_crop_x, sc_crop_y, sc_crop_w, sc_crop_h;
+} H6ISPPreset;
+
+static void preset_set(H6ISPPreset *p, uint32_t cfg, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
+    p->cfg_idx = cfg;
+    p->sc_crop_x = x;
+    p->sc_crop_y = y;
+    p->sc_crop_w = w;
+    p->sc_crop_h = h;
+}
+
+#include "camera.h" /* the model's sensors */
 
 /* -------------------------------------------------------------------------- */
 /* CoreFoundation Helper Utilities                                            */
@@ -435,7 +453,7 @@ static void recycle_free_slots_locked(H6Stream *st) {
     uint64_t async_ref[8];
     for (int i = 0; i < H6_NUM_SLOTS; i++) {
         H6BufferSlot *s = &st->slots[i];
-        CVPixelBufferRef chk_pb = st->out_w != 3264 && s->bgra_pb ? s->bgra_pb : s->pb;
+        CVPixelBufferRef chk_pb = st->out_w != CAMERA_PHOTO_WIDTH && s->bgra_pb ? s->bgra_pb : s->pb;
         if (!s->in_isp && s->pb && s->surf && chk_pb && p_CFGetRetainCount(chk_pb) == 1) {
             struct H6ISPSendBufferArgs arg;
             memset(&arg, 0, sizeof(arg));
@@ -577,7 +595,7 @@ static int isp_ensure_powered_locked(H6Device *dev) {
      * calling sel 6 while powering on returns 0xe00002eb (kIOReturnAborted)! */
     if (kr != 0) {
         char fw_path[256];
-        snprintf(fw_path, sizeof(fw_path), "%s/adc-athena.bin", H6_ASSET_DIR);
+        snprintf(fw_path, sizeof(fw_path), "%s/" CAMERA_FIRMWARE, H6_ASSET_DIR);
         size_t fw_len = 0;
         uint8_t *fw_buf = load_file_blob(fw_path, &fw_len);
         if (!fw_buf) {
@@ -613,19 +631,6 @@ static int isp_ensure_powered_locked(H6Device *dev) {
     h6log("[h6isp] sel 4 (IsPowered after boot): kr=0x%08x powered=%llu\n", (uint32_t)kr, (unsigned long long)s_out[0]);
     dev->isp_powered = 1;
     return 0;
-}
-
-/* Calibration files, by the module maker (mod_id >> 4); any other maker uses the first one,
- * as Apple's H6ISPSetfileSelector does. The sizes are the ones it passes on. */
-static const char *pick_setfile(uint32_t ch, uint16_t mod_id, uint32_t sf_variant, size_t *out_exact_len) {
-    uint8_t vendor = (uint8_t)(mod_id >> 4);
-    (void)sf_variant;
-    if (ch == 0) {
-        *out_exact_len = 0xa2a0;
-        return vendor == 2 ? "IMX229_setfile_8522_01XX.bin" : "IMX229_setfile_8521_01XX.bin";
-    }
-    *out_exact_len = 0xa710;
-    return vendor == 2 ? "IMX190_setfile_1422_01XX.bin" : "IMX190_setfile_1421_01XX.bin";
 }
 
 /* Caller must hold dev->isp_lock */
@@ -687,43 +692,6 @@ static int isp_ensure_setfile_locked(H6Stream *st) {
     return 0;
 }
 
-typedef struct {
-    uint32_t cfg_idx;
-    int use_fes;
-    uint32_t fes_out_w, fes_out_h;
-    uint32_t fes_crop_x, fes_crop_y, fes_crop_w, fes_crop_h;
-    uint32_t sc_crop_x, sc_crop_y, sc_crop_w, sc_crop_h;
-} H6ISPPreset;
-
-static void preset_set(H6ISPPreset *p, uint32_t cfg, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
-    p->cfg_idx = cfg;
-    p->sc_crop_x = x;
-    p->sc_crop_y = y;
-    p->sc_crop_w = w;
-    p->sc_crop_h = h;
-}
-
-/* Modes and crops from h6ispOutputPreset_IMX229 / _IMX190 in iOS 10.2.1's own plug-in. */
-static void choose_isp_preset(uint32_t ch, uint32_t out_w, uint32_t out_h, H6ISPPreset *p) {
-    int wide = out_w * 100 > out_h * 155; /* about 16:9 */
-    memset(p, 0, sizeof(*p));
-    if (ch == 0) {
-        if (wide) {
-            preset_set(p, 1, 4, 4, 3264, 1836);
-        } else if (out_w > 1632) {
-            preset_set(p, 0, 4, 4, 3264, 2448); /* full sensor */
-        } else {
-            preset_set(p, 3, 4, 4, 1632, 1224); /* binned 2x2 */
-        }
-    } else {
-        if (wide) {
-            preset_set(p, 1, 0, 96, 1376, 776);
-        } else {
-            preset_set(p, 1, 48, 4, 1280, 960);
-        }
-    }
-}
-
 /* -------------------------------------------------------------------------- */
 /* Frame Delivery & Buffer Recycling Callback (runs on ISP RunLoop Thread)    */
 /* -------------------------------------------------------------------------- */
@@ -732,7 +700,7 @@ static CFMutableDictionaryRef build_frame_metadata(H6Stream *st) {
     if (!m) {
         return NULL;
     }
-    int32_t reported_sid = (st->channel == 0) ? 0x0149 : 0x9760;
+    int32_t reported_sid = (st->channel == 0) ? CAMERA_REAR_ID : CAMERA_FRONT_ID;
     if (p_kFigCaptureStreamMetadata_SensorID) {
         dict_set_i32(m, *p_kFigCaptureStreamMetadata_SensorID, reported_sid);
     }
@@ -775,10 +743,10 @@ static CFMutableDictionaryRef build_frame_metadata(H6Stream *st) {
         dict_set_i32(m, *p_kFigCaptureStreamMetadata_ISOSpeedRating, 100);
     }
     if (p_kFigCaptureStreamMetadata_Fnumber) {
-        dict_set_f64(m, *p_kFigCaptureStreamMetadata_Fnumber, (st->channel == 0) ? 2.2 : 2.4);
+        dict_set_f64(m, *p_kFigCaptureStreamMetadata_Fnumber, (st->channel == 0) ? CAMERA_REAR_FNUMBER : CAMERA_FRONT_FNUMBER);
     }
     if (p_kFigCaptureStreamMetadata_FocalLength) {
-        dict_set_f64(m, *p_kFigCaptureStreamMetadata_FocalLength, (st->channel == 0) ? 4.15 : 2.15);
+        dict_set_f64(m, *p_kFigCaptureStreamMetadata_FocalLength, (st->channel == 0) ? CAMERA_REAR_FOCAL : CAMERA_FRONT_FOCAL);
     }
     return m;
 }
@@ -949,11 +917,6 @@ static void convert_nv12_to_bgra(IOSurfaceRef src_nv12, IOSurfaceRef dst_bgra, u
     p_IOSurfaceUnlock(src_nv12, 1, NULL);
 }
 
-/* iPod7,1: the front sensor is mounted the other way round from the rear one. */
-static int camera_needs_rotate180(uint32_t channel) {
-    return channel == 1;
-}
-
 static int start_sweep(H6Stream *st) {
     struct {
         uint32_t reserved, opcode, channel;
@@ -974,11 +937,11 @@ static int start_sweep(H6Stream *st) {
  * screens, with separate entry and recovery thresholds for stability. */
 static unsigned rear_bias(const uint8_t *y, size_t stride, unsigned current) {
     unsigned clipped = 0, bright = 0, samples = 0;
-    if (!y || stride < 3264) {
+    if (!y || stride < CAMERA_PHOTO_WIDTH) {
         return current;
     }
-    for (unsigned r = 12; r < 2448; r += 25) {
-        for (unsigned x = 12; x < 3264; x += 25) {
+    for (unsigned r = 12; r < CAMERA_PHOTO_HEIGHT; r += 25) {
+        for (unsigned x = 12; x < CAMERA_PHOTO_WIDTH; x += 25) {
             unsigned v = y[r * stride + x];
             clipped += v >= 251;
             bright += v >= 226;
@@ -1078,7 +1041,7 @@ static void on_frame_done(void *refcon, kern_return_t result, void **args, uint3
             }
         }
         H6BufferSlot *preview = slot;
-        if (st->out_w == 3264) {
+        if (st->out_w == CAMERA_PHOTO_WIDTH) {
             if (st->rear_target && st->ae_enabled && !st->ae_locked && !st->still_pending &&
                 st->frame_count % 10 == 0 && slot->surf && !p_IOSurfaceLock(slot->surf, 1, NULL)) {
                 unsigned next = rear_bias(nv12_base(slot->surf, st->out_w, st->out_h, 0),
@@ -1158,16 +1121,16 @@ static void on_frame_done(void *refcon, kern_return_t result, void **args, uint3
             CMSampleBufferRef still_sbuf = NULL;
             CVPixelBufferRef photo_pb = NULL;
             CMVideoFormatDescriptionRef photo_desc = NULL;
-            if (st->out_w == 3264) {
+            if (st->out_w == CAMERA_PHOTO_WIDTH) {
                 CFMutableDictionaryRef attrs = dict_create();
                 CFMutableDictionaryRef props = dict_create();
                 p_CFDictionarySetValue(attrs, *p_kCVPixelBufferIOSurfacePropertiesKey, props);
-                OSStatus alloc = p_CVPixelBufferCreate(NULL, 3264, 2448, 0x42475241, attrs, &photo_pb);
+                OSStatus alloc = p_CVPixelBufferCreate(NULL, CAMERA_PHOTO_WIDTH, CAMERA_PHOTO_HEIGHT, 0x42475241, attrs, &photo_pb);
                 p_CFRelease(props);
                 p_CFRelease(attrs);
                 IOSurfaceRef target = photo_pb ? p_CVPixelBufferGetIOSurface(photo_pb) : NULL;
                 if (target) {
-                    convert_nv12_to_bgra(slot->surf, target, 3264, 2448, 3264, 2448, camera_needs_rotate180(0));
+                    convert_nv12_to_bgra(slot->surf, target, CAMERA_PHOTO_WIDTH, CAMERA_PHOTO_HEIGHT, CAMERA_PHOTO_WIDTH, CAMERA_PHOTO_HEIGHT, camera_needs_rotate180(0));
                     alloc = p_CMVideoFormatDescriptionCreateForImageBuffer(NULL, photo_pb, &photo_desc);
                 }
                 h6log("[h6isp] 3264x2448 still ready=%d err=%d\n", photo_desc != NULL, (int)alloc);
@@ -1264,8 +1227,8 @@ static OSStatus h6_stream_start(FigCaptureStreamRef streamRef) {
     bool photo = st->channel == 0 && out_w == 640 && out_h == 480;
     int slots = photo ? 4 : H6_NUM_SLOTS;
     if (photo) {
-        out_w = 3264;
-        out_h = 2448;
+        out_w = CAMERA_PHOTO_WIDTH;
+        out_h = CAMERA_PHOTO_HEIGHT;
     }
     st->out_w = out_w;
     st->out_h = out_h;
@@ -1559,7 +1522,7 @@ static OSStatus h6_stream_start(FigCaptureStreamRef streamRef) {
             } c200 = {0, 0x0200, 0, st->channel};
 
             isp_send_cmd(dev->conn, &c200, sizeof(c200), "EnableAE");
-            if (st->channel == 0 && out_w == 3264 && out_h == 2448) {
+            if (st->channel == 0 && out_w == CAMERA_PHOTO_WIDTH && out_h == CAMERA_PHOTO_HEIGHT) {
                 /* Rear full-resolution path. Neutral is 256, target ~-0.7 EV. */
                 uint32_t bias[5] = {0, 0x0204, 0, 158, 0};
                 if (!isp_send_cmd(dev->conn, bias, sizeof(bias), "RearExposureBias")) {
@@ -1793,7 +1756,7 @@ static OSStatus h6_stream_copy_property(CMBaseObjectRef obj, CFStringRef key, CF
     if (key_eq(key, p_kFigCaptureStreamProperty_ModuleInfo)) {
         /* Report N41 sensor IDs so stock MediaToolbox.framework/N41/CameraSetup.plist matches */
         CFMutableDictionaryRef d = dict_create();
-        int32_t sid = (st->channel == 0) ? 0x0149 : 0x9760;
+        int32_t sid = (st->channel == 0) ? CAMERA_REAR_ID : CAMERA_FRONT_ID;
         if (p_kFigCapturePropertyValue_SensorID) {
             dict_set_i32(d, *p_kFigCapturePropertyValue_SensorID, sid);
         }
@@ -2226,19 +2189,6 @@ static const CMBaseVTable kH6StreamVTable = {0, /* version */
                                              &kH6StreamBaseClass, &kH6StreamDerivedVTable};
 
 static int init_stream_formats(H6Stream *st, uint32_t channel) {
-    typedef struct {
-        uint32_t w, h, pf;
-        int32_t min_fps, max_fps;
-    } FmtSpec;
-
-    static const FmtSpec kBackFormats[5] = {
-        {640, 480, PIXFMT_420V, 1, 30},   {960, 540, PIXFMT_420V, 1, 30},    {1280, 720, PIXFMT_420V, 1, 30},
-        {1920, 1080, PIXFMT_420V, 1, 30}, {3264, 2448, PIXFMT_420F, 15, 20}, /* AVCaptureSessionPresetPhoto */
-    };
-    static const FmtSpec kFrontFormats[5] = {
-        {640, 480, PIXFMT_420V, 1, 30},  {352, 288, PIXFMT_420V, 1, 30},   {960, 540, PIXFMT_420V, 1, 30},
-        {1280, 720, PIXFMT_420V, 1, 30}, {1280, 960, PIXFMT_420F, 15, 30}, /* AVCaptureSessionPresetPhoto */
-    };
     const FmtSpec *specs = (channel == 0) ? kBackFormats : kFrontFormats;
     st->num_formats = 5;
 
