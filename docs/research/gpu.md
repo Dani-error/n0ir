@@ -1,6 +1,6 @@
 # GPU
 
-iOS 6 has no driver for the A8's GPU (PowerVR GX6450), only the iPhone 5's. n0ir takes the 32-bit OpenGL ES libraries out of iOS
+iOS 6 has no driver for the A8's GPU (PowerVR GX6450), only iPhone5,1's. n0ir takes the 32-bit OpenGL ES libraries out of iOS
 10.2.1's shared cache and loads them into iOS 6's backboardd, which draws the whole interface. A full-screen frame takes about 3 ms.
 Drawing in software works too, at 12 to 20 fps in heavy scenes.
 

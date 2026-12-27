@@ -1,20 +1,21 @@
 # tools
 
-Code that `n0ir prepare` builds on your computer, on macOS and Linux. `n0ir tools` builds only the part for the iPod
-([more](../docs/development.md#programs-for-the-ipod)).
+Code that `n0ir prepare` builds on your computer, on macOS and Linux. `n0ir tools` builds only the part for the device
+([more](../docs/development.md#programs-for-the-device)).
 
 | Folder | |
 |---|---|
-| `ipod/` | the programs that run on the iPod, in C |
+| `device/` | the programs that run on the device, in C; the same source for every model |
+| `models/` | one folder per model: its values, and which programs it needs |
 | `scripts/` | the shell scripts that build everything; `lib/` is what they share |
 | `python/` | changes iOS 10's GPU libraries for iOS 6 (`gpu/`, [notes](../docs/research/gpu.md)), and two small helpers |
 | `sdk/` | our own headers, for building without Xcode |
 
-## ipod
+## device
 
 | Folder | |
 |---|---|
-| `system/` | services iOS 6 needs on this iPod |
+| `system/` | services iOS 6 needs on this device |
 | `gpu/` | what iOS 10's OpenGL ES misses on iOS 6, and its shader compiler |
 | `media/` | camera, video encoder and decoder plug-ins |
 | `tweaks/` | loads and converts tweaks; only with the jailbreak |
@@ -24,18 +25,39 @@ Code that `n0ir prepare` builds on your computer, on macOS and Linux. `n0ir tool
 
 `common.h` has what the small programs share. To format C code: `clang-format -i <file>`, with the settings in `.clang-format`.
 
+## models
+
+One folder per product type, such as `models/iPod7,1/`. The programs in `device/` hold no `#ifdef` for a model: what
+differs is a value in `model.h`, or in `camera.h` for the camera.
+
+| `model.h` | |
+|---|---|
+| `CPU_SPEED_CONTROLLER` | class of the CPU speed driver in this chip's iOS 10 kernel |
+| `WIFI_FILE_SIZE`, `WIFI_REQUEST_SIZE` | how the Wi-Fi driver wants file sizes, and the bytes of the whole request |
+
+`programs` lists what to build with it, one name per line: `cpu_speed`, `wifi`, `gpu`, `camera`. Each is a function in
+`scripts/build_model.sh`. `camera` also needs a
+`camera.h` with the sensors. `gpu` was written for the A8 and has not been tried with another chip.
+
+To add a model:
+
+1. Copy a folder in `models/`, change the values, and list only `cpu_speed` and `wifi` at first.
+2. Add its profile to `n0ir/devices/`, with the matching parts. `tests/test_portable.py` checks that both agree.
+3. `n0ir --device <model> tools` builds its programs, into `work/<model>/ios6_programs/`.
+
 ## scripts
 
 | | |
 |---|---|
-| `build_ipod.sh` | everything in `ipod/` except the video plug-ins; it runs the next three |
-| `build_gpu_compat.sh`, `build_gl_redirector.sh`, `build_installer.sh` | two GPU libraries and the shader compiler, and the installer |
+| `build_device.sh` | what is the same for every model; it runs `build_installer.sh` |
+| `build_model.sh` | what `models/<model>/programs` lists; for `gpu` it runs `build_gpu_compat.sh` and `build_gl_redirector.sh` |
 | `build_video_encoder.sh`, `build_video_decoder.sh` | the video plug-ins, with x264 and FFmpeg |
 | `build_host.sh` | gaster, img4, iBoot64Patcher and the tweak converter, for the computer |
 | `build_linker.sh` | Apple's linker, for computers without Xcode |
 | `lib/toolchain.sh` | compiler, linker and signing: `xcode.sh` or `portable.sh` |
+| `lib/programs.sh` | how one 32-bit program or library is built |
 
-## ipod/system
+## device/system
 
 | | |
 |---|---|
@@ -47,7 +69,7 @@ Code that `n0ir prepare` builds on your computer, on macOS and Linux. `n0ir tool
 | `n0ir_passcode`, `n0ir_passcoded` | the passcode lock |
 | `passcode_stub.s` | calls `n0ir_passcode` from the shared cache; `python/passcode_stub.py` prints the edits |
 
-## ipod/debug
+## device/debug
 
 | | |
 |---|---|

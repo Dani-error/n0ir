@@ -1,11 +1,11 @@
 # Kernel
 
-The host is iOS 10.2.1 (14D27, `xnu-3789.42.2`) for the iPod7,1. It has every driver for this iPod and still runs 32-bit programs.
-Skeuse uses the same build on the iPhone SE (A9), so most of its patches carry over: the XNU core is the same code, shifted by a
-constant 0xd180. The iPod's kernel extensions sit elsewhere (IOHIDFamily +0x8c000, IOMobileFramebuffer +0x424000, IOSurface
+The host is iOS 10.2.1 (14D27, `xnu-3789.42.2`) for iPod7,1. It has every driver for it and still runs 32-bit programs.
+Skeuse uses the same build on iPhone8,4 (A9), so most of its patches carry over: the XNU core is the same code, shifted by a
+constant 0xd180. iPod7,1's kernel extensions sit elsewhere (IOHIDFamily +0x8c000, IOMobileFramebuffer +0x424000, IOSurface
 +0x1f9000), and a few differ.
 
-Addresses below are for the iPod's 14D27 kernel. The code never uses them: `n0ir/kernel/patches.py` finds each place by its
+Addresses below are for iPod7,1's 14D27 kernel. The code never uses them: `n0ir/kernel/patches.py` finds each place by its
 instructions and checks every word it replaces. `n0ir kernel <file>` lists what it finds in a decompressed kernel.
 
 ## Patches
@@ -45,6 +45,7 @@ Drivers:
 | `hid_user_access`, `hid_event_format` | iOS 6 may open the buttons and sensors, and gets events in its own layout, without the flag that silences the lock sound |
 | `iomfb_compat`, `iomfb_scanout` | display requests in iOS 6's sizes |
 | `iosurface_smethods`, `iosurface_sendright`, `iosurface_planes`, `iosurface_scaler` | the same for picture buffers |
+| `battery_boot_voltage` | the battery is measured at boot, see [below](#battery-level) |
 | `apple80211_ios6` | the same for Wi-Fi (17 edits and 138 words of added code) |
 
 Added code goes into the zero padding at the end of `__TEXT_EXEC`, about 0x3a00 bytes.
@@ -83,7 +84,7 @@ A function in AppleOscar, 0xfffffff006a7cbfc, starts with the same ten words. Th
 Selectors 10 and 11 wrap and unwrap keys. They fail in the kernel, so the keychain cannot store anything unless `n0ir_keywrap` answers
 them in securityd. It uses AES-256 key wrap (RFC 3394) under a random key file. Skeuse uses one fixed key for everyone; n0ir does not.
 
-`IOAESAccelerator` from a program: key 0x3e9 works; 0x3e8, 0x7d0 and 0x835 are refused; 0x7d1 is unsupported; **0x7d2 hangs the iPod**.
+`IOAESAccelerator` from a program: key 0x3e9 works; 0x3e8, 0x7d0 and 0x835 are refused; 0x7d1 is unsupported; **0x7d2 hangs iPod7,1**.
 
 ## Display and picture buffers
 
@@ -93,11 +94,25 @@ them in securityd. It uses AES-256 key wrap (RFC 3394) under a random key file. 
   animation for closing an app is skipped.
 - A plane takes 0x1c bytes in iOS 10's list and 0x28 in iOS 6's. `iosurface_planes` converts them for camera and video.
 - **Leave `iomfb_pa` alone.** The first half of Skeuse's p26 forces this flag (`AppleH7DisplayPipe`, `this+0x9114`). The display then
-  reads from the buffer's physical address. On the iPod, buffers are not contiguous, and everything that moves turns to coloured noise.
+  reads from the buffer's physical address. On iPod7,1, buffers are not contiguous, and everything that moves turns to coloured noise.
+
+## Battery level
+
+iPod7,1 has no gas gauge. `AppleARMPMUCharger` reads the voltage and looks the level up in a table, where 3 mV are 1% around the middle.
+A worn battery gives way much more than that: one busy moment took 56 mV and 6%, and plugging in added 128 mV and 10%. So the level
+jumps with the load and the charger.
+
+The driver took its first level from iBoot's `boot-voltage`. After a DFU start that was 65535, which counted as 100%, and iPod7,1
+started at 99% instead of about 60%. `battery_boot_voltage` makes the driver measure instead.
+
+Sending the level through the driver's own limiter (1% a minute), which it skips without a gauge, was tried and removed: the level
+stayed at 18% for minutes on the charger while the driver measured 63%.
+
+The level is still a guess from the voltage. A worn battery can switch iPod7,1 off above 0%, because that depends on the voltage itself.
 
 ## Boot arguments
 
-`debug=0x2014e` makes a kernel panic wait for a debugger: black screen, still visible on USB, no SSH. Without it, the iPod restarts into
+`debug=0x2014e` makes a kernel panic wait for a debugger: black screen, still visible on USB, no SSH. Without it, iPod7,1 restarts into
 recovery mode. `-v` and iOS 6 draw to the same screen, so the console covers the interface.
 
 ## Not in the kernel, or not needed
@@ -107,4 +122,4 @@ recovery mode. `-v` and iOS 6 draw to the same screen, so the console covers the
 - launchd's `WatchPaths` never fires.
 - Code cannot be mapped from `/private/var` (`file-map-executable` is denied by platform policy).
 - HFS trims all free space at each mount. Skipping that made no difference to the start.
-- The patches of ipodtouch6-ios13 add this iPod's drivers to a kernel that lacks them. 10.2.1 has them all.
+- The patches of ipodtouch6-ios13 add iPod7,1's drivers to a kernel that lacks them. 10.2.1 has them all.

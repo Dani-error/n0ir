@@ -63,7 +63,7 @@ A package's `preinst` runs before the conversion, so one with an arm64 part is s
 - `n0ir/data/dpkg_guard.sh` stands in front of dpkg. It refuses to install or remove `cydia` and `mobilesubstrate`, and runs the conversion
   between unpacking and setup.
 - `uname -p` says "unknown" on the A8, and Cydia then registers no iOS version. A script answers "arm".
-- Cydia asks for a reboot when `/etc/notify.conf` changes. On a tethered iPod that ends in recovery mode, so the path is edited to one that does
+- Cydia asks for a reboot when `/etc/notify.conf` changes. On a tethered device that ends in recovery mode, so the path is edited to one that does
   not exist. A package that asks for a reboot itself still gets it.
 - `/.cydia_no_stash` is Cydia's own switch against moving folders.
 
@@ -78,5 +78,5 @@ RocketBootstrap, AppList, libhide, SBUtils, WeeLoader, IconSupport, libstatusbar
 TLS Fix, AppStoreFix, MapsX and WeatherX load together. Confirmed by using them: Activator, Action Menu, WinterBoard, IconBundles, AppStoreFix,
 MapsX and WeatherX.
 
-Not tested: adding the jailbreak through DFU mode on a real iPod, and packages that bring their own launch daemons with `--no-tweaks` (the
+Not tested: adding the jailbreak through DFU mode on a real device, and packages that bring their own launch daemons with `--no-tweaks` (the
 option does not stop those).
