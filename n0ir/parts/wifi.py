@@ -1,4 +1,4 @@
-# n0ir - iOS 6 on the iPod touch 6G.
+# n0ir - iOS 6 on 64-bit iOS devices.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 from __future__ import annotations
@@ -30,7 +30,7 @@ class Wifi(Part):
             raise N0irError(f"{folder} holds no Wi-Fi firmware (.trx)")
         done = [b.program(WIFI_LOADER)]
         done += [b.write(f"{self.firmware}/{n}", b.firmware(f"{self.firmware}/{n}")) for n in names]
-        # iOS 6's own loader only speaks the iPhone 5's driver protocol.
+        # iOS 6's own loader only speaks iPhone5,1's driver protocol.
         job = plistlib.loads(b.stock(WIFI_JOB))
         job["ProgramArguments"] = ["/" + WIFI_LOADER]
         # From Skeuse: this plug-in keeps en0 from becoming the primary network, so nothing

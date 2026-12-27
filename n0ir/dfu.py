@@ -1,4 +1,4 @@
-# n0ir - iOS 6 on the iPod touch 6G.
+# n0ir - iOS 6 on 64-bit iOS devices.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Guiding the user into DFU mode, watching USB the whole time."""
@@ -15,7 +15,7 @@ _DFU = (Mode.DFU, Mode.PWNED_DFU)
 
 def guide(timeout: float = 600) -> Device:
     """Explain the buttons and wait for DFU, however many tries it takes."""
-    console.step("Put the iPod in DFU mode")
+    console.step("Put the device in DFU mode")
     b, r = console.BOLD, console.RESET
     console.info("Plug it into this computer with a USB-A cable. A USB-C hub or adapter is fine.")
     console.info(f"  1. Hold {b}Home and Power{r} together. Keep holding when the screen goes black.")
@@ -34,7 +34,7 @@ def guide(timeout: float = 600) -> Device:
         elif dev.mode is not Mode.RECOVERY:
             told = False
         time.sleep(0.5)
-    raise DeviceError("the iPod did not enter DFU mode; unplug and replug the cable and try again")
+    raise DeviceError("the device did not enter DFU mode; unplug and replug the cable and try again")
 
 
 def require_dfu() -> Device:

@@ -1,12 +1,12 @@
-# n0ir - iOS 6 on the iPod touch 6G.
+# n0ir - iOS 6 on 64-bit iOS devices.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 """The optional jailbreak: Cydia, Cydia Substrate and the tools they need, as one tar for /.
 
 The packages are Saurik's originals. They are unpacked here and entered into dpkg's database as installed, so none
-of their setup programs runs on the iPod. Those would move folders to the data partition, where this kernel runs no
+of their setup programs runs on the device. Those would move folders to the data partition, where this kernel runs no
 library, and put Substrate into launchd, where a mistake is a kernel panic. What they would do that is needed is
-done here. Everything loadable goes through tools/ipod/tweaks/n0ir_tweakfix.c, which also runs on the iPod for later packages.
+done here. Everything loadable goes through tools/device/tweaks/n0ir_tweakfix.c, which also runs on the device for later packages.
 """
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ APPS_LIBRARY = "usr/lib/libgmalloc.dylib"
 # Services get it from launchd, which reads this file when it starts. The library itself leaves those alone that no tweak
 # asks for. Example: WinterBoard has to be in lsd, which draws the icons.
 LAUNCHD_CONF = "private/etc/launchd.conf"
-# The second line keeps launchd's socket: see --keep-socket in tools/ipod/tweaks/n0ir_tweakfix.c.
+# The second line keeps launchd's socket: see --keep-socket in tools/device/tweaks/n0ir_tweakfix.c.
 LAUNCHD_CONF_TEXT = (f"setenv DYLD_INSERT_LIBRARIES /{APPS_LIBRARY}\n"
                      f"bsexec .. /{ios6.TWEAKFIX_TOOL} --keep-socket\n").encode()
 APPS_SWITCH = "BKGuardMallocAlways"
@@ -269,7 +269,7 @@ def _settings(live: ios6.Live, on: bool) -> None:
 
 def without_reboot(cydia: bytes) -> bytes:
     """Cydia offers "Reboot Device" instead of a respring when a package changed /etc/notify.conf (WinterBoard does).
-    This iPod does not come back from a reboot without the computer. Cydia skips the check when there is no such file."""
+    This device does not come back from a reboot without the computer. Cydia skips the check when there is no such file."""
     if NOTIFY[0] not in cydia:
         raise N0irError("Cydia is not the version n0ir knows")
     return cydia.replace(*NOTIFY)
@@ -339,7 +339,7 @@ def _restart_ui(live: ios6.Live) -> None:
 
 
 def install(live: ios6.Live, tree: Tree) -> None:
-    """Add it to a running iOS 6. What it replaces is kept on the iPod for `remove`."""
+    """Add it to a running iOS 6. What it replaces is kept on the device for `remove`."""
     if live.run(f"[ -e {STATE}/new ] && echo yes || true").strip():
         raise N0irError("the jailbreak is installed already")
     names = {rel: ti.isdir() for rel, (ti, _) in tree.files.items()}

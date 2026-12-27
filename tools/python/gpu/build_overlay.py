@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-# n0ir - iOS 6 on iPod touch 6G. SPDX-License-Identifier: GPL-2.0-or-later
+# n0ir - iOS 6 on 64-bit iOS devices. SPDX-License-Identifier: GPL-2.0-or-later
 # Assisted-by: Claude Code
-"""Everything GPU drawing needs on the iPod, as one tree for `n0ir prepare`.
+"""Everything GPU drawing needs on the device, as one tree for `n0ir prepare`.
 
 usage: build_overlay.py <mounted iOS 10.2.1 (14D27) iPod7,1 root filesystem> <helpers dir> <new output directory>
 
-The helpers directory is the output of tools/scripts/build_ipod.sh. The output holds Apple files: keep it under work/,
+The helpers directory is the output of tools/scripts/build_model.sh. The output holds Apple files: keep it under work/,
 never commit it.
 """
 import os
@@ -68,7 +68,7 @@ def main():
             put(f"{root}/{CORE}/{name}", out, f"{ARM64}/{CORE}/{name}", 0o755 if name == "AGXCompilerCore" else 0o644)
     put(f"{helpers}/n0ir_chroot", out, "usr/libexec/n0ir_chroot")
     plist = "com.n0ir.agxcompilerd.plist"
-    put(os.path.join(TOOLS, "ipod/gpu", plist), out, f"System/Library/LaunchDaemons/{plist}", 0o644)
+    put(os.path.join(TOOLS, "device/gpu", plist), out, f"System/Library/LaunchDaemons/{plist}", 0o644)
     print(f"GPU overlay in {out}")
 
 

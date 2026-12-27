@@ -15,7 +15,7 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #
-# Adapted for n0ir (iPod touch 6G, iPod7,1 / A8 T7000) from the A9 original:
+# Adapted for n0ir (iPod7,1 / A8 T7000) from the A9 original:
 # retargeted to the iOS 10.2.1 (14D27) armv7s GPU stack, rebinds to
 # /usr/lib/libn0irGPUCompat.dylib.
 # Assisted-by: Claude Code

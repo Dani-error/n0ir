@@ -1,7 +1,7 @@
-# n0ir - iOS 6 on the iPod touch 6G.
+# n0ir - iOS 6 on 64-bit iOS devices.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""tools/ipod/tweaks/n0ir_tweakfix.c, built for this computer and run on small hand-made libraries."""
+"""tools/device/tweaks/n0ir_tweakfix.c, built for this computer and run on small hand-made libraries."""
 import hashlib
 import os
 import re
@@ -66,7 +66,7 @@ class TestTweakfix(unittest.TestCase):
         cls.exe = os.path.join(cls.tools, "tweakfix")
         linux = [] if sys.platform == "darwin" else ["-DN0IR_OPENSSL"]
         subprocess.run(["cc", *linux, "-Wno-deprecated-declarations", "-fsanitize=address,undefined", "-fno-sanitize-recover",
-                        os.path.join(HERE, "../tools/ipod/tweaks/n0ir_tweakfix.c"), "-o", cls.exe, *(["-lcrypto"] if linux else [])], check=True, capture_output=True)
+                        os.path.join(HERE, "../tools/device/tweaks/n0ir_tweakfix.c"), "-o", cls.exe, *(["-lcrypto"] if linux else [])], check=True, capture_output=True)
 
     def setUp(self):
         self.dir = tempfile.mkdtemp()
@@ -161,7 +161,7 @@ class TestTweakfix(unittest.TestCase):
         r = subprocess.run([self.exe, self.dir], capture_output=True, text=True)
         self.assertEqual((r.returncode, r.stderr), (1, ""), "some are broken, none may stop it")
 
-    @unittest.skipUnless(sys.platform == "darwin", "only the iPod watches its folders")
+    @unittest.skipUnless(sys.platform == "darwin", "only the device watches its folders")
     def test_watching_converts_what_arrives_later(self):
         folder = os.path.join(self.dir, "Library/MobileSubstrate/DynamicLibraries")       # does not exist yet
         p = subprocess.Popen([self.exe, "--watch", folder], stdout=subprocess.PIPE)
@@ -188,7 +188,7 @@ class TestTweakfix(unittest.TestCase):
 
     def test_substrate_hooks_in_memory(self):
         """It wrote and loaded a library for every hook, which held up the disk for 10 to 15 s of every start."""
-        with open(os.path.join(HERE, "../tools/ipod/tweaks/n0ir_tweakfix.c")) as f:
+        with open(os.path.join(HERE, "../tools/device/tweaks/n0ir_tweakfix.c")) as f:
             source = f.read()
         was, now = (bytes(int(x, 16) for x in re.findall(r"0x(..)", re.search(name + r"\[\] = \{(.*?)\}", source, re.S)[1]))
                     for name in ("by_file", "by_memory"))

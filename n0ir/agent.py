@@ -1,7 +1,7 @@
-# n0ir - iOS 6 on the iPod touch 6G.
+# n0ir - iOS 6 on 64-bit iOS devices.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Talking to the installer that runs on the iPod (tools/ipod/installer/installer.c)."""
+"""Talking to the installer that runs on the device (tools/device/installer/installer.c)."""
 from __future__ import annotations
 
 import socket
@@ -21,7 +21,7 @@ SPOKEN = "1"
 class Hello:
     model: str
     board: str
-    body: str           # colours of the iPod, RRGGBB
+    body: str           # colours of the device, RRGGBB
     glass: str
     display: str
 
@@ -37,16 +37,16 @@ class Installer:
         try:
             data = self.sock.recv(1 << 16)
         except OSError as exc:
-            raise DeviceError(f"lost the connection to the iPod: {exc}") from exc
+            raise DeviceError(f"lost the connection to the device: {exc}") from exc
         if not data:
-            raise DeviceError("the iPod closed the connection")
+            raise DeviceError("the device closed the connection")
         return data
 
     def _send(self, data: bytes) -> None:
         try:
             self.sock.sendall(data)
         except OSError as exc:
-            raise DeviceError(f"lost the connection to the iPod: {exc}") from exc
+            raise DeviceError(f"lost the connection to the device: {exc}") from exc
 
     def _answer(self) -> str:
         while b"\n" not in self._buf:
@@ -54,7 +54,7 @@ class Installer:
         line, self._buf = self._buf.split(b"\n", 1)
         word, _, rest = line.decode("utf-8", "replace").partition(" ")
         if word != "ok":
-            raise N0irError(f"the iPod refused: {rest or line!r}")
+            raise N0irError(f"the device refused: {rest or line!r}")
         return rest
 
     def _bytes(self, n: int) -> bytes:
@@ -78,7 +78,7 @@ class Installer:
     def hello(self) -> Hello:
         version, *rest = self.ask("hello").split("\t")
         if version != SPOKEN or len(rest) != 5:
-            raise N0irError("the iPod runs another version of the installer; run `n0ir prepare` and try again")
+            raise N0irError("the device runs another version of the installer; run `n0ir prepare` and try again")
         return Hello(*rest)
 
     def screen(self, percent: int, title: str, detail: str = "", hint: str = "Keep the cable plugged in") -> None:
@@ -104,7 +104,7 @@ class Installer:
         status, size = (int(x) for x in self.ask("run", *argv).split())
         out = self._bytes(size).decode("utf-8", "replace")
         if status:
-            raise N0irError(f"{argv[0]} failed on the iPod (exit {status}):\n    " + "\n    ".join(out.strip().splitlines()[-6:]))
+            raise N0irError(f"{argv[0]} failed on the device (exit {status}):\n    " + "\n    ".join(out.strip().splitlines()[-6:]))
         return out
 
     def cat(self, path: str) -> bytes | None:
@@ -113,7 +113,7 @@ class Installer:
         return None if size < 0 else self._bytes(size)
 
     def untar(self, folder: str, total: int, write) -> str:
-        """Unpack a tar into `folder`; `write(file)` produces it. The iPod moves its own progress bar."""
+        """Unpack a tar into `folder`; `write(file)` produces it. The device moves its own progress bar."""
         self._send(f"untar\t{folder}\t{total}\n".encode())
         stream = _Chunks(self._send)
         write(stream)
@@ -135,8 +135,8 @@ class _Chunks:
 
 
 def find(timeout: float = 90) -> tuple[Installer, Hello]:
-    """Wait for an iPod that runs the installer. Other devices are left alone: they do not answer."""
-    end, last = time.time() + timeout, "no iPod answered"
+    """Wait for a device that runs the installer. Other devices are left alone: they do not answer."""
+    end, last = time.time() + timeout, "no device answered"
     while time.time() < end:
         try:
             for device, _serial in usbmux.devices():
@@ -157,4 +157,4 @@ def find(timeout: float = 90) -> tuple[Installer, Hello]:
         except DeviceError as exc:
             last = str(exc)
         time.sleep(1)
-    raise DeviceError(f"the installer did not start on the iPod ({last})")
+    raise DeviceError(f"the installer did not start on the device ({last})")

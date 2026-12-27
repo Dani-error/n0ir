@@ -1,4 +1,4 @@
-# n0ir - iOS 6 on the iPod touch 6G.
+# n0ir - iOS 6 on 64-bit iOS devices.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 """The iOS 6 userland recipe: everything that differs from a stock 6.1.4 tree.
@@ -6,7 +6,7 @@
 `build_tree` turns a mounted stock iPhone5,1 6.1.4 (10B350) root filesystem into an
 "adapted" tree holding only the files that change. n0ir/flash.py lays that
 tree over the stock one for a fresh install, and `Live` compares it with (and installs
-it on) an iPod that is already running iOS 6, over SSH.
+it on) a device that is already running iOS 6, over SSH.
 
 The big binaries are described by n0ir/data/ios6_10B350.json: offset, new bytes and a
 hash of each accepted original. Nothing is written unless the original matches.
@@ -55,7 +55,7 @@ PASSCODE_LIB = "usr/lib/n0ir_passcode.dylib"
 PASSCODE_TOOL = "usr/libexec/n0ir_passcoded"
 PASSCODE_JOB = "System/Library/LaunchDaemons/com.n0ir.passcoded.plist"
 PASSCODE_FILE = "db/n0ir_passcode"      # below /private/var; an empty file means no passcode
-# Only with the jailbreak: converts what packages install (tools/ipod/tweaks/n0ir_tweakfix.c).
+# Only with the jailbreak: converts what packages install (tools/device/tweaks/n0ir_tweakfix.c).
 TWEAKFIX_TOOL = "usr/libexec/n0ir_tweakfix"
 TWEAKFIX_JOB = "System/Library/LaunchDaemons/com.n0ir.tweakfix.plist"
 SECURITYD_JOB = "System/Library/LaunchDaemons/com.apple.securityd.plist"
@@ -68,7 +68,7 @@ REMOVED = (
     "System/Library/LaunchDaemons/com.apple.nfsconf.plist",
     # "Erase All Content" and "Erase Data" after ten wrong codes: it reformats Data, where the GPU compiler lives.
     "System/Library/LaunchDaemons/com.apple.mobile.obliteration.plist",
-    # iOS downloads the newest iOS for this iPod by itself (12.5.8) and offers to install it over iOS 6.
+    # iOS downloads the newest iOS for this device by itself (12.5.8) and offers to install it over iOS 6.
     "System/Library/LaunchDaemons/com.apple.softwareupdateservicesd.plist",
     "System/Library/LaunchDaemons/com.apple.mobile.softwareupdated.plist",
 )
@@ -115,13 +115,16 @@ class ByteEdit:
         return "todo" if digest(cur) in self.old else "unknown"
 
 
-def load_edits(product_type: str, path: str = DATA) -> dict[str, tuple[int, list[ByteEdit]]]:
-    """{relative path: (file size, edits)} from the recipe file. An edit with "only" is for that one model."""
+def load_edits(device: Profile, path: str = DATA) -> dict[str, tuple[int, list[ByteEdit]]]:
+    """{relative path: (file size, edits)} from the recipe file. An edit with "only" is for that one model, or
+    with "pages-16k" for every device that gives 32-bit programs 16 KB pages. A file without edits for this device is left out."""
+    mine = {None, device.product_type, *(["pages-16k"] if device.page_size == 0x4000 else [])}
     with open(path, encoding="utf-8") as f:
         raw = json.load(f)
-    return {rel: (ent["size"], [ByteEdit(int(e["off"], 16), bytes.fromhex(e["new"]), tuple(e["old"]), e.get("note", ""))
-                                for e in ent["edits"] if e.get("only", product_type) == product_type])
-            for rel, ent in raw["files"].items()}
+    found = {rel: (ent["size"], [ByteEdit(int(e["off"], 16), bytes.fromhex(e["new"]), tuple(e["old"]), e.get("note", ""))
+                                 for e in ent["edits"] if e.get("only") in mine])
+             for rel, ent in raw["files"].items()}
+    return {rel: (size, edits) for rel, (size, edits) in found.items() if edits}
 
 
 def patch_file(path: str, size: int, edits: list[ByteEdit]) -> int:
@@ -173,18 +176,20 @@ def realign_list(path: str = REALIGN) -> list[str]:
         return [ln.strip() for ln in f if ln.strip() and not ln.startswith("#")]
 
 
-def build_tree(device: Profile, rootfs: str, out: str, *, helpers: str, ios10: str | None = None, gpu: str | None = None,
+def build_tree(device: Profile, rootfs: str, out: str, *, helpers: str, programs: str | None = None,
+               ios10: str | None = None, gpu: str | None = None,
                keychain: bool = False, ssh: tuple[str, str] | None = None) -> list[str]:
     """Write the adapted files under `out`; returns their relative paths.
 
-    `rootfs` is the mounted stock 6.1.4 root and `helpers` the output of tools/scripts/build_ipod.sh.
+    `rootfs` is the mounted stock 6.1.4 root and `helpers` the output of tools/scripts/build_device.sh,
+    `programs` that of build_model.sh.
     `ios10` is the mounted root of the device's own 10.2.1: firmware for touch, Wi-Fi, Bluetooth, cameras and motion.
     `gpu` is a directory made by tools/python/gpu/build_overlay.py; without it the UI is drawn in software.
-    `keychain` lets iOS 6 save passwords under a random key kept on the iPod, weaker than Apple's
+    `keychain` lets iOS 6 save passwords under a random key kept on the device, weaker than Apple's
     hardware keys. `ssh` is (root with armv7 OpenSSH and bash, folder for the login key).
     """
     console.step("Building the adapted iOS 6 files")
-    recipe = load_edits(device.product_type)
+    recipe = load_edits(device)
     done = []
     for rel, (size, edits) in recipe.items():
         src, dst = os.path.join(rootfs, rel), os.path.join(out, rel)
@@ -205,7 +210,7 @@ def build_tree(device: Profile, rootfs: str, out: str, *, helpers: str, ios10: s
     plugins = realign_list() if device.page_size == 0x4000 else []
     for rel in plugins:
         _write(out, rel, realign_linkedit_16k(_read(rootfs, rel)), 0o755)
-    b = Build(rootfs, out, helpers, ios10, gpu)
+    b = Build(rootfs, out, helpers, ios10, gpu, programs)
     pl = plistlib.loads(b.stock(BACKBOARDD_PLIST))
     pl["ProgramArguments"] = ["/" + UI_LAUNCHER]        # picks GPU or software drawing
     done += [b.plist(BACKBOARDD_PLIST, pl), b.program(UI_LAUNCHER), b.write(FTP_PROXY_JOB, ftp_proxy_job(b.stock(FTP_PROXY_JOB))),
@@ -292,7 +297,7 @@ def _add_ssh(rootfs: str, out: str, bootstrap: str, keys: str) -> list[str]:
 
 
 def _add_passcode(out: str, helpers: str | None) -> list[str]:
-    """The service and library that the shared-cache edits for MobileKeyBag call (see tools/ipod/system/n0ir_passcoded.c)."""
+    """The service and library that the shared-cache edits for MobileKeyBag call (see tools/device/system/n0ir_passcoded.c)."""
     _write(out, PASSCODE_LIB, _helper(helpers, os.path.basename(PASSCODE_LIB)), 0o755)
     _write(out, PASSCODE_TOOL, _helper(helpers, os.path.basename(PASSCODE_TOOL)), 0o755)
     job = {"Label": "com.n0ir.passcoded", "ProgramArguments": ["/" + PASSCODE_TOOL], "RunAtLoad": True, "KeepAlive": True,
@@ -313,7 +318,7 @@ def _add_tweakfix(out: str, helpers: str | None) -> list[str]:
 def _add_keychain(rootfs: str, out: str, helpers: str | None) -> list[str]:
     path = os.path.join(helpers or "", os.path.basename(KEYWRAP_LIB))
     if not os.path.isfile(path):
-        raise N0irError(f"no {path}; run tools/scripts/build_ipod.sh first")
+        raise N0irError(f"no {path}; run tools/scripts/build_device.sh first")
     with open(path, "rb") as f:
         _write(out, KEYWRAP_LIB, f.read(), 0o755)
     job = plistlib.loads(_read(rootfs, SECURITYD_JOB))
@@ -333,11 +338,12 @@ def same_content(rel: str, a: bytes, b: bytes) -> bool:
 
 # ---------------------------------------------------------------- live device
 class Live:
-    """Compare or install the adapted tree on an iPod booted into iOS 6."""
+    """Compare or install the adapted tree on a device booted into iOS 6."""
 
     def __init__(self, device: Profile, tree: str, key: str, helpers: str | None = None,
-                 port: int = 2223, runner=None):
+                 port: int = 2223, programs: str | None = None, runner=None):
         self.device, self.tree, self.helpers, self.port = device, tree, helpers, port
+        self.programs = programs
         if not os.path.isdir(tree):
             raise N0irError(f"no adapted tree at {tree}; run `n0ir prepare` first")
         self._runner = runner or self._ssh
@@ -368,7 +374,7 @@ class Live:
             ["ssh", *self._login(), command],
             input=stdin, capture_output=True, timeout=300)
         if proc.returncode == 255:
-            raise N0irError("cannot reach iOS 6 over SSH; is the iPod booted and plugged in? "
+            raise N0irError("cannot reach iOS 6 over SSH; is the device booted and plugged in? "
                             + proc.stderr.decode("utf-8", "replace").strip())
         return proc.returncode, proc.stdout
 
@@ -378,7 +384,7 @@ class Live:
     def run(self, command: str, stdin: bytes = b"") -> bytes:
         rc, out = self._runner(command, stdin)
         if rc:
-            raise N0irError(f"on the iPod: {command[:80]!r} failed (exit {rc})")
+            raise N0irError(f"on the device: {command[:80]!r} failed (exit {rc})")
         return out
 
     def push(self, rel: str, data: bytes, mode: int) -> None:
@@ -407,12 +413,12 @@ class Live:
     # The shared cache is 244 MB and in use, so it is edited in place.
     def cache_state(self) -> dict[str, list[tuple[ByteEdit, bytes]]]:
         self.need_helpers()
-        _, edits = load_edits(self.device.product_type)[CACHE]
+        _, edits = load_edits(self.device)[CACHE]
         spans = " ".join(f"{e.off:x}:{len(e.new):x}" for e in edits)
         lines = self.run(f"/var/root/n0ir_poke -r /{CACHE} {spans}").split()
         if len(lines) != len(edits):
             raise N0irError("could not read the shared cache; push the helpers first "
-                            "(tools/scripts/build_ipod.sh, then `n0ir ios6 update`)")
+                            "(tools/scripts/build_device.sh, then `n0ir ios6 update`)")
         out: dict[str, list[tuple[ByteEdit, bytes]]] = {"done": [], "todo": [], "unknown": []}
         for e, hexed in zip(edits, lines):
             cur = bytes.fromhex(hexed.decode())
@@ -427,10 +433,13 @@ class Live:
                       and not os.path.islink(os.path.join(self.tree, r)))
 
     def push_helpers(self) -> None:
-        for name in ("n0ir_poke", "n0ir_stackshot", "n0ir_prof", "n0ir_catest", "n0ir_ioreg", "n0ir_chroot"):
-            path = os.path.join(self.helpers or "", name)
+        paths = [os.path.join(self.helpers or "", n)
+                 for n in ("n0ir_poke", "n0ir_stackshot", "n0ir_prof", "n0ir_catest", "n0ir_ioreg")]
+        chroot = os.path.join(self.programs or "", "n0ir_chroot")       # only with GPU drawing
+        for path in paths + ([chroot] if os.path.isfile(chroot) else []):
+            name = os.path.basename(path)
             if not os.path.isfile(path):
-                raise N0irError(f"no {path}; run tools/scripts/build_ipod.sh")
+                raise N0irError(f"no {path}; run `n0ir tools`")
             with open(path, "rb") as f:
                 self.push(f"private/var/root/{name}", f.read(), 0o755)
 
@@ -440,7 +449,7 @@ class Live:
             self.push_helpers()
 
     def not_executable(self) -> set[str]:
-        """Programs of the tree that the iPod has without their run permission (or not at all)."""
+        """Programs of the tree that the device has without their run permission (or not at all)."""
         progs = [r for r in self.tree_files() if os.stat(os.path.join(self.tree, r)).st_mode & 0o100]
         if not progs:
             return set()
@@ -507,7 +516,7 @@ class Live:
         if write:
             self.flush()
         if changed:
-            console.info("Reboot the iPod (DFU, then `n0ir boot`) for the changes to take effect.")
+            console.info("Reboot the device (DFU, then `n0ir boot`) for the changes to take effect.")
         return left
 
     def set_debug(self, on: bool) -> None:

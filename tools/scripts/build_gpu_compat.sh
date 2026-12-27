@@ -18,10 +18,10 @@ write_tbd "$TMP/libSystem.tbd" armv7 /usr/lib/libSystem.B.dylib \
      ___error, _read, _write, _getprogname, _xpc_dictionary_get_data, _xpc_dictionary_get_uint64, _xpc_dictionary_create, \
      _xpc_retain, _xpc_dictionary_set_bool, _xpc_dictionary_set_data, __xpc_error_connection_invalid, dyld_stub_binder"
 
-# -marm: see build_ipod.sh.
+# -marm: see build_device.sh.
 for name in n0ir_gpucompat n0ir_gl_rowbytes; do
     ios_clang -target armv7-apple-ios6.0 -marm -Os -ffreestanding -fno-builtin -fno-stack-protector \
-        -D_FORTIFY_SOURCE=0 -Wall ${N0IR_CFLAGS:-} -c "$IPOD/gpu/$name.c" -o "$TMP/$name.o"
+        -D_FORTIFY_SOURCE=0 -Wall ${N0IR_CFLAGS:-} -c "$DEVICE/gpu/$name.c" -o "$TMP/$name.o"
 done
 ios_ld -arch armv7 -platform_version ios 6.0 6.0 -dylib \
     -install_name /usr/lib/libn0irGPUCompat.dylib -compatibility_version 1.0.0 -current_version 1.0.0 \
@@ -29,5 +29,5 @@ ios_ld -arch armv7 -platform_version ios 6.0 6.0 -dylib \
     "$TMP/CoreFoundation.tbd" "$TMP/MobileGestalt.tbd" "$TMP/libSystem.tbd"
 ios_sign "$OUT/libn0irGPUCompat.dylib"
 
-ios_program64 "$IPOD/gpu/agx_compilerd.c" "$OUT/agx_compilerd"
+ios_program64 "$DEVICE/gpu/agx_compilerd.c" "$OUT/agx_compilerd"
 ios_sign "$OUT/agx_compilerd"

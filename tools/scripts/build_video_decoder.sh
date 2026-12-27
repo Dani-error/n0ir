@@ -38,7 +38,7 @@ edit 's/^#define EXTERN_PREFIX ""/#define EXTERN_PREFIX "_"/; s/^#define EXTERN_
 make -j"$(getconf _NPROCESSORS_ONLN)" libavcodec/libavcodec.a libavutil/libavutil.a > make.out 2>&1 ||
     { grep -i error: make.out | head; exit 1; }
 
-"$CC" -O2 -fno-stack-protector -D_FORTIFY_SOURCE=0 -I"$TMP/src" -I. -c "$IPOD/media/n0ir_h264dec.c" -o plugin.o
+"$CC" -O2 -fno-stack-protector -D_FORTIFY_SOURCE=0 -I"$TMP/src" -I. -c "$DEVICE/media/n0ir_h264dec.c" -o plugin.o
 ios_ld -arch armv7s -platform_version ios 6.0 6.0 -dylib -dead_strip \
     -install_name /System/Library/VideoDecoders/H264H2.videodecoder -exported_symbol _H264H2Register \
     -o "$OUT/H264H2.videodecoder" plugin.o $(ios_library libavcodec/libavcodec.a) $(ios_library libavutil/libavutil.a) \

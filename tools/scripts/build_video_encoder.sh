@@ -26,7 +26,7 @@ edit 's/HAVE_CLOCK_GETTIME 1/HAVE_CLOCK_GETTIME 0/' config.h        # iOS 10 and
 edit 's/-mcpu=cortex-a8/-mcpu=swift/' config.mak
 make -j"$(getconf _NPROCESSORS_ONLN)" lib-static > make.out 2>&1 || { grep -i error make.out | head; exit 1; }
 
-"$CC" -O2 -Wall -fno-stack-protector -D_FORTIFY_SOURCE=0 -I"$TMP/src" -I. -c "$IPOD/media/n0ir_h264enc.c" -o plugin.o
+"$CC" -O2 -Wall -fno-stack-protector -D_FORTIFY_SOURCE=0 -I"$TMP/src" -I. -c "$DEVICE/media/n0ir_h264enc.c" -o plugin.o
 ios_ld -arch armv7s -platform_version ios 6.0 6.0 -dylib -dead_strip \
     -install_name /System/Library/VideoEncoders/H264H2.videoencoder -exported_symbol _H264H2EncoderRegister \
     -o "$OUT/H264H2.videoencoder" plugin.o $(ios_library libx264.a) "$SYMBOLS/video_encoder.tbd"

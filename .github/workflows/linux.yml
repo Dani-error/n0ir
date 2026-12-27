@@ -17,14 +17,16 @@ jobs:
       - run: python3 -m venv .venv && .venv/bin/pip install -e .
       - run: tools/scripts/build_host.sh work/tools
       - run: .venv/bin/n0ir doctor
-      - name: the iPod's programs
+      - name: the device's programs
         run: |
           .venv/bin/n0ir tools --yes
-          ls -l work/ios6_helpers
+          ls -l work/ios6_helpers work/ios6_programs
       - uses: actions/upload-artifact@v4
         with:
-          name: ipod-programs
-          path: work/ios6_helpers
+          name: device-programs
+          path: |
+            work/ios6_helpers
+            work/ios6_programs
       - name: tests
         run: |
           .venv/bin/python -m unittest 2>&1 | tee tests.log && exit

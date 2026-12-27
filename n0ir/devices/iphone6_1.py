@@ -1,0 +1,59 @@
+# n0ir - iOS 6 on 64-bit iOS devices.
+# Copyright (C) 2026  n0ir contributors
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""iPhone6,1: N51AP, A7. Starts from memory (installer + display); nothing installed yet."""
+from __future__ import annotations
+
+import plistlib
+
+from .. import parts
+from ..sources import Source
+from .profile import KeyPair, Profile
+
+IOS10 = Source(
+    "iPhone_4.0_64bit_10.2.1_14D27_Restore.ipsw", "iOS 10.2.1 for iPhone6,1: kernel, drivers and firmware",
+    "http://appldnld.apple.com/ios10.2.1/031-96807-20170112-6155686C-D81D-11E6-BDB8-FB01D55B5B9D/"
+    "iPhone_4.0_64bit_10.2.1_14D27_Restore.ipsw",
+    2343173563, "2411c0dccb0d18476d5fd65e2b2777d0afeaed12f60cc58aa4627f3281d775ec")
+TICKET = Source(
+    "IM4M7", "a generic ticket for A7 devices, from Legacy iOS Kit",
+    "https://github.com/LukeZGD/Legacy-iOS-Kit/raw/20b96068dcc08731016e2494522b78bd87a059ed/resources/sshrd/IM4M7",
+    5099, "ccc6974b5e61e5c54159feed8f1fee2119958232bad457c5e74694de46e58e0a")
+
+# Published keys of that IPSW, from Legacy iOS Kit.
+KEYS = {
+    "iBSS": KeyPair("a0b3ade4371e959ac17548f79c7cfdb8",
+                    "f971df001d878c46eb2e33b8b1cc9d9ca9e847ac461e6f08a179483d4313be92"),
+    "iBEC": KeyPair("df92023ba7fa380ee3e9a842d2b77df7",
+                    "49325a6b90b40006dd5f820538414ae3bfe7a7d8b43d97ffe5799e22987b91c8"),
+    "iBoot": KeyPair("320f2b936ad0442fd269ff8eaa28b4f2",
+                     "243c3b02305afec28667150ef862b12866fe0ed5ea8a65f89524c52c9796ec23"),
+    "LLB": KeyPair("fa62f96819ff8d238cc8d4c780c90248",
+                   "d7a663cdc62c48d4ed213d418824aa959e6a723224e9ec84105ee62947a9a94b"),
+    "SEP": KeyPair("66dc4d63d35ecde187572dd484535be2",
+                   "c7e5e7326f75e92106fdd25877023c7916cbffc4ec6b371142c7abed313649ec"),
+}
+
+
+def capabilities(iphone5: bytes) -> bytes:
+    """iPhone5,1's list (N41AP) under this phone's name: same screen, same phone features."""
+    pl = plistlib.loads(iphone5)
+    pl["capabilities"]["marketing-name"] = "iPhone 5s"
+    return plistlib.dumps(pl, fmt=plistlib.FMT_BINARY)
+
+
+IPHONE6_1 = Profile(
+    name="iPhone 5s", product_type="iPhone6,1", board="n51ap", cpid=0x8960, bdid=0x00, soc="S5L8960 (Apple A7)",
+    status="ram", tested="the maintainer on an A1533, December 2026",
+    kernel="xnu-3789.42.2~1/RELEASE_ARM64_S5L8960X", page_size=0x1000,
+    extra_args="radar_20804515=0 -use_hwpagesize", replug=True,
+    ios10=IOS10, ios10_root="058-67191-028.dmg", ticket=TICKET, keys=KEYS,
+    # Enough for the first install, with the screen drawn in software. None of it has run on the phone yet.
+    # Its names for sound, location and motion are in data/ios6_10B350.json.
+    parts=(
+        parts.Capabilities("N51AP", capabilities),
+        parts.Usb("stdMuxPTPEthValIDA"),
+        parts.Touch("usr/share/firmware/multitouch/N51.mtprops"),
+        parts.Wifi("usr/share/firmware/wifi/43342a0"),
+        parts.CpuSpeed(),
+    ))

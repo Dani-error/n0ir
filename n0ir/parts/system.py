@@ -1,4 +1,4 @@
-# n0ir - iOS 6 on the iPod touch 6G.
+# n0ir - iOS 6 on 64-bit iOS devices.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 """The device's name in iOS 6's own lists, its USB entry and its touch settings."""
@@ -16,7 +16,7 @@ SPRINGBOARD = "System/Library/CoreServices/SpringBoard.app"
 
 @dataclass(frozen=True)
 class Capabilities(Part):
-    """What the device can do, for SpringBoard. Made from the iPhone 5's list (N41AP)."""
+    """What the device can do, for SpringBoard. Made from iPhone5,1's list (N41AP)."""
     board: str
     convert: Callable[[bytes], bytes]
 

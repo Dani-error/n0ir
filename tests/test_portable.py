@@ -1,7 +1,7 @@
-# n0ir - iOS 6 on the iPod touch 6G.
+# n0ir - iOS 6 on 64-bit iOS devices.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""What replaces macOS's own tools: reading disk images, signing, and building the iPod's programs."""
+"""What replaces macOS's own tools: reading disk images, signing, and building the device's programs."""
 import contextlib
 import os
 import shutil
@@ -13,14 +13,14 @@ import tempfile
 import unittest
 from unittest import mock
 
-from n0ir import hfs, ipodtools, roots, sign, sources
+from n0ir import devices, devicetools, hfs, roots, sign, sources
 from n0ir.errors import N0irError
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MAC = sys.platform == "darwin"
 
 
-RIGHTS = os.path.join(ROOT, "tools", "ipod", "entitlements", "debug.plist")
+RIGHTS = os.path.join(ROOT, "tools", "device", "entitlements", "debug.plist")
 
 
 def library(kind: int = 6) -> bytes:
@@ -142,41 +142,56 @@ class TestImages(unittest.TestCase):
 
 
 class TestPrograms(unittest.TestCase):
-    """Which compiler builds the iPod's programs, and when again."""
+    """Which compiler builds the device's programs, and when again."""
 
-    def build(self, folder: str, memory: sources.Memory, xcode: bool) -> list[tuple[str, dict | None]]:
+    def build(self, folder: str, memory: sources.Memory, xcode: bool, model: str = "iPod7,1") -> list[tuple[str, dict | None]]:
         ran = []
 
         def script(what, *argv, env=None):
             ran.append((os.path.basename(argv[0]), env))
-            for name in {"build_ipod.sh": ["n0ir_ui"], "build_video_encoder.sh": ["H264H2.videoencoder"],
+            for name in {"build_device.sh": ["n0ir_ui"], "build_model.sh": ["n0ir_wifiloader"],
+                         "build_video_encoder.sh": ["H264H2.videoencoder"],
                          "build_video_decoder.sh": ["H264H2.videodecoder"]}[ran[-1][0]]:
                 with open(os.path.join(argv[-1], name), "wb"):
                     pass
 
-        with mock.patch.object(ipodtools, "script", script), mock.patch.object(ipodtools, "xcode", return_value=xcode), \
+        with mock.patch.object(devicetools, "script", script), mock.patch.object(devicetools, "xcode", return_value=xcode), \
                 mock.patch.dict(os.environ, {"N0IR_LD": sys.executable}):
-            ipodtools.build(folder, "/ffmpeg.tar.xz", memory)
+            devicetools.build(folder, "/ffmpeg.tar.xz", memory, model=model, programs=f"{folder}/{model}")
         return ran
 
     def test_with_and_without_xcode(self):
         with tempfile.TemporaryDirectory() as d:
             memory = sources.Memory(f"{d}/m.json")
-            everything = ["build_ipod.sh", "build_video_encoder.sh", "build_video_decoder.sh"]
+            everything = ["build_device.sh", "build_video_encoder.sh", "build_video_decoder.sh", "build_model.sh"]
             self.assertEqual(self.build(d, memory, True), [(n, None) for n in everything])
             self.assertEqual(self.build(d, memory, True), [])
+            self.assertEqual(self.build(d, memory, True, "iPhone6,1"), [("build_model.sh", None)])
             ran = self.build(d, memory, False)
             self.assertEqual([n for n, _ in ran], everything)
             self.assertTrue(all(e["N0IR_PORTABLE"] == "1" and e["N0IR_LD"] == sys.executable for _, e in ran))
             os.remove(f"{d}/H264H2.videodecoder")
             self.assertEqual([n for n, _ in self.build(d, memory, False)], ["build_video_decoder.sh"])
 
+    def test_every_model_has_its_folder_in_tools(self):
+        names = set()
+        for device in devices.ALL:
+            folder = os.path.join(ROOT, "tools", "models", device.product_type)
+            with open(os.path.join(folder, "model.h")) as f:
+                names.add(tuple(line.split()[1] for line in f if line.startswith("#define")))
+            with open(os.path.join(folder, "programs")) as f:
+                programs = set(f.read().split())
+            kinds = {type(p).__name__ for p in device.parts}
+            for part, program in (("CpuSpeed", "cpu_speed"), ("Wifi", "wifi"), ("Gpu", "gpu"), ("Camera", "camera")):
+                self.assertEqual(part in kinds, program in programs, f"{device.product_type}: {program}")
+        self.assertEqual(len(names), 1, "every model.h defines the same names")
+
     def test_the_linker_is_not_downloaded_without_asking(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"N0IR_HOME": d}), contextlib.redirect_stdout(None), \
-                mock.patch.object(ipodtools, "script") as script, mock.patch.object(ipodtools.console, "ask", return_value=False):
+                mock.patch.object(devicetools, "script") as script, mock.patch.object(devicetools.console, "ask", return_value=False):
             os.environ.pop("N0IR_LD", None)
             with self.assertRaises(N0irError):
-                ipodtools._linker(False)
+                devicetools._linker(False)
             script.assert_not_called()
 
 
@@ -215,7 +230,7 @@ class TestIntroduction(unittest.TestCase):
     def test_only_usbmuxd_gets_an_answer(self):
         with tempfile.TemporaryDirectory() as d:
             with open(f"{d}/t.c", "w", encoding="utf-8") as f:
-                f.write(HARNESS % os.path.join(ROOT, "tools/ipod/installer/installer.c"))
+                f.write(HARNESS % os.path.join(ROOT, "tools/device/installer/installer.c"))
             subprocess.run(["cc", "-w", f"{d}/t.c", "-o", f"{d}/t", "-framework", "CoreFoundation"], check=True)
             with subprocess.Popen([f"{d}/t"], stdout=subprocess.PIPE, text=True) as p:
                 try:

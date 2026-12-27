@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-# n0ir - iOS 6 on the iPod touch 6G.
+# n0ir - iOS 6 on 64-bit iOS devices.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Checksums of what `n0ir prepare` made, to compare two computers. Run it after `n0ir prepare --jailbreak`.
 
 usage: checksums.py <file for the full list>      prints one line per group
 
-It covers the images for both starts, our programs, and everything an install writes to the iPod: names, contents,
+It covers the images for both starts, our programs, and everything an install writes to the device: names, contents,
 permissions, owners and dates. Left out are the root certificates, which each computer has its own list of, and the
 jailbreak's copy of the files it replaces, which holds the time they were built.
 
-The iPod's programs, and what contains them, are only the same with the same compiler.
+The device's programs, and what contains them, are only the same with the same compiler.
 """
 import contextlib
 import hashlib
@@ -47,8 +47,8 @@ def main() -> None:
         for name in sorted(os.listdir(install.path(folder))):
             if name.endswith(".img4"):
                 groups[f"{folder}/{name}"] = [content(install.path(f"{folder}/{name}"))]
-    programs = sorted(os.listdir(install.path(install.HELPERS)))
-    groups["programs"] = [f"{n} {content(install.path(f'{install.HELPERS}/{n}'))}" for n in programs]
+    programs = sorted((n, f"{d}/{n}") for d in (install.HELPERS, install.PROGRAMS) for n in os.listdir(install.path(d)))
+    groups["programs"] = [f"{n} {content(install.path(rel))}" for n, rel in programs]
 
     image, tree = install.path("ios6_root.dmg"), install.path(install.TREE)
     with contextlib.redirect_stdout(sys.stderr):

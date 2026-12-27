@@ -1,7 +1,7 @@
-# n0ir - iOS 6 on the iPod touch 6G.
+# n0ir - iOS 6 on 64-bit iOS devices.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""The iPod touch 6G: iPod7,1, N102AP, A8."""
+"""iPod7,1: N102AP, A8."""
 from __future__ import annotations
 
 import plistlib
@@ -11,7 +11,7 @@ from ..sources import Source
 from .profile import KeyPair, Profile
 
 IOS10 = Source(
-    "iPodtouch_10.2.1_14D27_Restore.ipsw", "iOS 10.2.1 for this iPod: kernel, drivers and firmware",
+    "iPodtouch_10.2.1_14D27_Restore.ipsw", "iOS 10.2.1 for iPod7,1: kernel, drivers and firmware",
     "http://appldnld.apple.com/ios10.2.1/031-96702-20170112-61539B5E-D81D-11E6-A2F4-EA01D55B5B9D/"
     "iPodtouch_10.2.1_14D27_Restore.ipsw",
     2206939384, "dd72f555d6524d2b7aad04b47834e4d6027fb27100830baa1cf13241e5da4324")
@@ -44,7 +44,7 @@ CAMERA_SETFILES = (
     ("IMX190_setfile_1422_01XX.bin", 0x81000, 0xa710, "84504ac2f0ebbdfc"),
 )
 
-# Capabilities the iPhone 5 has and an iPod touch does not (N41AP.plist against N78AP.plist).
+# Capabilities iPhone5,1 has and an iPod touch does not (N41AP.plist against N78AP.plist).
 IPHONE_ONLY = (
     "3Gvenice", "delay-sleep-for-headset-click", "gps", "hearingaid-audio-equalization",
     "hearingaid-low-energy-audio", "hearingaid-power-reduction", "hiccough-interval",
@@ -53,19 +53,19 @@ IPHONE_ONLY = (
     "unified-ipod", "video-stills")
 
 
-def ipod_capabilities(iphone5: bytes) -> bytes:
-    """Turn the iPhone 5's capability plist (N41AP) into one for the iPod touch 6G.
+def capabilities(iphone5: bytes) -> bytes:
+    """Turn iPhone5,1's capability plist (N41AP) into one for iPod7,1.
 
-    iOS 6 shows or hides phone features by these keys. The result matches the iPod touch 5G's
+    iOS 6 shows or hides phone features by these keys. The result matches iPod5,1's
     own N78AP.plist (6.1.3), except that gas-gauge-battery stays, for the battery percentage.
-    The panel is the iPhone 5's (640x1136), so everything about the screen fits as it is.
+    The panel is iPhone5,1's (640x1136), so everything about the screen fits as it is.
     """
     pl = plistlib.loads(iphone5)
     caps = pl["capabilities"]
     for key in IPHONE_ONLY:
         caps.pop(key, None)
     caps.update({"device-name": "iPod", "marketing-name": "iPod touch", "piezo-clicker": False})
-    # Default home screen: Messages in the dock, FaceTime (MobilePhone's name on an iPod) first
+    # Default home screen: Messages in the dock, FaceTime (MobilePhone's name on an iPod touch) first
     # on the page, no Compass or Nike. Only used until the user has a layout of their own.
     phone, sms = "com.apple.mobilephone", "com.apple.MobileSMS"
     swap = {phone: sms, sms: phone}
@@ -86,20 +86,20 @@ def ipod_capabilities(iphone5: bytes) -> bytes:
     return plistlib.dumps(pl, fmt=plistlib.FMT_BINARY)
 
 
-IPOD_TOUCH_6 = Profile(
+IPOD7_1 = Profile(
     name="iPod touch (6th generation)", product_type="iPod7,1", board="n102ap", cpid=0x7000, bdid=0x10, soc="T7000 (Apple A8)",
     status="daily", tested="the maintainer, December 2026",
-    kernel="xnu-3789.42.2~1/RELEASE_ARM64_T7000", page_size=0x4000,
+    kernel="xnu-3789.42.2~1/RELEASE_ARM64_T7000", page_size=0x4000, extra_args="",
     ios10=IOS10, ios10_root="058-66382-028.dmg", ticket=TICKET, keys=KEYS,
     parts=(
-        parts.Capabilities("N102AP", ipod_capabilities),
+        parts.Capabilities("N102AP", capabilities),
         parts.Usb("stdMuxPTPEthValIDA"),
         parts.Touch("usr/share/firmware/multitouch/N102.mtprops"),
         parts.Wifi("usr/share/firmware/wifi/C-4345__s-B1"),
         # Same module maker as the Wi-Fi firmware (vendor u = USI).
         parts.Bluetooth("610d7a6bff211f3c5d3abc39ffb51c930cd0d874", b"Bacchus USI", "BCM4345B1_Bacchus_USI.hcd"),
         parts.Camera("N102", "System/Library/PrivateFrameworks/H6ISPServices.framework/adc-athena.bin.gz", CAMERA_SETFILES),
-        # The file this iPod's driver asks for, despite its name.
+        # The file this device's driver asks for, despite its name.
         parts.Motion("usr/standalone/firmware/oscar/coremotion-oscar2-iphone7.image"),
         parts.Video(),
         parts.CpuSpeed(),

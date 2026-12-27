@@ -1,10 +1,10 @@
-# n0ir - iOS 6 on the iPod touch 6G.
+# n0ir - iOS 6 on 64-bit iOS devices.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Patched, bootable images from the iOS 10.2.1 IPSW.
 
 A tethered checkm8 boot sends iBSS and iBEC (patched to accept unsigned images and our boot-args),
-the device tree and the patched kernel, each stitched to a generic ticket for the chip: on a pwned iPod the
+the device tree and the patched kernel, each stitched to a generic ticket for the chip: on a pwned device the
 signature does not matter, but iBoot still wants to see a ticket. All of it is made offline.
 """
 from __future__ import annotations
@@ -18,17 +18,20 @@ from .devices import Profile
 from .errors import N0irError
 
 _COMMON = "debug=0x2014e wdt=-1 amfi_get_out_of_my_way=1 cs_enforcement_disable=1"
-NO_TWEAKS = "n0ir_no_tweaks=1"          # read on the iPod by tools/ipod/tweaks/n0ir_tweaks.c
+NO_TWEAKS = "n0ir_no_tweaks=1"          # read on the device by tools/device/tweaks/n0ir_tweaks.c
 
 
-def ios6_boot_args(*, verbose: bool = False) -> str:
+def ios6_boot_args(*, verbose: bool = False, extra: str = "") -> str:
     """Boot iOS 6 from its partition. `verbose` shows the console, which covers the iOS 6 screen."""
-    return f"{'-v ' if verbose else ''}{_COMMON} rd=disk0s2"
+    return f"{'-v ' if verbose else ''}{_COMMON}{' ' + extra if extra else ''} rd=disk0s2"
 
 
-def installer_boot_args(*, verbose: bool = False) -> str:
-    """Boot the install ramdisk. The kernel only lets a restore write the partition table and system."""
-    return f"{'-v ' if verbose else ''}{_COMMON} rd=md0 -restore nand-enable-reformat=1"
+def installer_boot_args(*, verbose: bool = False, writing: bool = True, extra: str = "") -> str:
+    """Boot the install ramdisk. The kernel only lets a restore write the partition table and system.
+
+    Not `writing`: for a device that is only being tried out, whose storage has to stay as it is.
+    """
+    return f"{'-v ' if verbose else ''}{_COMMON}{' ' + extra if extra else ''} rd=md0{' -restore nand-enable-reformat=1' if writing else ''}"
 
 
 class Preparer:
@@ -82,7 +85,7 @@ class Preparer:
         patcher = KernelPatcher(kernel)
         patcher.check()
         if known.version(kernel) != self.target.kernel:
-            raise N0irError(f"this is the kernel of another device ({known.version(kernel)}), not of the {self.target.name}")
+            raise N0irError(f"this is the kernel of another device ({known.version(kernel)}), not of {self.target.product_type}")
         kernel = patcher.apply(max_stage=max_stage)
         console.info(f"· {len(patcher.last_applied)} kernel patches")
         im4p = self._path("kernelcache.im4p")

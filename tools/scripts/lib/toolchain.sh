@@ -1,4 +1,4 @@
-# Compiling, linking and signing for the iPod. The build scripts read this file with `source`.
+# Compiling, linking and signing for the device. The build scripts read this file with `source`.
 #
 # On a Mac this is Xcode. Elsewhere, or with N0IR_PORTABLE=1, it is:
 #   any clang (N0IR_CLANG) with our own headers in tools/sdk,
@@ -13,9 +13,9 @@
 #   ios_library <file>                          the linker's arguments for a static library made with IOS_AR
 
 TOOLS=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-IPOD=$TOOLS/ipod
-SYMBOLS=$IPOD/symbols
-ENTITLEMENTS=$IPOD/entitlements
+DEVICE=$TOOLS/device
+SYMBOLS=$DEVICE/symbols
+ENTITLEMENTS=$DEVICE/entitlements
 
 if [ "$(uname)" = Darwin ] && [ -z "${N0IR_PORTABLE:-}" ]; then
     . "$TOOLS/scripts/lib/xcode.sh"
@@ -35,7 +35,7 @@ full_path() {
     (cd "$1" && pwd)
 }
 
-# Write a .tbd file: which symbols a library on the iPod has. Without symbols it only gives the library's name.
+# Write a .tbd file: which symbols a library on the device has. Without symbols it only gives the library's name.
 # usage: write_tbd <file> <architecture> <install name> [symbols, separated by commas]
 write_tbd() {
     {

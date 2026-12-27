@@ -1,4 +1,4 @@
-# n0ir - iOS 6 on the iPod touch 6G.
+# n0ir - iOS 6 on 64-bit iOS devices.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 """What every part builds with."""
@@ -35,7 +35,7 @@ def write(root: str, rel: str, data: bytes, mode: int = 0o644) -> None:
 def helper(helpers: str | None, name: str) -> bytes:
     path = os.path.join(helpers or "", name)
     if not os.path.isfile(path):
-        raise N0irError(f"no {path}; run tools/scripts/build_ipod.sh first")
+        raise N0irError(f"no {path}; run `n0ir tools` first")
     with open(path, "rb") as f:
         return f.read()
 
@@ -45,9 +45,10 @@ class Build:
     """Where a part reads from and writes to."""
     rootfs: str                     # the mounted stock iOS 6.1.4
     out: str
-    helpers: str | None = None      # our programs for iOS 6, from tools/scripts/build_ipod.sh
+    helpers: str | None = None      # our programs for iOS 6, from tools/scripts/build_device.sh
     ios10: str | None = None        # this device's own iOS 10.2.1, for firmware
     gpu: str | None = None          # made by tools/python/gpu/build_overlay.py
+    programs: str | None = None     # our programs for this model, from tools/scripts/build_model.sh
 
     def stock(self, rel: str) -> bytes:
         return read(self.rootfs, rel)
@@ -63,11 +64,13 @@ class Build:
         return self.write(rel, plistlib.dumps(content, fmt=plistlib.FMT_BINARY))
 
     def program(self, rel: str) -> str:
-        """One of our programs, by the name it has in `helpers`."""
-        return self.write(rel, helper(self.helpers, os.path.basename(rel)), 0o755)
+        """One of our programs, by its name: this model's own, or else the one for every device."""
+        name = os.path.basename(rel)
+        own = self.programs and os.path.isfile(os.path.join(self.programs, name))
+        return self.write(rel, helper(self.programs if own else self.helpers, name), 0o755)
 
     def has(self, rel: str) -> bool:
-        return os.path.isfile(os.path.join(self.helpers or "", os.path.basename(rel)))
+        return any(os.path.isfile(os.path.join(d, os.path.basename(rel))) for d in (self.programs, self.helpers) if d)
 
 
 @dataclass(frozen=True)

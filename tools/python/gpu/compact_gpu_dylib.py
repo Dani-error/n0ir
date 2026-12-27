@@ -15,7 +15,7 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #
-# Adapted for n0ir (iPod touch 6G / A8): 16K-page-safe segment placement.
+# Adapted for n0ir (iPod7,1 / A8): 16K-page-safe segment placement.
 # Assisted-by: Claude Code
 
 """Compact sparse iOS 10 dyld_shared_cache segment vmaddrs in standalone armv7s

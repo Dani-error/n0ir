@@ -1,7 +1,7 @@
-# n0ir - iOS 6 on the iPod touch 6G.
+# n0ir - iOS 6 on 64-bit iOS devices.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""The installer's computer side, against a pretend iPod. No Apple files or device needed."""
+"""The installer's computer side, against a pretend device. No Apple files or device needed."""
 import contextlib
 import io
 import os
@@ -19,11 +19,19 @@ import threading
 import unittest
 from unittest import mock
 
-from n0ir import agent, cli, console, flash, gpt, install, ios6, jailbreak, sources
-from n0ir.devices import IPOD_TOUCH_6
+from n0ir import agent, cli, console, devices, flash, gpt, install, ios6, jailbreak, sources
+from n0ir.devices import IPOD7_1
 from n0ir.errors import N0irError
 
-DISK = gpt.Disk(4096, 7812500)          # the 32 GB iPod touch 6G
+DISK = gpt.Disk(4096, 7812500)          # the 32 GB iPod7,1
+
+
+def setUpModule():
+    """A test that gets this far would wait for a real device, or start something on it."""
+    real = mock.patch("n0ir.dfu.guide", side_effect=AssertionError("a test asked for a device in DFU mode"))
+    found = mock.patch("n0ir.boot.detect", side_effect=AssertionError("a test looked for a device"))
+    real.start(), found.start()
+    unittest.addModuleCleanup(mock.patch.stopall)
 
 
 def quiet(test):
@@ -121,7 +129,7 @@ class TestFlash(Trees):
         self.assertLess(abs(len(out.getvalue()) - flash.size(self.system)), 1 << 19)
 
 
-class FakeIpod(threading.Thread):
+class FakeDevice(threading.Thread):
     """Speaks the installer's protocol over a socket and keeps the storage in memory."""
 
     def __init__(self, sock, state):
@@ -211,7 +219,7 @@ class TestInstall(Trees):
 
     def link(self):
         ours, theirs = socket.socketpair()
-        FakeIpod(theirs, self.state).start()
+        FakeDevice(theirs, self.state).start()
         link = agent.Installer(ours)
         self.addCleanup(link.close)
         self.addCleanup(theirs.close)
@@ -298,6 +306,168 @@ class TestInstall(Trees):
                 mock.patch.object(install, "start_installer", return_value=(link, link.hello())):
             install.try_installer(install.Options())
         self.assertLessEqual({e[0] for e in self.state["log"]}, {"hello", "blocks", "read", "screen"})
+
+    def on_iphone6_1(self):
+        install.use(devices.IPHONE6_1)
+        self.addCleanup(install.use, devices.IPOD7_1)
+
+    @quiet
+    def test_the_full_kernel_test_sends_its_own_images_and_writes_nothing(self):
+        self.on_iphone6_1()
+        link = self.link()
+        hello = mock.Mock(model="iPhone6,1", board="N51AP", body="000000", glass="000000", display="640x1136")
+        with mock.patch.object(install, "prepare") as prepare, mock.patch.object(install.time, "sleep"), \
+                mock.patch.object(install.agent, "find", side_effect=[install.DeviceError("none"), (link, hello)]), \
+                mock.patch.object(install.boot.BootImages, "from_dir") as chosen, \
+                mock.patch.object(install.boot, "boot_images"):
+            install.try_installer(install.Options(full_kernel=True))
+        self.assertTrue(prepare.called)
+        self.assertEqual(chosen.call_args[0][0], install.path("installer_full_kernel"))
+        self.assertIn("iPhone6,1", chosen.call_args[0][0])
+        self.assertLessEqual({e[0] for e in self.state["log"]}, {"hello", "blocks", "read", "screen"})
+
+    @quiet
+    def test_iphone6_1_can_be_prepared_but_not_installed_or_booted(self):
+        self.on_iphone6_1()
+        with mock.patch.object(install, "prepare") as prepare, mock.patch.object(install, "start_installer") as start:
+            for command in (lambda: install.install(install.Options(), erase=True), install.boot_ios6):
+                with self.assertRaises(N0irError):
+                    command()
+        prepare.assert_not_called()
+        start.assert_not_called()
+
+    def test_a_running_installer_does_not_count_as_the_full_kernel(self):
+        self.on_iphone6_1()
+        with mock.patch.object(install, "prepare"), mock.patch.object(install.boot, "boot_images") as sent, \
+                mock.patch.object(install.agent, "find", return_value=(mock.Mock(), mock.Mock())):
+            with self.assertRaisesRegex(N0irError, "already running"):
+                install.try_installer(install.Options(full_kernel=True))
+        sent.assert_not_called()
+
+    @quiet
+    def test_the_full_kernel_test_is_not_for_ipod7_1_or_a_real_install(self):
+        with mock.patch.object(install, "prepare") as prepare:
+            self.assertRaises(N0irError, install.try_installer, install.Options(full_kernel=True))
+            args = cli.build_parser().parse_args(["install", "--full-kernel"])
+            self.assertRaises(N0irError, args.func, args)
+        prepare.assert_not_called()
+
+    @quiet
+    def test_a_new_device_is_only_tried_after_a_yes(self):
+        import dataclasses
+        install.use(dataclasses.replace(devices.IPHONE6_1, status="study", tested="nobody yet"))
+        self.addCleanup(install.use, devices.IPOD7_1)
+        with mock.patch.object(install, "ready", return_value=True), mock.patch.object(install.boot, "boot_images") as sent, \
+                mock.patch.object(install.console, "ask", return_value=False):
+            for refused in (lambda: install.try_installer(install.Options()), install.start_installer, install.boot_ios6,
+                            install.clear_passcode, lambda: install.install(install.Options(), erase=True)):
+                self.assertRaises(N0irError, refused)
+        sent.assert_not_called()
+
+    def test_each_device_has_its_own_folder(self):
+        def places() -> list[str]:
+            return [os.path.relpath(install.path(n), install.sources.home()) for n in ("boot/iBEC.img4", "ios6_gpu.new", "ssh")]
+        self.assertEqual(places(), ["boot/iBEC.img4", "ios6_gpu.new", "ssh"])
+        install.use(devices.IPHONE6_1)
+        self.addCleanup(install.use, devices.IPOD7_1)
+        self.assertEqual(places(), ["iPhone6,1/boot/iBEC.img4", "iPhone6,1/ios6_gpu.new", "ssh"])
+
+    @quiet
+    def test_images_are_not_sent_to_another_model(self):
+        ipod = install.boot.checkm8.Device(install.boot.Mode.PWNED_DFU, cpid=0x7000, bdid=0x10)
+        with mock.patch.object(install.boot, "detect", return_value=ipod), mock.patch.object(install.boot.toolchain, "run") as sent, \
+                mock.patch.object(install.boot.checkm8, "reset"):
+            with self.assertRaisesRegex(N0irError, "iPhone6,1"):
+                install.boot.boot_images(mock.Mock(), devices.IPHONE6_1)
+        sent.assert_not_called()
+
+    @quiet
+    def test_the_ipods_boot_chain(self):
+        boot = install.boot
+        dev = boot.checkm8.Device(boot.Mode.PWNED_DFU, cpid=0x7000, bdid=0x10)
+        imgs = mock.Mock(ibss="IBSS", ibec="IBEC", devicetree="DT", kernelcache="KC", ramdisk=None, logo=None)
+        with mock.patch.object(boot, "detect", return_value=dev), mock.patch.object(boot.toolchain, "run") as run, \
+                mock.patch.object(boot.checkm8, "reset") as reset, mock.patch.object(boot, "_wait_for_recovery"), \
+                mock.patch.object(boot.time, "sleep"):
+            boot.boot_images(imgs, devices.IPOD7_1)
+        self.assertTrue(reset.called)
+        self.assertEqual(["".join(c.args[1]) for c in run.call_args_list],
+                         ["-fIBSS", "-fIBEC", "-fDT", "-cdevicetree", "-fKC", "-cbootx"])
+
+    def boot_iphone6_1(self, *outcomes):
+        """What goes to iPhone6,1, in order, when the uploads end like this; every later one works."""
+        boot, log = install.boot, []
+        results = iter(outcomes)
+        rom = boot.checkm8.Device(boot.Mode.PWNED_DFU, cpid=0x8960, bdid=0)
+        imgs = mock.Mock(ibss="IBSS", ibec="IBEC", devicetree="DT", ramdisk="RD", kernelcache="KC", logo=None)
+
+        def upload(path):
+            log.append(path)
+            return next(results, boot.Sent.DONE)
+
+        def run(_tool, args, **_):
+            log.append(args[1])
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        with mock.patch.object(boot, "detect", side_effect=[rom] + [boot.checkm8.Device(boot.Mode.RECOVERY)] * 9), \
+                mock.patch.object(boot, "_upload", side_effect=upload), mock.patch.object(boot.toolchain, "run", side_effect=run), \
+                mock.patch.object(boot, "_ask_replug", side_effect=lambda: log.append("replug")), \
+                mock.patch.object(boot.checkm8, "reset") as reset, mock.patch.object(boot.time, "sleep"):
+            try:
+                boot.boot_images(imgs, devices.IPHONE6_1)
+            except N0irError:
+                log.append("stopped")
+        reset.assert_not_called()
+        return log
+
+    @quiet
+    def test_iphone6_1_boot_chain(self):
+        S = install.boot.Sent
+        rest = ["DT", "devicetree", "RD", "ramdisk", "KC", "bootx"]
+        self.assertEqual(self.boot_iphone6_1(), ["IBSS", "IBEC"] + rest)
+        by_hand = ["IBSS", "IBEC", "IBEC", "IBSS", "IBEC", "replug", "IBEC"] + rest
+        self.assertEqual(self.boot_iphone6_1(S.SILENT, S.STUCK, S.SILENT, S.DONE, S.NO_DEVICE), by_hand)
+        self.assertEqual(self.boot_iphone6_1(S.DONE, S.STUCK, S.STUCK, S.DONE, S.NO_DEVICE), by_hand)
+        self.assertEqual(self.boot_iphone6_1(S.DONE, S.NO_DEVICE), ["IBSS", "IBEC", "replug", "IBEC"] + rest)
+        self.assertEqual(self.boot_iphone6_1(S.SILENT, S.STUCK, S.SILENT), ["IBSS", "IBEC", "IBEC", "IBSS", "IBEC"] + rest)
+
+    @quiet
+    def test_iphone6_1_boot_stops_at_anything_else(self):
+        S = install.boot.Sent
+        self.assertEqual(self.boot_iphone6_1(S.NO_DEVICE), ["IBSS", "stopped"])
+        self.assertEqual(self.boot_iphone6_1(S.SILENT, S.STUCK, S.SILENT, S.SILENT), ["IBSS", "IBEC", "IBEC", "IBSS", "stopped"])
+        self.assertEqual(self.boot_iphone6_1(S.SILENT, S.STUCK, S.SILENT, S.DONE, S.NO_DEVICE, S.STUCK)[-3:], ["replug", "IBEC", "stopped"])
+        self.assertEqual(self.boot_iphone6_1(S.DONE, S.DONE, S.STUCK), ["IBSS", "IBEC", "DT", "stopped"])
+
+    @quiet
+    def test_reading_irecovery(self):
+        """With a stand-in that prints like irecovery and then ends or hangs."""
+        S, tool = install.boot.Sent, os.path.join(self.dir, "irecovery")
+        for script, expected in (
+                ("printf '\\r[== ] 50.0%%'; printf '\\r[====] 100.0%%\\n'", S.DONE),
+                ("printf '\\r[== ] 83.5%%'; exec sleep 60", S.STUCK),
+                ("printf '\\r[====] 100.0%%'; sleep 1; echo", S.DONE),          # still finishing: not stopped
+                ("exit 0", S.SILENT),
+                ("exec sleep 60", S.SILENT),
+                ("echo 'ERROR: Unable to connect to device' >&2; exit 255", S.NO_DEVICE),
+                ("printf '\\r[== ] 50.0%%'; echo 'ERROR: broken' >&2; exit 1", S.FAILED)):
+            with open(tool, "w") as f:
+                f.write("#!/bin/sh\n" + script + "\n")
+            os.chmod(tool, 0o755)
+            with mock.patch.object(install.boot.toolchain, "find", return_value=tool):
+                self.assertIs(install.boot._upload("x.img4", stall=0.5, silence=1.5), expected, script)
+
+    def test_a_trial_does_not_start_as_a_restore(self):
+        self.assertIn("-restore", install.images.installer_boot_args())
+        for word in ("-restore", "nand-enable-reformat"):
+            self.assertNotIn(word, install.images.installer_boot_args(writing=False))
+
+    def test_ipod7_1_adds_no_extra_boot_args_but_iphone6_1_does(self):
+        self.assertEqual(devices.IPOD7_1.extra_args, "")
+        for args in (install.images.ios6_boot_args(), install.images.installer_boot_args()):
+            self.assertNotIn("hwpagesize", args)
+        for build in (install.images.ios6_boot_args, install.images.installer_boot_args):
+            self.assertIn("radar_20804515=0 -use_hwpagesize", build(extra=devices.IPHONE6_1.extra_args))
 
     @quiet
     def test_clearing_the_passcode_touches_only_that_file(self):
@@ -405,7 +575,7 @@ int main(int argc, char **argv) {
 
 @unittest.skipUnless(sys.platform == "darwin" and shutil.which("cc"), "needs a Mac with a C compiler")
 class TestUnpackingCode(Trees):
-    """The iPod's own unpacking code, compiled for this computer. Owners are left out: they need root."""
+    """The device's own unpacking code, compiled for this computer. Owners are left out: they need root."""
 
     def test_round_trip(self):
         long = "usr/lib/" + "/".join(["a long folder name"] * 9) + "/" + "f" * 120
@@ -414,7 +584,7 @@ class TestUnpackingCode(Trees):
         with open(path, "wb") as f:
             f.write(b"z" * 700001)
         what, _ = flash.items(os.path.join(self.dir, "stock"), os.path.join(self.dir, "new"))
-        code = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools/ipod/installer/installer.c")
+        code = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools/device/installer/installer.c")
         src, prog, out = (os.path.join(self.dir, n) for n in ("t.c", "t", "out"))
         with open(src, "w", encoding="utf-8") as f:
             f.write(HARNESS % code)
@@ -444,15 +614,15 @@ class TestSources(unittest.TestCase):
     @quiet
     def test_wrong_files_are_not_used_and_nothing_downloads_unasked(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"N0IR_HOME": d}):
-            with open(os.path.join(d, IPOD_TOUCH_6.ticket.name), "wb") as f:
-                f.write(b"x" * IPOD_TOUCH_6.ticket.size)
+            with open(os.path.join(d, IPOD7_1.ticket.name), "wb") as f:
+                f.write(b"x" * IPOD7_1.ticket.size)
             memory = sources.Memory(os.path.join(d, "m.json"))
-            self.assertIsNone(sources.locate(IPOD_TOUCH_6.ticket, memory, [d]))
+            self.assertIsNone(sources.locate(IPOD7_1.ticket, memory, [d]))
             with mock.patch.object(sources, "locate", return_value=None), \
                     mock.patch.object(console, "ask", return_value=False), \
                     mock.patch.object(sources, "download") as download:
                 with self.assertRaises(N0irError):
-                    sources.collect(memory, [], (IPOD_TOUCH_6.ticket, sources.IOS6))
+                    sources.collect(memory, [], (IPOD7_1.ticket, sources.IOS6))
                 download.assert_not_called()
 
 
@@ -472,8 +642,8 @@ class TestChoices(unittest.TestCase):
 
 
 class TestLooks(unittest.TestCase):
-    def test_terminal_and_ipod_share_the_logo(self):
-        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools/ipod/installer/screen.h")
+    def test_terminal_and_installer_share_the_logo(self):
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools/device/installer/screen.h")
         with open(path, encoding="utf-8") as f:
             body = re.search(r"LOGO\[[^=]*=\s*\{(.*?)\};", f.read(), re.S).group(1)
         self.assertEqual(re.findall(r'"([^"]*)"', body), console.LOGO)

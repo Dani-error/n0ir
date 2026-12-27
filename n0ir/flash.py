@@ -1,4 +1,4 @@
-# n0ir - iOS 6 on the iPod touch 6G.
+# n0ir - iOS 6 on 64-bit iOS devices.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 """The files of a fresh install, as two tar streams: stock iOS 6 with the adapted tree over it.
@@ -112,7 +112,7 @@ def size(what: list[Item]) -> int:
 
 
 def content(what: list[Item]) -> int:
-    """Bytes the files take on the iPod, in 4 KB blocks."""
+    """Bytes the files take on the device, in 4 KB blocks."""
     return sum(-(-os.lstat(i.source).st_size // 4096) * 4096 for i in what)
 
 

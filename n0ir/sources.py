@@ -1,4 +1,4 @@
-# n0ir - iOS 6 on the iPod touch 6G.
+# n0ir - iOS 6 on 64-bit iOS devices.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 """The files n0ir starts from: found on this computer, or downloaded from where they were published.
@@ -37,7 +37,7 @@ class Source:
 
 
 IOS6 = Source(
-    "iPhone5,1_6.1.4_10B350_Restore.ipsw", "iOS 6.1.4 for the iPhone 5: the system that gets installed",
+    "iPhone5,1_6.1.4_10B350_Restore.ipsw", "iOS 6.1.4 for iPhone5,1: the system that gets installed",
     "https://secure-appldnld.apple.com/iOS6.1/091-3403.20130502.Xerz1/iPhone5,1_6.1.4_10B350_Restore.ipsw",
     1037550400, "02f6073dbef688185f721455b795efd9501babd2976c8d2def70fdd9abadf20e")
 FFMPEG = Source(

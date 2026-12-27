@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 
-STUB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ipod/system/passcode_stub.s")
+STUB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "device/system/passcode_stub.s")
 BASE = 0x3554DF90                               # MobileKeyBag's "get lock state"
 CHANGE, BLOB = 0x3554B2DC, 0x3554B34C           # MKBKeyBagChangeSystemSecret, MKBKeyBagCopySytemSecretBlob
 FILE_OFFSET = 0x30000000                        # text mapping: address - file offset

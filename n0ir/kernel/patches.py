@@ -1,4 +1,4 @@
-# n0ir - iOS 6 on the iPod touch 6G.
+# n0ir - iOS 6 on 64-bit iOS devices.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Kernel patch finders for the iPod7,1 iOS 10.2.1 (14D27) kernelcache.
@@ -506,7 +506,7 @@ def commpage_mirror(kc: KernelCache) -> PatchResult:
     mapped AT 0xFFFF1000 exactly — mapping at 0xFFFF0000 (+content offset) can't
     work, because the one 4 KB data page would sit at the wrong 4 KB slot.
 
-    FIX (cause confirmed on the iPod with a small armv7 test program): rewrite both `mov w1` to
+    FIX (cause confirmed on iPod7,1 with a small armv7 test program): rewrite both `mov w1` to
     #-0xefff (0x129DFFE1 = MOVN w1,#0xEFFF = user base 0xFFFF1000). 0xFFFF1000 is
     4 KB-aligned, which the mapper's alignment gate (`and x9,x9,va; cbnz x9,panic`
     with the 4 KB page mask 0xFFF) accepts. No content-offset hook: the data page
@@ -1093,7 +1093,7 @@ def amfi_inherit_ipc_ports(kc: KernelCache) -> PatchResult:
 # ------------------------------------------------- Skeuse se.py #9-#12, #14, #15
 # Userland-facing ABI patches the first port skipped. Without them iOS 6 boots
 # to a live but dark userland: every daemon runs, nothing is drawn and USB never
-# configures (observed on the iPod, Dec 23). Each one is located structurally
+# configures (observed on iPod7,1, Dec 23). Each one is located structurally
 # (MIG subsystem table, IOKit sMethods tables found by their argument-check
 # signature, function-relative hooks) and every original word is asserted.
 
@@ -1382,7 +1382,7 @@ def iomfb_compat(kc: KernelCache) -> PatchResult:
 # The arg-struct offsets (0x48 scalarOutput, 0x50 scalarOutputCount, 0x58
 # structureOutput, 0x60 structureOutputCount) are IOKit-ABI-stable across iOS 10,
 # and every branch in the cave is cave-relative, so the 35 words are fully
-# position-independent -- identical on the SE (n69) and our iPod (n102).
+# position-independent -- identical on the SE (n69) and iPod7,1 (n102).
 _AKS_P27_CAVE = [
     0x34000421, 0x7100043f, 0x540003e0, 0x7100583f, 0x540003a0, 0x71001c3f,
     0x54000100, 0x7100443f, 0x54000100, 0x71005c3f, 0x540001a0, 0x52805840,

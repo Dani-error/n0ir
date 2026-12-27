@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# n0ir - iOS 6 on iPod touch 6G. SPDX-License-Identifier: GPL-2.0-or-later
+# n0ir - iOS 6 on 64-bit iOS devices. SPDX-License-Identifier: GPL-2.0-or-later
 # Assisted-by: Claude Code
 """Build the iOS 10.2.1 GL stack for iOS 6 in one go: extract, bind to the shim, rebuild, pack, sign.
 

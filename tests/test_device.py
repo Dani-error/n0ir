@@ -1,11 +1,11 @@
-# n0ir - iOS 6 on the iPod touch 6G.
+# n0ir - iOS 6 on 64-bit iOS devices.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Tests for device-serial identification across boot modes.
 
 Regression: PongoOS advertises the same CPID/BDID/ECID serial as DFU, so a
 device in PongoOS must be identified (not reported as 'unknown'). This serial
-format is the one a real iPod touch 6G returned in PongoOS.
+format is the one a real iPod7,1 returned in PongoOS.
 """
 import subprocess
 import unittest
@@ -30,13 +30,13 @@ class TestIdentify(unittest.TestCase):
         self.assertEqual(d.mode, Mode.PONGO)
         self.assertEqual(d.cpid, 0x7000)
         self.assertEqual(d.bdid, 0x10)
-        self.assertIs(d.target, devices.IPOD_TOUCH_6)
+        self.assertIs(d.target, devices.IPOD7_1)
         self.assertEqual(d.target.product_type, "iPod7,1")
 
     def test_dfu_is_identified(self):
         d = _identify(Mode.DFU, DFU_SERIAL)
         self.assertEqual(d.cpid, 0x7000)
-        self.assertIs(d.target, devices.IPOD_TOUCH_6)
+        self.assertIs(d.target, devices.IPOD7_1)
         self.assertEqual(d.srtg, "[iBoot-2261.30.37]")
 
     def test_unknown_chip_has_no_target(self):
@@ -64,7 +64,7 @@ class TestPwndParsing(unittest.TestCase):
 
     def test_pwned_serial_still_identifies_chip(self):
         d = _identify(Mode.PWNED_DFU, PWNED_DFU_SERIAL)
-        self.assertIs(d.target, devices.IPOD_TOUCH_6)
+        self.assertIs(d.target, devices.IPOD7_1)
 
 
 class TestNormalModeIdentification(unittest.TestCase):
@@ -80,7 +80,7 @@ class TestNormalModeIdentification(unittest.TestCase):
 
         self.assertEqual(d.mode, Mode.NORMAL)
         self.assertEqual(d.product_type, "iPod7,1")
-        self.assertIs(d.target, devices.IPOD_TOUCH_6)
+        self.assertIs(d.target, devices.IPOD7_1)
         self.assertEqual(d.describe(), "iPod7,1 in normal (booted iOS)")
         run.assert_called_once_with(
             ["/usr/bin/ideviceinfo", "-k", "ProductType"],
@@ -125,6 +125,17 @@ class TestCheckm8(unittest.TestCase):
                 return checkm8.pwn().mode, run.call_count, guide.call_count
             except ExploitError as exc:
                 return str(exc), run.call_count, guide.call_count
+
+    def test_iphone6_1_shows_gaster_and_gets_more_tries(self):
+        a7 = device.by_chip(0x8960, 0)
+        with mock.patch.object(checkm8.toolchain, "run") as run, \
+                mock.patch.object(checkm8, "wait_for", side_effect=[Device(m) for m in (
+                    Mode.DFU, Mode.NORMAL, Mode.DFU, Mode.DFU, Mode.PWNED_DFU)]), \
+                mock.patch.object(checkm8.dfu, "require_dfu", return_value=Device(Mode.DFU, target=a7)), \
+                mock.patch.object(checkm8.dfu, "guide") as guide, mock.patch("builtins.print"):
+            self.assertIs(checkm8.pwn().mode, Mode.PWNED_DFU)
+        self.assertEqual((run.call_count, guide.call_count), (5, 1))
+        self.assertFalse(run.call_args.kwargs["capture"])
 
     def test_works_at_once(self):
         self.assertEqual(self.pwn([0], [Mode.PWNED_DFU]), (Mode.PWNED_DFU, 1, 0))

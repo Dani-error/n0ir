@@ -1,13 +1,13 @@
-# n0ir - iOS 6 on the iPod touch 6G.
+# n0ir - iOS 6 on 64-bit iOS devices.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""tools/sdk, our own headers for the iPod's programs, against the SDK from Xcode."""
+"""tools/sdk, our own headers for the device's programs, against the SDK from Xcode."""
 import os
 import re
 import subprocess
 import unittest
 
-from n0ir import ipodtools
+from n0ir import devicetools
 
 TOOLS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools")
 SDK = os.path.join(TOOLS, "sdk")
@@ -48,7 +48,7 @@ def expressions() -> list[str]:
     return out + list(MACROS)
 
 
-@unittest.skipUnless(ipodtools.xcode(), "needs Xcode")
+@unittest.skipUnless(devicetools.xcode(), "needs Xcode")
 class TestHeaders(unittest.TestCase):
     def test_they_say_the_same_as_apples(self):
         sdk = subprocess.run(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], capture_output=True, text=True, check=True).stdout.strip()

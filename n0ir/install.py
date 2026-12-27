@@ -1,10 +1,10 @@
-# n0ir - iOS 6 on the iPod touch 6G.
+# n0ir - iOS 6 on 64-bit iOS devices.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""`n0ir install`: from an iPod on Apple's latest iOS to iOS 6.
+"""`n0ir install`: from a device on Apple's latest iOS to iOS 6.
 
 prepare()  on the computer only: collect the inputs, build every file once, keep them in work/.
-install()  boot the installer (a ramdisk that runs tools/ipod/installer/installer.c) and drive it:
+install()  boot the installer (a ramdisk that runs tools/device/installer/installer.c) and drive it:
            partition, format, copy both volumes, check. Everything it decides is decided here.
 """
 from __future__ import annotations
@@ -18,14 +18,15 @@ import tempfile
 import time
 from dataclasses import dataclass
 
-from . import agent, boot, bootlogo, console, dfu, firmware, flash, gpt, hfs, images, ios6, ipodtools, sources, toolchain
+from . import agent, boot, bootlogo, console, devicetools, dfu, firmware, flash, gpt, hfs, images, ios6, sources, toolchain
 from . import jailbreak as jb
-from .devices import IPOD_TOUCH_6
+from .devices import IPOD7_1, Profile
 from .errors import DeviceError, N0irError
-from .ipodtools import fingerprint, script, tool
+from .devicetools import fingerprint, script, tool
+from .parts import Gpu
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DEVICE = IPOD_TOUCH_6       # the only one so far
+DEVICE = IPOD7_1       # changed by use()
 SPARE = 512 << 20           # free space iOS 6 keeps on its system partition
 
 
@@ -37,14 +38,26 @@ class Options:
     verbose: bool = False
     folders: tuple[str, ...] = ()   # where to look for the IPSWs
     yes: bool = False               # download without asking
-
-
-def path(name: str) -> str:
-    return os.path.join(sources.home(), name)
+    full_kernel: bool = False       # `--test` only: the installer on the kernel iOS 6 gets
 
 
 BOOT, INSTALLER, TREE = "boot", "installer", "ios6_adapted"
-HELPERS, GPU, KEYS, DEBS = "ios6_helpers", "ios6_gpu", "ssh", "jailbreak/debs"
+FULL_KERNEL = "installer_full_kernel"           # the installer again, with every kernel patch
+HELPERS, PROGRAMS = "ios6_helpers", "ios6_programs"        # our programs: for every device, for this model
+GPU, KEYS, DEBS = "ios6_gpu", "ssh", "jailbreak/debs"
+PER_DEVICE = (BOOT, INSTALLER, FULL_KERNEL, TREE, GPU, PROGRAMS)      # the rest of work/ is the same for every device
+
+
+def use(device: Profile) -> None:
+    """Work with this device from now on."""
+    global DEVICE
+    DEVICE = device
+
+
+def path(name: str) -> str:
+    """Where something is in work/. What belongs to one device is in a folder of its own, except for iPod7,1."""
+    own = DEVICE is not IPOD7_1 and name.split("/")[0].removesuffix(".new") in PER_DEVICE
+    return os.path.join(sources.home(), *([DEVICE.product_type] if own else []), name)
 
 
 # ---------------------------------------------------------------- on the computer
@@ -76,48 +89,75 @@ def _need_space(size: int) -> None:
 
 
 def build_tools(opt: Options) -> None:
-    """`n0ir tools`: only build the iPod's programs, without Apple's firmware."""
+    """`n0ir tools`: only build the device's programs, without Apple's firmware."""
     check_computer()
-    os.makedirs(path(HELPERS), exist_ok=True)
     memory = sources.Memory(path("prepared.json"))
     sources.vendored(yes=opt.yes)
     found = sources.collect(memory, list(opt.folders), (sources.FFMPEG,), yes=opt.yes)
-    ipodtools.build(path(HELPERS), found[sources.FFMPEG.name], memory, yes=opt.yes)
-    console.ok(f"the iPod's programs are in {path(HELPERS)}")
+    devicetools.build(path(HELPERS), found[sources.FFMPEG.name], memory, model=DEVICE.product_type,
+                      programs=path(PROGRAMS), yes=opt.yes)
+    console.ok(f"the device's programs are in {path(HELPERS)} and {path(PROGRAMS)}")
 
 
-def prepare(opt: Options) -> dict[str, str]:
-    """Build what is missing or out of date. Nothing here touches the iPod.
+def prepare(opt: Options, *, system: bool = True) -> dict[str, str]:
+    """Build what is missing or out of date. Nothing here touches the device.
 
-    Returns where the inputs are, by name.
+    Returns where the inputs are, by name. `system` False: only the installer, not iOS 6's files.
     """
+    whole = DEVICE.reached("install")       # else its files are only made to look at: nothing sends them
     check_computer()
     os.makedirs(sources.home(), exist_ok=True)
     memory = sources.Memory(path("prepared.json"))
     sources.vendored(yes=opt.yes)
-    found = sources.collect(memory, list(opt.folders), (DEVICE.ios10, sources.IOS6, DEVICE.ticket, sources.FFMPEG), yes=opt.yes)
-    ipsw10, ipsw6 = found[DEVICE.ios10.name], found[sources.IOS6.name]
-    ticket = found[DEVICE.ticket.name]
+    wanted = (DEVICE.ios10, *((sources.IOS6,) if system else ()), DEVICE.ticket, sources.FFMPEG)
+    found = sources.collect(memory, list(opt.folders), wanted, yes=opt.yes)
+
+    def key(name: str) -> str:
+        """iPod7,1's results have plain names, the other devices' carry theirs."""
+        return name if name == "tools" or DEVICE is IPOD7_1 else f"{DEVICE.product_type} {name}"
 
     def todo(name: str, output: str, *inputs: object) -> str | None:
         """The new fingerprint when `output` has to be made, else None."""
         now = fingerprint(name, *inputs)
-        return None if os.path.exists(path(output)) and memory.get(name) == now else now
+        return None if os.path.exists(path(output)) and memory.get(key(name)) == now else now
 
-    console.step("Building the iPod's files (only what changed)")
+    console.step("Building the device's files (only what changed)")
     ours = [os.path.join(sources.VENDOR, m) for m in sources.MODULES if "/" not in m and m != "x264"]
-    if new := todo("tools", toolchain.BUILT, *tool("scripts/build_host.sh", "ipod/tweaks/n0ir_tweakfix.c"), *ours):
+    if new := todo("tools", toolchain.BUILT, *tool("scripts/build_host.sh", "device/tweaks/n0ir_tweakfix.c"), *ours):
         script("gaster, img4 and iBoot64Patcher", *tool("scripts/build_host.sh"), path(toolchain.BUILT))
         memory.set("tools", new)
-    os.makedirs(path(HELPERS), exist_ok=True)
-    ipodtools.build(path(HELPERS), found[sources.FFMPEG.name], memory, yes=opt.yes)
+    devicetools.build(path(HELPERS), found[sources.FFMPEG.name], memory, model=DEVICE.product_type,
+                      programs=path(PROGRAMS), yes=opt.yes)
 
-    gpu = todo("gpu", GPU, *tool("python/gpu", "ipod/gpu"), os.path.join(_ROOT, "n0ir", "sign.py"),
-               *(path(f"{HELPERS}/{n}") for n in ("n0ir_chroot", "OpenGLES", "libn0irGPUCompat.dylib", "agx_compilerd")))
+    chain = [os.path.join(_ROOT, "n0ir", n) for n in ("images.py", "bootlogo.py", "devices", "kernel")] + [memory.get("tools")]
+    fw = firmware.Firmware(found[DEVICE.ios10.name])
+    if system:
+        _prepare_system(opt, found, memory, key, todo, chain, fw)
+    name, stage = (FULL_KERNEL, 3) if opt.full_kernel else (INSTALLER, 2)
+    if new := todo(name, name, *chain, path(f"{HELPERS}/{devicetools.INSTALLER}"), os.path.join(_ROOT, "n0ir", "hfs.py"),
+                      opt.verbose):
+        console.info("· boot images for the installer")
+        prep = images.Preparer(fw, DEVICE, workdir=path(name))
+        prep.build(found[DEVICE.ticket.name], max_stage=stage,
+                   boot_args=images.installer_boot_args(verbose=opt.verbose, writing=whole and not opt.full_kernel, extra=DEVICE.extra_args))
+        _ramdisk(prep)
+        memory.set(key(name), new)
+    if opt.jailbreak:
+        jb.fetch(path(DEBS))
+    console.ok(f"Everything is ready in {sources.home()}")
+    return found
+
+
+def _prepare_system(opt: Options, found: dict[str, str], memory: sources.Memory, key, todo, chain: list, fw: firmware.Firmware) -> None:
+    """iOS 6's changed files, and the images that start it."""
+    ipsw10, ipsw6 = found[DEVICE.ios10.name], found[sources.IOS6.name]
+    draws = any(isinstance(p, Gpu) for p in DEVICE.parts)
+    gpu = draws and todo("gpu", GPU, *tool("python/gpu", "device/gpu"), os.path.join(_ROOT, "n0ir", "sign.py"),
+               *(path(f"{PROGRAMS}/{n}") for n in ("n0ir_chroot", "OpenGLES", "libn0irGPUCompat.dylib", "agx_compilerd")))
     package = [os.path.join(_ROOT, "n0ir", n) for n in ("ios6.py", "parts", "devices", "data")]
     ssh = (jb.ssh_root(path(DEBS), path("ssh_root")), path(KEYS)) if opt.ssh else None
     with_ssh = [os.path.join(ssh[0], f) for f in ios6.SSH_FILES] + [ssh[1]] if ssh else []
-    tree = todo("tree", TREE, *package, path(HELPERS), gpu or memory.get("gpu"), opt.keychain, *with_ssh)
+    tree = todo("tree", TREE, *package, path(HELPERS), path(PROGRAMS), gpu or memory.get(key("gpu")), opt.keychain, *with_ssh)
     if gpu or tree:
         if not os.path.exists(path("ios6_root.dmg")):
             _need_space(2100 << 20)
@@ -128,43 +168,30 @@ def prepare(opt: Options) -> dict[str, str]:
                                                          only=DEVICE.from_ios10))
             if gpu:
                 shutil.rmtree(path(GPU + ".new"), ignore_errors=True)
-                script("GPU drawing", sys.executable, *tool("python/gpu/build_overlay.py"), root10, path(HELPERS),
+                script("GPU drawing", sys.executable, *tool("python/gpu/build_overlay.py"), root10, path(PROGRAMS),
                        path(GPU + ".new"))
                 _replace(path(GPU + ".new"), path(GPU))
-                memory.set("gpu", gpu)
+                memory.set(key("gpu"), gpu)
             root6 = stack.enter_context(sources.mounted(image6))
             shutil.rmtree(path(TREE + ".new"), ignore_errors=True)
-            ios6.build_tree(DEVICE, root6, path(TREE + ".new"), helpers=path(HELPERS), ios10=root10, gpu=path(GPU),
-                            keychain=opt.keychain, ssh=ssh)
+            ios6.build_tree(DEVICE, root6, path(TREE + ".new"), helpers=path(HELPERS), programs=path(PROGRAMS), ios10=root10,
+                            gpu=path(GPU) if draws else None, keychain=opt.keychain, ssh=ssh)
             _replace(path(TREE + ".new"), path(TREE))
-            memory.set("tree", fingerprint("tree", *package, path(HELPERS), memory.get("gpu"), opt.keychain, *with_ssh))
+            memory.set(key("tree"), fingerprint("tree", *package, path(HELPERS), path(PROGRAMS), memory.get(key("gpu")), opt.keychain, *with_ssh))
 
-    chain = [os.path.join(_ROOT, "n0ir", n) for n in ("images.py", "bootlogo.py", "devices", "kernel")] + [memory.get("tools")]
-    fw = firmware.Firmware(ipsw10)
     if new := todo("boot", BOOT, *chain, opt.verbose):
         console.info("· boot images for iOS 6")
         images.Preparer(fw, DEVICE, workdir=path(BOOT)).build(
-            ticket, boot_args=images.ios6_boot_args(verbose=opt.verbose), max_stage=3)
+            found[DEVICE.ticket.name], boot_args=images.ios6_boot_args(verbose=opt.verbose, extra=DEVICE.extra_args), max_stage=3)
         with sources.mounted(sources.ios6_image(ipsw6)) as root6:
             bootlogo.build(root6, path(BOOT))
-        memory.set("boot", new)
-    if new := todo("installer", INSTALLER, *chain, path(f"{HELPERS}/{ipodtools.INSTALLER}"), os.path.join(_ROOT, "n0ir", "hfs.py"),
-                      opt.verbose):
-        console.info("· boot images for the installer")
-        prep = images.Preparer(fw, DEVICE, workdir=path(INSTALLER))
-        prep.build(ticket, boot_args=images.installer_boot_args(verbose=opt.verbose), max_stage=2)
-        _ramdisk(prep)
-        memory.set("installer", new)
-    if opt.jailbreak:
-        jb.fetch(path(DEBS))
-    console.ok(f"Everything is ready in {sources.home()}")
-    return found
+        memory.set(key("boot"), new)
 
 
 def _ramdisk(prep: images.Preparer) -> None:
     """Apple's restore ramdisk with our installer in place of its restore program."""
     dmg = prep.payload(firmware.RESTORE_RAMDISK, "ramdisk.dmg")
-    with open(path(f"{HELPERS}/{ipodtools.INSTALLER}"), "rb") as f:
+    with open(path(f"{HELPERS}/{devicetools.INSTALLER}"), "rb") as f:
         hfs.replace(dmg, "usr/local/bin/restored_external", f.read())
     prep._stitch(dmg, "ramdisk.img4", "rdsk")
 
@@ -173,30 +200,34 @@ def ready(name: str = BOOT) -> bool:
     return os.path.isfile(path(f"{name}/kernelcache.img4"))
 
 
-# ---------------------------------------------------------------- on the iPod
+# ---------------------------------------------------------------- on the device
 def boot_ios6(*, tweaks: bool = True) -> None:
     """`tweaks` False: this start only, nothing installed through Cydia is loaded into iOS 6 or its apps."""
     DEVICE.need("install")
     if not ready():
-        raise N0irError("nothing to boot yet; run `n0ir install`, or `n0ir prepare` if the iPod already has iOS 6")
+        raise N0irError("nothing to boot yet; run `n0ir install`, or `n0ir prepare` if the device already has iOS 6")
     chain = boot.BootImages.from_dir(path(BOOT))
     if not tweaks:
         chain.ibec = images.ibec_without_tweaks(path(BOOT))
         console.info("Tweaks stay off until the next `n0ir boot`. Remove the one that causes trouble in Cydia.")
-    boot.boot_images(chain)
+    boot.boot_images(chain, DEVICE)
 
 
-def start_installer() -> tuple[agent.Installer, agent.Hello]:
-    DEVICE.need("ram")
+def start_installer(*, trial: bool = False, name: str = INSTALLER) -> tuple[agent.Installer, agent.Hello]:
+    """`trial`: reads only, so it may also be the first thing ever started on a new device."""
+    DEVICE.need("study" if trial else "ram")
     try:
         link, hello = agent.find(1)         # still running from `n0ir install --test`
+        if name != INSTALLER:               # it cannot say which kernel it runs on
+            link.close()
+            raise N0irError("an installer is already running, maybe on the other kernel. Enter DFU mode and try again")
     except DeviceError:
-        boot.boot_images(boot.BootImages.from_dir(path(INSTALLER)))
-        console.info("Waiting for the installer to start on the iPod")
+        boot.boot_images(boot.BootImages.from_dir(path(name)), DEVICE)
+        console.info("Waiting for the installer to start on the device")
         link, hello = agent.find()
     if (hello.model, hello.board.upper()) != (DEVICE.product_type, DEVICE.board.upper()):
         link.close()
-        raise N0irError(f"this is a {hello.model} ({hello.board}), not an {DEVICE.name}; nothing was changed")
+        raise N0irError(f"this is a {hello.model} ({hello.board}), not an {DEVICE.product_type}; nothing was changed")
     console.ok(f"Connected (screen: {hello.display})")
     return link, hello
 
@@ -239,7 +270,7 @@ def write_table(link: agent.Installer, disk: gpt.Disk) -> None:
     for at, data in ((disk.backup, backup), (1, primary)):
         link.write("disk0", at * disk.block, data)
         if link.read("disk0", at * disk.block, len(data)) != data:
-            raise N0irError("the iPod did not keep the new partition table")
+            raise N0irError("the device did not keep the new partition table")
     link.ask("sync")
     console.ok("Partition table written")
 
@@ -306,15 +337,15 @@ def fill(link: agent.Installer, system: list[flash.Item], data: list[flash.Item]
 
 def confirm(erase: bool) -> None:
     console.info("")
-    console.warn(f"{console.BOLD}This erases the iPod: every photo, app, account and setting on it.{console.RESET}")
+    console.warn(f"{console.BOLD}This erases the device: every photo, app, account and setting on it.{console.RESET}")
     console.info("Going back to iOS 12 later is possible: enter DFU and restore with Finder on a Mac or iTunes on Windows.")
-    console.info("iOS 6 needs this computer to start: every time the iPod was off, enter DFU and run `n0ir boot`.")
+    console.info("iOS 6 needs this computer to start: every time the device was off, enter DFU and run `n0ir boot`.")
     if erase:
         return
     if not sys.stdin.isatty():
         raise N0irError("not erasing without being asked: add --erase")
     if input(f"  {console.YELLOW}?{console.RESET} Type erase to go on: ").strip().lower() != "erase":
-        raise N0irError("stopped; the iPod was not changed")
+        raise N0irError("stopped; the device was not changed")
 
 
 def install(opt: Options, *, erase: bool = False) -> None:
@@ -333,7 +364,7 @@ def install(opt: Options, *, erase: bool = False) -> None:
             dfu.guide()
             link, _ = start_installer()
             if not partition(link):
-                raise N0irError("the iPod does not show its new partitions; run `n0ir install` again")
+                raise N0irError("the device does not show its new partitions; run `n0ir install` again")
         with sources.mounted(image) as stock, tempfile.TemporaryDirectory() as tmp:
             system, data = flash.items(stock, path(TREE))
             if extra:
@@ -350,8 +381,8 @@ def install(opt: Options, *, erase: bool = False) -> None:
     finally:
         link.close()
     console.step("iOS 6 is installed")
-    console.info("Enter DFU once more to start it. From now on, starting the iPod is always: DFU, then `n0ir boot`.")
-    console.info("The first start opens iOS 6's Setup. Choose to set the iPod up as new there, not to restore a backup.")
+    console.info("Enter DFU once more to start it. From now on, starting the device is always: DFU, then `n0ir boot`.")
+    console.info("The first start opens iOS 6's Setup. Choose to set the device up as new there, not to restore a backup.")
     dfu.guide()
     boot_ios6()
 
@@ -385,7 +416,7 @@ def jailbreak(live: ios6.Live | None, *, add: bool = True) -> None:
     if not add:
         if live is None:
             raise N0irError("removing the jailbreak needs iOS 6 running, with SSH on it (docs/install.md); "
-                            "without SSH, `n0ir install --no-jailbreak` starts fresh and erases the iPod")
+                            "without SSH, `n0ir install --no-jailbreak` starts fresh and erases the device")
         console.step("Removing the jailbreak")
         jb.remove(live)
         console.ok("Cydia, its packages and the added certificates are gone")
@@ -396,18 +427,18 @@ def jailbreak(live: ios6.Live | None, *, add: bool = True) -> None:
     tree = jailbreak_files(image)
     if live:
         jb.install(live, tree)
-        console.ok("Cydia is on the home screen; the iPod's screen restarts once now")
+        console.ok("Cydia is on the home screen; the device's screen restarts once now")
         return
     link, _ = start_installer()
     try:
         disk, parts = read_table(link)
         if parts is None or not gpt.is_ios6(disk, parts):
-            raise N0irError("there is no iOS 6 on this iPod; nothing was changed")
+            raise N0irError("there is no iOS 6 on this device; nothing was changed")
         link.screen(-1, "Adding the jailbreak", "Nothing is erased")
         with _volumes(link):
             build = link.cat("/mnt1/System/Library/CoreServices/SystemVersion.plist") or b""
             if b"10B350" not in build:
-                raise N0irError("this iPod does not have n0ir's iOS 6; nothing was changed")
+                raise N0irError("this device does not have n0ir's iOS 6; nothing was changed")
             if link.cat("/mnt2" + jb.STATE[len("/" + flash.VAR):] + "/new") is not None:
                 raise N0irError("the jailbreak is installed already")
             with sources.mounted(image) as stock, tempfile.TemporaryDirectory() as tmp:
@@ -423,7 +454,7 @@ def jailbreak(live: ios6.Live | None, *, add: bool = True) -> None:
         raise exc
     finally:
         link.close()
-    console.ok("Cydia is on the iPod. Enter DFU once more to start iOS 6.")
+    console.ok("Cydia is on the device. Enter DFU once more to start iOS 6.")
     dfu.guide()
     boot_ios6()
 
@@ -434,7 +465,7 @@ def _volumes(link: agent.Installer):
     mounted = []
     try:
         for dev, folder, _, _ in VOLUMES:
-            link.run("/sbin/fsck_hfs", "-fy", f"/dev/r{dev}")       # the iPod was probably not shut down
+            link.run("/sbin/fsck_hfs", "-fy", f"/dev/r{dev}")       # the device was probably not shut down
             link.ask("mount", dev, folder)
             mounted.append(folder)
         yield
@@ -452,7 +483,7 @@ def clear_passcode() -> None:
     dev, folder, _, _ = VOLUMES[1]
     try:
         link.screen(-1, "Clearing the passcode", "Nothing is erased")
-        link.run("/sbin/fsck_hfs", "-fy", f"/dev/r{dev}")       # the iPod was probably not shut down
+        link.run("/sbin/fsck_hfs", "-fy", f"/dev/r{dev}")       # the device was probably not shut down
         link.ask("mount", dev, folder)
         empty = tarfile.TarInfo("./" + ios6.PASSCODE_FILE)
         empty.mode = 0o600
@@ -474,10 +505,30 @@ def _tar(out, *what: tarfile.TarInfo) -> None:
 
 
 def try_installer(opt: Options) -> None:
-    """Boot the installer, show its screens and read the storage. Writes nothing on the iPod."""
-    if not ready(INSTALLER):
-        prepare(opt)
-    link, hello = start_installer()
+    """Boot the installer, show its screens and read the storage. Writes nothing on the device.
+
+    With `full_kernel` it runs on the kernel iOS 6 gets, with every patch, to see that one start before anything is erased.
+    """
+    if opt.full_kernel:
+        DEVICE.need("ram")
+        if DEVICE.reached("install"):
+            raise N0irError(f"{DEVICE.product_type} already starts iOS 6 with this kernel; there is nothing to test")
+        prepare(opt, system=False)      # quick when nothing changed, and --verbose has to reach the boot-args
+    elif not ready(INSTALLER):
+        prepare(opt, system=DEVICE.reached("install"))
+    if not DEVICE.reached("ram"):
+        console.warn(f"Nobody has started this on an {DEVICE.product_type} yet.")
+        console.info("It runs from memory and n0ir writes nothing on the device. Afterwards, hold Home and Power until")
+        console.info("the logo shows: the device should start its own iOS again.")
+        if not console.ask("Try it?", default=False):
+            raise N0irError("stopped; nothing was started")
+    try:
+        link, hello = start_installer(trial=True, name=FULL_KERNEL if opt.full_kernel else INSTALLER)
+    except DeviceError:
+        if opt.full_kernel:
+            console.info("Nothing was written. Hold Home and Power until the logo shows; the device starts its own iOS again.")
+            console.info("Add --verbose to see on its screen how far the kernel gets.")
+        raise
     try:
         console.field("colours", f"#{hello.body} body, #{hello.glass} front")
         show_storage(*read_table(link))
@@ -485,8 +536,11 @@ def try_installer(opt: Options) -> None:
             link.screen(pc, "Testing the screen", "Nothing is erased")
             time.sleep(0.15)
         link.screen(100, "Test finished", "Nothing was changed", "Hold Home and Power to leave")
-        console.ok("The installer works. Nothing on the iPod was changed.")
-        console.info("Go on with `n0ir install`, or enter DFU and run `n0ir boot`.")
+        console.ok("The installer works. Nothing on the device was changed.")
+        if opt.full_kernel:
+            console.ok("The kernel starts with every patch iOS 6 needs. This does not show yet that iOS 6 itself runs on it.")
+        if DEVICE.reached("install"):
+            console.info("Go on with `n0ir install`, or enter DFU and run `n0ir boot`.")
         console.field("screen", link.hello().display)
     finally:
         link.close()

@@ -1,0 +1,2522 @@
+/*
+ * n0ir: camera plug-in for iOS 6.1.4 on iPod7,1 (A8).
+ * Changed 2026-12-25 from Skeuse's h6isp_mediacapture.c (iPhone8,4, A9): A8 firmware
+ * (adc-athena), sensors IMX229 (rear) and IMX190 (front), their modes and calibration files.
+ * Copyright (C) 2026  KiwiOnGit
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/* h6isp_mediacapture.c — Skeuse Camera Milestone 2 (32-bit armv7s)
+ * Pure 32-bit armv7s MediaCapture plugin loaded in-process by iOS 6.1.4 */
+#include "n0ir_h6isp_system.h"
+
+/* -------------------------------------------------------------------------- */
+/* CoreFoundation Helper Utilities                                            */
+/* -------------------------------------------------------------------------- */
+static void cfstr_to_cstr(CFStringRef s, char *buf, size_t sz) {
+    if (!s || !sz) {
+        if (sz) {
+            buf[0] = '\0';
+        }
+        return;
+    }
+    if (!p_CFStringGetCString(s, buf, (CFIndex)sz, kCFStringEncodingUTF8)) {
+        snprintf(buf, sz, "<CFString %p>", s);
+    }
+}
+
+static bool key_eq(CFStringRef a, CFStringRef *b_sym) {
+    return (a && b_sym && *b_sym && p_CFEqual(a, *b_sym));
+}
+
+static CFMutableDictionaryRef dict_create(void) {
+    return p_CFDictionaryCreateMutable(NULL, 0, p_kCFTypeDictionaryKeyCallBacks, p_kCFTypeDictionaryValueCallBacks);
+}
+
+static void dict_set_i32(CFMutableDictionaryRef d, CFStringRef k, int32_t v) {
+    if (!d || !k) {
+        return;
+    }
+    CFNumberRef n = p_CFNumberCreate(NULL, kCFNumberSInt32Type, &v);
+    if (n) {
+        p_CFDictionarySetValue(d, k, n);
+        p_CFRelease(n);
+    }
+}
+
+static void dict_set_f32(CFMutableDictionaryRef d, CFStringRef k, float v) {
+    CFNumberRef n = p_CFNumberCreate(NULL, kCFNumberFloat32Type, &v);
+    if (n) {
+        p_CFDictionarySetValue(d, k, n);
+        p_CFRelease(n);
+    }
+}
+
+static void dict_set_f64(CFMutableDictionaryRef d, CFStringRef k, double v) {
+    if (!d || !k) {
+        return;
+    }
+    CFNumberRef n = p_CFNumberCreate(NULL, kCFNumberFloat64Type, &v);
+    if (n) {
+        p_CFDictionarySetValue(d, k, n);
+        p_CFRelease(n);
+    }
+}
+
+static void dict_set_cstr(CFMutableDictionaryRef d, CFStringRef k, const char *s) {
+    if (!d || !k || !s) {
+        return;
+    }
+    CFStringRef cs = p_CFStringCreateWithCString(NULL, s, kCFStringEncodingUTF8);
+    if (cs) {
+        p_CFDictionarySetValue(d, k, cs);
+        p_CFRelease(cs);
+    }
+}
+
+static bool cf_to_i32(CFTypeRef v, int32_t *out) {
+    if (!v || !out) {
+        return false;
+    }
+    CFTypeID tid = p_CFGetTypeID(v);
+    if (tid == p_CFNumberGetTypeID()) {
+        return p_CFNumberGetValue((CFNumberRef)v, kCFNumberSInt32Type, out);
+    }
+    if (tid == p_CFBooleanGetTypeID()) {
+        *out = p_CFBooleanGetValue((CFBooleanRef)v) ? 1 : 0;
+        return true;
+    }
+    return false;
+}
+
+static void add_supported_prop(CFMutableDictionaryRef dict, CFStringRef *key_sym, CFStringRef *rw_sym,
+                               CFStringRef *type_sym) {
+    if (!dict || !key_sym || !*key_sym) {
+        return;
+    }
+    CFMutableDictionaryRef info = dict_create();
+    if (!info) {
+        return;
+    }
+    if (p_kFigCapturePropertyReadWriteStatusKey && rw_sym && *rw_sym) {
+        p_CFDictionarySetValue(info, *p_kFigCapturePropertyReadWriteStatusKey, *rw_sym);
+    }
+    if (p_kFigCapturePropertyTypeKey && type_sym && *type_sym) {
+        p_CFDictionarySetValue(info, *p_kFigCapturePropertyTypeKey, *type_sym);
+    }
+    p_CFDictionarySetValue(dict, *key_sym, info);
+    p_CFRelease(info);
+}
+
+/* -------------------------------------------------------------------------- */
+/* AppleH6CamInUserClient Structures & Hardware Helpers                       */
+/* -------------------------------------------------------------------------- */
+struct __attribute__((packed)) H6ISPSendBufferArgs {
+    uint64_t callback;  /* +0x00: async completion callback */
+    uint64_t refcon;    /* +0x08: async refcon */
+    uint32_t surfaceID; /* +0x10: IOSurfaceID */
+    uint32_t width;     /* +0x14: frame width */
+    uint32_t height;    /* +0x18: frame height */
+    uint32_t format;    /* +0x1c: 0 = NV12 biplanar 4:2:0 */
+    uint32_t channel;   /* +0x20: pool_id from sel 31 */
+    uint32_t pad;       /* +0x24: 0 */
+};
+
+struct H6Device;
+struct H6Stream;
+
+typedef struct {
+    uint32_t width;
+    uint32_t height;
+    uint32_t pixfmt;
+    int32_t min_fps;
+    int32_t max_fps;
+    CMVideoFormatDescriptionRef fmt_desc;
+    CFDictionaryRef dict;
+} H6FormatDesc;
+
+typedef struct {
+    struct H6Stream *stream;
+    uint32_t index;
+    CVPixelBufferRef pb; /* NV12 (420f/420v) DMA target for AppleH6CamIn ISP */
+    IOSurfaceRef surf;
+    uint32_t sid;
+    CVPixelBufferRef bgra_pb; /* BGRA8888 output for CA_NO_ACCEL preview + fast SW JPEG */
+    IOSurfaceRef bgra_surf;
+    volatile int in_isp;
+} H6BufferSlot;
+
+typedef struct H6Stream {
+    struct H6Device *dev;
+    FigCaptureStreamRef self_ref;
+    uint32_t channel; /* 0 = rear IMX229, 1 = front IMX190 */
+    pthread_mutex_t lock;
+
+    H6FormatDesc formats[5];
+    int num_formats;
+    CFArrayRef supported_formats_array;
+    int32_t format_index;
+
+    uint32_t alt_w;
+    uint32_t alt_h;
+    int color_range_set;
+    int color_range_full;
+    int32_t min_fps;
+    int32_t max_fps;
+    int ae_enabled;
+    int ae_locked;
+    unsigned rear_target;
+    int awb_enabled;
+
+    CMBufferQueueRef preview_queue;
+    CMBufferQueueRef still_queue;
+    CMVideoFormatDescriptionRef active_fmt_desc;
+
+    uint32_t preview_w, preview_h;
+    uint32_t out_w;
+    uint32_t out_h;
+    uint32_t out_pixfmt;
+    uint32_t pool_id;
+
+    volatile int running;
+    volatile int still_pending;
+    int flash_mode;      /* 0 off, 1 on, 2 auto */
+    unsigned flash_wait; /* LED is lit for a photo: frames left before taking it */
+    unsigned last_luma;  /* brightness of a recent frame, for auto */
+    float torch_level;   /* 0 off, up to 1 */
+    uint32_t frame_count;
+    bool focus_window_changed;
+    unsigned focus_frames;
+    unsigned settle_frames;
+    unsigned focus_stable_samples;
+    unsigned focus_dac;
+    int focus_position;
+    uint32_t still_count;
+
+    H6BufferSlot slots[H6_NUM_SLOTS];
+
+    int setfile_loaded;
+    uint16_t hw_sensor_id;
+    uint16_t hw_mod_id;
+    uint32_t hw_sf_variant;
+} H6Stream;
+
+typedef struct H6Device {
+    pthread_mutex_t isp_lock;
+    io_connect_t conn;
+    int isp_opened;
+    int isp_powered;
+    int active_stream_count;
+
+    IONotificationPortRef notif_port;
+    mach_port_t wake_port;
+    pthread_t rl_thread;
+    int rl_thread_started;
+    volatile int rl_ready;
+    volatile int rl_stop;
+    CFRunLoopRef rl;
+
+    FigCaptureStreamRef streams[H6_NUM_STREAMS];
+    CFArrayRef stream_array;
+} H6Device;
+
+static uint8_t *load_file_blob(const char *path, size_t *out_len) {
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) {
+        h6log("[h6isp] FAIL: open('%s') failed\n", path);
+        return NULL;
+    }
+    int64_t sz = lseek(fd, 0, SEEK_END);
+    if (sz <= 0 || sz > (16 * 1024 * 1024)) {
+        h6log("[h6isp] FAIL: invalid file size %lld for '%s'\n", (long long)sz, path);
+        close(fd);
+        return NULL;
+    }
+    lseek(fd, 0, SEEK_SET);
+    uint8_t *buf = (uint8_t *)malloc((size_t)sz);
+    if (!buf) {
+        h6log("[h6isp] FAIL: malloc(%lld) failed\n", (long long)sz);
+        close(fd);
+        return NULL;
+    }
+    size_t got = 0;
+    while (got < (size_t)sz) {
+        long r = read(fd, buf + got, (size_t)sz - got);
+        if (r <= 0) {
+            break;
+        }
+        got += (size_t)r;
+    }
+    close(fd);
+    if (got != (size_t)sz) {
+        h6log("[h6isp] FAIL: short read %u/%u for '%s'\n", (unsigned)got, (unsigned)sz, path);
+        free(buf);
+        return NULL;
+    }
+    *out_len = got;
+    return buf;
+}
+
+static kern_return_t isp_send_cmd_ex(io_connect_t conn, const void *cmd, size_t len, uint64_t arg3, const char *name) {
+    uint64_t s_in[4] = {(uint64_t)(uintptr_t)cmd, (uint64_t)len, 0, arg3};
+    kern_return_t kr = p_IOConnectCallScalarMethod(conn, 9, s_in, 4, NULL, NULL);
+    h6log("[h6isp] sel 9 (%s, %u B, arg3=0x%llx): kr=0x%08x\n", name, (unsigned)len, (unsigned long long)arg3,
+          (uint32_t)kr);
+    return kr;
+}
+
+static kern_return_t isp_send_cmd(io_connect_t conn, const void *cmd, size_t len, const char *name) {
+    return isp_send_cmd_ex(conn, cmd, len, 0xffffffffULL, name);
+}
+
+/* Frames between lighting the LED and the photo, so exposure and white balance settle. */
+#define H6_FLASH_FRAMES    12
+#define H6_FLASH_AUTO_LUMA 60 /* auto: fire when the picture stays this dark even at full exposure */
+
+/* The rear LED: 0x0603 {channel, level 1..6} on, 0x0602 {channel} off, as iOS 10's plug-in sends them.
+ * Caller holds isp_lock. */
+static kern_return_t led_set_locked(H6Stream *st, float level) {
+    H6Device *dev = st->dev;
+    if (st->channel != 0 || !dev->isp_opened || !dev->conn) {
+        return -1;
+    }
+    if (level <= 0.0f) {
+        uint32_t off[3] = {0, 0x0602, 0};
+        return isp_send_cmd(dev->conn, off, sizeof(off), "LEDOff");
+    }
+    uint32_t step = level >= 1.0f ? 6 : (uint32_t)(level * 6.0f);
+    uint32_t on[4] = {0, 0x0603, 0, step ? step : 1};
+    return isp_send_cmd(dev->conn, on, sizeof(on), "LEDOn");
+}
+
+/* The LED hangs on the rear sensor's power: without a stream the ISP accepts LEDOn, and it stays dark.
+ * iOS 10's plug-in switches the same power around the light. Caller holds isp_lock. */
+static kern_return_t torch_power_locked(H6Device *dev, int on) {
+    uint64_t in[3] = {0, on, on};
+    if (!dev->isp_opened || !dev->conn) {
+        return -1;
+    }
+    kern_return_t kr = p_IOConnectCallScalarMethod(dev->conn, 21, in, 3, NULL, NULL);
+    h6log("[h6isp] sel 21 (sensor power %d for the torch): kr=0x%08x\n", on, (uint32_t)kr);
+    return kr;
+}
+
+/* Average brightness of a sparse grid of luma samples, 0..255. */
+static unsigned mean_luma(const uint8_t *y, size_t stride, uint32_t w, uint32_t h) {
+    uint32_t sum = 0, n = 0;
+    for (uint32_t r = 8; y && r < h; r += 64) {
+        for (uint32_t c = 8; c < w; c += 64) {
+            sum += y[r * stride + c];
+            n++;
+        }
+    }
+    return n ? sum / n : 255;
+}
+
+/* Posted from their own thread: the observer calls back into this stream, which would deadlock. */
+typedef struct {
+    CFStringRef name;
+    CFTypeRef stream;
+} H6Note;
+
+static void *post_note_thread(void *arg) {
+    H6Note *n = arg;
+    p_CMNotificationCenterPostNotification(p_FigCaptureDeviceGetNotificationCenter(), n->name, n->stream, NULL);
+    p_CFRelease(n->stream);
+    free(n);
+    return NULL;
+}
+
+static void post_note(H6Stream *st, CFStringRef *name) {
+    H6Note *n = name ? malloc(sizeof(*n)) : NULL;
+    pthread_t t;
+    if (!n) {
+        return;
+    }
+    n->name = *name;
+    n->stream = p_CFRetain(st->self_ref);
+    if (pthread_create(&t, NULL, post_note_thread, n)) {
+        p_CFRelease(n->stream);
+        free(n);
+    } else {
+        pthread_detach(t);
+    }
+}
+
+/* Power the ISP off and close it, which makes the kernel drop every buffer it still holds.
+ * Caller holds isp_lock. The next StreamStart opens it again. */
+static void isp_close_locked(H6Device *dev) {
+    if (!dev->isp_opened || !dev->conn) {
+        return;
+    }
+    H6Stream *rear = dev->streams[0] ? (H6Stream *)p_CMBaseObjectGetDerivedStorage(dev->streams[0]) : NULL;
+    if (rear && rear->torch_level > 0.0f) {
+        led_set_locked(rear, 0);
+    }
+    if (dev->isp_powered) {
+        kern_return_t kr = p_IOConnectCallScalarMethod(dev->conn, 11, NULL, 0, NULL, NULL);
+        h6log("[h6isp] sel 11 (ISP_PowerOffCamera): kr=0x%08x\n", (uint32_t)kr);
+        dev->isp_powered = 0;
+    }
+    p_IOConnectCallScalarMethod(dev->conn, 1, NULL, 0, NULL, NULL);
+    p_IOServiceClose(dev->conn);
+    dev->conn = 0;
+    dev->isp_opened = 0;
+    for (int c = 0; c < H6_NUM_STREAMS; c++) {
+        H6Stream *st = dev->streams[c] ? (H6Stream *)p_CMBaseObjectGetDerivedStorage(dev->streams[c]) : NULL;
+        if (st) {
+            st->setfile_loaded = 0;
+        }
+    }
+}
+
+/* Get every buffer back from the ISP after StopCamera, as Apple's plug-in does. A buffer left behind is
+ * filled by the next session: a 1080p one with an 8 MP picture, which overruns it and panics the kernel.
+ * Caller holds neither lock, since on_frame_done has to run. */
+static void isp_return_buffers(H6Stream *st) {
+    H6Device *dev = st->dev;
+    int left = 0;
+    pthread_mutex_lock(&dev->isp_lock);
+    if (dev->isp_opened && dev->conn) {
+        uint32_t cmd[3] = {0, 0x0104, st->channel};
+        isp_send_cmd(dev->conn, cmd, sizeof(cmd), "ReturnBuffers");
+    }
+    pthread_mutex_unlock(&dev->isp_lock);
+    for (int ms = 0; ms < 1000; ms += 2) {
+        left = 0;
+        pthread_mutex_lock(&st->lock);
+        for (int i = 0; i < H6_NUM_SLOTS; i++) {
+            left += st->slots[i].in_isp != 0;
+        }
+        pthread_mutex_unlock(&st->lock);
+        if (!left) {
+            h6log("[h6isp] ch=%u all buffers back after %d ms\n", st->channel, ms);
+            return;
+        }
+        usleep(2000);
+    }
+    h6log("[h6isp] ch=%u %d buffers not returned, closing the ISP\n", st->channel, left);
+    pthread_mutex_lock(&dev->isp_lock);
+    isp_close_locked(dev);
+    pthread_mutex_unlock(&dev->isp_lock);
+}
+
+/* True for a buffer the ISP handed back unwritten: chroma is all zero, which shows as solid green. */
+static bool nv12_blank(const uint8_t *uv, size_t stride, uint32_t w, uint32_t h) {
+    for (uint32_t r = 4; uv && r < h / 2; r += 32) {
+        for (uint32_t c = 0; c < w; c += 64) {
+            if (uv[r * stride + c] | uv[r * stride + c + 1]) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+static void on_frame_done(void *refcon, kern_return_t result, void **args, uint32_t numArgs);
+
+static void recycle_free_slots_locked(H6Stream *st) {
+    H6Device *dev = st->dev;
+    if (!dev || !dev->conn || !st->running) {
+        return;
+    }
+    uint64_t async_ref[8];
+    for (int i = 0; i < H6_NUM_SLOTS; i++) {
+        H6BufferSlot *s = &st->slots[i];
+        CVPixelBufferRef chk_pb = st->out_w != 3264 && s->bgra_pb ? s->bgra_pb : s->pb;
+        if (!s->in_isp && s->pb && s->surf && chk_pb && p_CFGetRetainCount(chk_pb) == 1) {
+            struct H6ISPSendBufferArgs arg;
+            memset(&arg, 0, sizeof(arg));
+            arg.callback = (uint64_t)(uintptr_t)on_frame_done;
+            arg.refcon = (uint64_t)(uintptr_t)s;
+            arg.surfaceID = s->sid;
+            arg.width = st->out_w;
+            arg.height = st->out_h;
+            arg.format = 0;
+            arg.channel = st->pool_id;
+            arg.pad = 0;
+
+            memset(async_ref, 0, sizeof(async_ref));
+            s->in_isp = 1;
+            kern_return_t kr = p_IOConnectCallAsyncMethod(dev->conn, 5, dev->wake_port, async_ref, 8, NULL, 0, &arg,
+                                                          sizeof(arg), NULL, NULL, NULL, NULL);
+            if (kr != 0) {
+                s->in_isp = 0;
+                h6log("[h6isp] WARN: recycle sel 5 slot=%d kr=0x%08x\n", i, (uint32_t)kr);
+            }
+        }
+    }
+}
+
+static void *isp_runloop_thread_fn(void *arg) {
+    H6Device *dev = (H6Device *)arg;
+    dev->notif_port = p_IONotificationPortCreate(*p_kIOMasterPortDefault);
+    dev->wake_port = p_IONotificationPortGetMachPort(dev->notif_port);
+    dev->rl = p_CFRunLoopGetCurrent();
+    CFRunLoopSourceRef src = p_IONotificationPortGetRunLoopSource(dev->notif_port);
+    p_CFRunLoopAddSource(dev->rl, src, *p_kCFRunLoopDefaultMode);
+    dev->rl_ready = 1;
+    h6log("[h6isp] runloop thread ready (wake_port=0x%x)\n", dev->wake_port);
+
+    while (!dev->rl_stop) {
+        p_CFRunLoopRunInMode(*p_kCFRunLoopDefaultMode, 0.03, false);
+        for (int c = 0; c < H6_NUM_STREAMS; c++) {
+            if (dev->streams[c]) {
+                H6Stream *st = (H6Stream *)p_CMBaseObjectGetDerivedStorage(dev->streams[c]);
+                if (st && st->running) {
+                    pthread_mutex_lock(&st->lock);
+                    recycle_free_slots_locked(st);
+                    pthread_mutex_unlock(&st->lock);
+                }
+            }
+        }
+    }
+
+    if (dev->notif_port) {
+        p_IONotificationPortDestroy(dev->notif_port);
+        dev->notif_port = NULL;
+        dev->wake_port = 0;
+    }
+    dev->rl = NULL;
+    h6log("[h6isp] runloop thread exiting\n");
+    return NULL;
+}
+
+static int isp_ensure_runloop(H6Device *dev) {
+    if (dev->rl_thread_started) {
+        return 0;
+    }
+    dev->rl_ready = 0;
+    dev->rl_stop = 0;
+    if (pthread_create(&dev->rl_thread, NULL, isp_runloop_thread_fn, dev) != 0) {
+        h6log("[h6isp] FAIL: pthread_create for ISP runloop failed\n");
+        return -1;
+    }
+    dev->rl_thread_started = 1;
+    for (int i = 0; i < 200 && !dev->rl_ready; i++) {
+        usleep(5000);
+    }
+    if (!dev->rl_ready || !dev->wake_port) {
+        h6log("[h6isp] FAIL: ISP runloop thread did not become ready\n");
+        return -1;
+    }
+    return 0;
+}
+
+/* Caller must hold dev->isp_lock */
+static int isp_ensure_powered_locked(H6Device *dev) {
+    if (isp_ensure_runloop(dev) != 0) {
+        return -1;
+    }
+
+    uint64_t s_in[4], s_out[2];
+    uint32_t s_out_cnt;
+    kern_return_t kr;
+
+    if (!dev->isp_opened) {
+        io_service_t svc = p_IOServiceGetMatchingService(*p_kIOMasterPortDefault, p_IOServiceMatching("AppleH6CamIn"));
+        if (!svc) {
+            h6log("[h6isp] FAIL: AppleH6CamIn service not found\n");
+            return -1;
+        }
+        kr = p_IOServiceOpen(svc, mach_task_self_, 0, &dev->conn);
+        p_IOObjectRelease(svc);
+        if (kr != 0 || !dev->conn) {
+            h6log("[h6isp] FAIL: IOServiceOpen(AppleH6CamIn) kr=0x%08x\n", (uint32_t)kr);
+            return -1;
+        }
+        s_in[0] = 0;
+        kr = p_IOConnectCallScalarMethod(dev->conn, 0, s_in, 1, NULL, NULL);
+        h6log("[h6isp] IOServiceOpen conn=0x%x sel 0 (Open): kr=0x%08x\n", dev->conn, (uint32_t)kr);
+        if (kr != 0) {
+            p_IOServiceClose(dev->conn);
+            dev->conn = 0;
+            return -1;
+        }
+        dev->isp_opened = 1;
+    }
+
+    if (dev->isp_powered) {
+        s_out_cnt = 1;
+        s_out[0] = 0;
+        kr = p_IOConnectCallScalarMethod(dev->conn, 4, NULL, 0, s_out, &s_out_cnt);
+        if (kr == 0 && s_out[0] != 0) {
+            return 0;
+        }
+        h6log("[h6isp] ISP auto-powered-off (sel 4 kr=0x%08x powered=%llu); re-powering and reloading setfiles\n",
+              (uint32_t)kr, (unsigned long long)s_out[0]);
+        dev->isp_powered = 0;
+        for (int c = 0; c < H6_NUM_STREAMS; c++) {
+            if (dev->streams[c]) {
+                H6Stream *cst = (H6Stream *)p_CMBaseObjectGetDerivedStorage(dev->streams[c]);
+                if (cst) {
+                    cst->setfile_loaded = 0;
+                }
+            }
+        }
+    }
+
+    kr = p_IOConnectCallScalarMethod(dev->conn, 10, NULL, 0, NULL, NULL);
+    h6log("[h6isp] sel 10 (ISP_PowerOnCamera #1): kr=0x%08x\n", (uint32_t)kr);
+
+    /* Only load firmware if sel 10 failed (e.g. 0xe00002e4 kIOReturnNotReady on cold boot).
+     * When firmware is already cached in AppleH6CamIn, sel 10 returns 0 and starts async
+     * power_on_hardware — calling sel 4 immediately can return 0 while powering on, and
+     * calling sel 6 while powering on returns 0xe00002eb (kIOReturnAborted)! */
+    if (kr != 0) {
+        char fw_path[256];
+        snprintf(fw_path, sizeof(fw_path), "%s/adc-athena.bin", H6_ASSET_DIR);
+        size_t fw_len = 0;
+        uint8_t *fw_buf = load_file_blob(fw_path, &fw_len);
+        if (!fw_buf) {
+            return -1;
+        }
+
+        s_in[0] = (uint64_t)(uintptr_t)fw_buf;
+        s_in[1] = (uint64_t)fw_len;
+        s_in[2] = 0;
+        kr = p_IOConnectCallScalarMethod(dev->conn, 6, s_in, 3, NULL, NULL);
+        h6log("[h6isp] sel 6 (ISP_LoadFirmware %u B): kr=0x%08x\n", (unsigned)fw_len, (uint32_t)kr);
+        free(fw_buf);
+        if (kr != 0 && (uint32_t)kr != 0xe00002ebu) {
+            return -1;
+        }
+
+        kr = p_IOConnectCallScalarMethod(dev->conn, 10, NULL, 0, NULL, NULL);
+        h6log("[h6isp] sel 10 (ISP_PowerOnCamera #2): kr=0x%08x\n", (uint32_t)kr);
+        if (kr != 0) {
+            return -1;
+        }
+    }
+
+    for (int i = 0; i < 30; i++) {
+        s_out_cnt = 1;
+        s_out[0] = 0;
+        kr = p_IOConnectCallScalarMethod(dev->conn, 4, NULL, 0, s_out, &s_out_cnt);
+        if (s_out[0] != 0) {
+            break;
+        }
+        usleep(100000);
+    }
+    h6log("[h6isp] sel 4 (IsPowered after boot): kr=0x%08x powered=%llu\n", (uint32_t)kr, (unsigned long long)s_out[0]);
+    dev->isp_powered = 1;
+    return 0;
+}
+
+/* Calibration files, by the module maker (mod_id >> 4); any other maker uses the first one,
+ * as Apple's H6ISPSetfileSelector does. The sizes are the ones it passes on. */
+static const char *pick_setfile(uint32_t ch, uint16_t mod_id, uint32_t sf_variant, size_t *out_exact_len) {
+    uint8_t vendor = (uint8_t)(mod_id >> 4);
+    (void)sf_variant;
+    if (ch == 0) {
+        *out_exact_len = 0xa2a0;
+        return vendor == 2 ? "IMX229_setfile_8522_01XX.bin" : "IMX229_setfile_8521_01XX.bin";
+    }
+    *out_exact_len = 0xa710;
+    return vendor == 2 ? "IMX190_setfile_1422_01XX.bin" : "IMX190_setfile_1421_01XX.bin";
+}
+
+/* Caller must hold dev->isp_lock */
+static int isp_ensure_setfile_locked(H6Stream *st) {
+    if (st->setfile_loaded) {
+        return 0;
+    }
+    H6Device *dev = st->dev;
+
+    uint8_t mod_params[MODULE_PARAMS_SIZE];
+    memset(mod_params, 0, sizeof(mod_params));
+    size_t mp_len = sizeof(mod_params);
+    uint64_t s_in[3] = {st->channel, 0, 0};
+    kern_return_t kr = p_IOConnectCallMethod(dev->conn, 13, s_in, 1, NULL, 0, NULL, NULL, mod_params, &mp_len);
+    h6log("[h6isp] sel 13 (GetModuleParams ch=%u): kr=0x%08x outLen=0x%x\n", st->channel, (uint32_t)kr,
+          (unsigned)mp_len);
+
+    uint32_t mp_w1 = 0, sf_var = 0;
+    uint16_t sensor_id = 0, mod_id = 0;
+    if (kr == 0 && mp_len >= 0x360) {
+        memcpy(&mp_w1, mod_params + 4, 4);
+        memcpy(&mod_id, mod_params + 10, 2);
+        memcpy(&sf_var, mod_params + 0x35c, 4);
+        sensor_id = (uint16_t)(mp_w1 >> 16);
+        st->hw_sensor_id = sensor_id;
+        st->hw_mod_id = mod_id;
+        st->hw_sf_variant = sf_var;
+        h6log("[h6isp] ch=%u ModuleParams: sensorID=0x%04x modID=0x%04x(v=%u) sfVar=%u\n", st->channel, sensor_id,
+              mod_id, (unsigned)(mod_id >> 4), sf_var);
+    }
+
+    size_t exact_len = 0;
+    const char *sf_name = pick_setfile(st->channel, mod_id, sf_var, &exact_len);
+    char path[256];
+    snprintf(path, sizeof(path), "%s/%s", H6_ASSET_DIR, sf_name);
+    size_t sf_len = 0;
+    uint8_t *sf_buf = load_file_blob(path, &sf_len);
+    if (!sf_buf) {
+        return -1;
+    }
+    if (exact_len > 0 && exact_len <= sf_len) {
+        sf_len = exact_len;
+    }
+
+    s_in[0] = (uint64_t)(uintptr_t)sf_buf;
+    s_in[1] = (uint64_t)sf_len;
+    s_in[2] = st->channel;
+    kr = p_IOConnectCallScalarMethod(dev->conn, 7, s_in, 3, NULL, NULL);
+    h6log("[h6isp] sel 7 (LoadSetfile ch=%u %s %u B): kr=0x%08x\n", st->channel, sf_name, (unsigned)sf_len,
+          (uint32_t)kr);
+    free(sf_buf);
+    /* 0xe00002eb (kIOReturnAborted) / 0xe00002d5 (kIOReturnBusy) means AppleH6CamIn already
+     * has the setfile cached for this channel from an earlier open — treat as loaded. */
+    if (kr != 0 && (uint32_t)kr != 0xe00002ebu && (uint32_t)kr != 0xe00002d5u) {
+        return -1;
+    }
+
+    st->setfile_loaded = 1;
+    return 0;
+}
+
+typedef struct {
+    uint32_t cfg_idx;
+    int use_fes;
+    uint32_t fes_out_w, fes_out_h;
+    uint32_t fes_crop_x, fes_crop_y, fes_crop_w, fes_crop_h;
+    uint32_t sc_crop_x, sc_crop_y, sc_crop_w, sc_crop_h;
+} H6ISPPreset;
+
+static void preset_set(H6ISPPreset *p, uint32_t cfg, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
+    p->cfg_idx = cfg;
+    p->sc_crop_x = x;
+    p->sc_crop_y = y;
+    p->sc_crop_w = w;
+    p->sc_crop_h = h;
+}
+
+/* Modes and crops from h6ispOutputPreset_IMX229 / _IMX190 in iOS 10.2.1's own plug-in. */
+static void choose_isp_preset(uint32_t ch, uint32_t out_w, uint32_t out_h, H6ISPPreset *p) {
+    int wide = out_w * 100 > out_h * 155; /* about 16:9 */
+    memset(p, 0, sizeof(*p));
+    if (ch == 0) {
+        if (wide) {
+            preset_set(p, 1, 4, 4, 3264, 1836);
+        } else if (out_w > 1632) {
+            preset_set(p, 0, 4, 4, 3264, 2448); /* full sensor */
+        } else {
+            preset_set(p, 3, 4, 4, 1632, 1224); /* binned 2x2 */
+        }
+    } else {
+        if (wide) {
+            preset_set(p, 1, 0, 96, 1376, 776);
+        } else {
+            preset_set(p, 1, 48, 4, 1280, 960);
+        }
+    }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Frame Delivery & Buffer Recycling Callback (runs on ISP RunLoop Thread)    */
+/* -------------------------------------------------------------------------- */
+static CFMutableDictionaryRef build_frame_metadata(H6Stream *st) {
+    CFMutableDictionaryRef m = dict_create();
+    if (!m) {
+        return NULL;
+    }
+    int32_t reported_sid = (st->channel == 0) ? 0x0149 : 0x9760;
+    if (p_kFigCaptureStreamMetadata_SensorID) {
+        dict_set_i32(m, *p_kFigCaptureStreamMetadata_SensorID, reported_sid);
+    }
+    /* Celestial reads AEStable/AWBStable/AFStable/AFStatus/AELimitsReached via CFNumberGetValue! */
+    if (p_kFigCaptureStreamMetadata_AEStable) {
+        dict_set_i32(m, *p_kFigCaptureStreamMetadata_AEStable, 1);
+    }
+    if (p_kFigCaptureStreamMetadata_AWBStable) {
+        dict_set_i32(m, *p_kFigCaptureStreamMetadata_AWBStable, 1);
+    }
+    if (p_kFigCaptureStreamMetadata_AFStable) {
+        dict_set_i32(m, *p_kFigCaptureStreamMetadata_AFStable, !(st->focus_frames));
+    }
+    if (p_kFigCaptureStreamMetadata_FullyExposed) {
+        dict_set_i32(m, *p_kFigCaptureStreamMetadata_FullyExposed, 1);
+    }
+    {
+        if (p_kFigCaptureStreamMetadata_CurrentFocusPosition && !st->channel && st->focus_position >= 0) {
+            dict_set_i32(m, *p_kFigCaptureStreamMetadata_CurrentFocusPosition, st->focus_position);
+        }
+        CFStringRef kAE = p_CFStringCreateWithCString(NULL, "AELimitsReached", kCFStringEncodingUTF8);
+        if (p_kFigCaptureStreamMetadata_AFStatus) {
+            dict_set_i32(m, *p_kFigCaptureStreamMetadata_AFStatus, st->focus_frames ? 2 : 4);
+        }
+        if (kAE) {
+            dict_set_i32(m, kAE, 0);
+            p_CFRelease(kAE);
+        }
+    }
+    /* iOS 6 fires an Auto flash when SNR (dB, smoothed) is 15 or less, and takes a missing one as 0. The ISP's
+     * auto-exposure stops at 33 ms and 8x gain, so a picture stays dim only when there is too little light:
+     * that is what we report, with H6_FLASH_AUTO_LUMA landing on 15. */
+    if (st->channel == 0 && p_kFigCaptureStreamMetadata_SNR) {
+        dict_set_f32(m, *p_kFigCaptureStreamMetadata_SNR, st->last_luma * 15.0f / H6_FLASH_AUTO_LUMA);
+    }
+    if (p_kFigCaptureStreamMetadata_ExposureTime) {
+        dict_set_f64(m, *p_kFigCaptureStreamMetadata_ExposureTime, 0.033);
+    }
+    if (p_kFigCaptureStreamMetadata_ISOSpeedRating) {
+        dict_set_i32(m, *p_kFigCaptureStreamMetadata_ISOSpeedRating, 100);
+    }
+    if (p_kFigCaptureStreamMetadata_Fnumber) {
+        dict_set_f64(m, *p_kFigCaptureStreamMetadata_Fnumber, (st->channel == 0) ? 2.2 : 2.4);
+    }
+    if (p_kFigCaptureStreamMetadata_FocalLength) {
+        dict_set_f64(m, *p_kFigCaptureStreamMetadata_FocalLength, (st->channel == 0) ? 4.15 : 2.15);
+    }
+    return m;
+}
+
+static inline uint8_t clamp_u8(int v) {
+    return (uint8_t)(v < 0 ? 0 : (v > 255 ? 255 : v));
+}
+
+/* Apply only to interior still-image samples. Adjacent chroma samples
+ * of the same component are two bytes apart in NV12. */
+static inline int smooth_sample(const uint8_t *p, int stride, int step, int limit) {
+    int center = *p, delta = 0;
+    for (int r = -stride; r <= stride; r += stride) {
+        for (int x = -step; x <= step; x += step) {
+            int d = p[r + x] - center;
+            delta += (unsigned)(d + limit) <= (unsigned)(2 * limit) ? d : 0;
+        }
+    }
+    return center + ((delta + 4) >> 3);
+}
+
+/* Fast integer NV12 (420f/420v) -> BGRA8888 conversion (~1 ms for 640x480 on A9).
+ * When rotate180 != 0 (Rear IMX247 on N69, mounted 180 deg vs N41 IMX145), writes pixels
+ * rotated 180 degrees in-place during conversion at zero extra memory/pass cost. */
+/* The iOS 10 kernel lays out a surface's plane list differently from iOS 6 (0x1c against 0x28 bytes
+ * a plane), so without the iosurface_planes kernel patch the *OfPlane calls return nonsense. These are NV12
+ * buffers of our own making: a 64-byte header, then luma and chroma, packed, rows padded to 64 bytes. */
+static bool planes_ok(IOSurfaceRef s, uint32_t w, uint32_t h) {
+    return p_IOSurfaceGetWidthOfPlane(s, 0) == w && p_IOSurfaceGetHeightOfPlane(s, 0) == h;
+}
+
+static size_t nv12_stride(IOSurfaceRef s, uint32_t w, uint32_t h, int plane) {
+    return planes_ok(s, w, h) ? p_IOSurfaceGetBytesPerRowOfPlane(s, plane) : (w + 63u) & ~63u;
+}
+
+static uint8_t *nv12_base(IOSurfaceRef s, uint32_t w, uint32_t h, int plane) {
+    if (planes_ok(s, w, h)) {
+        return p_IOSurfaceGetBaseAddressOfPlane(s, plane);
+    }
+    uint8_t *base = p_IOSurfaceGetBaseAddress(s);
+    return base ? base + 64 + (plane ? nv12_stride(s, w, h, 0) * h : 0) : NULL; /* 64-byte header */
+}
+
+/* One full-size row of the conversion below, 16 pixels at a time; reversed when the picture is turned over. */
+static void bgra_row_neon(const uint8_t *y, const uint8_t *uv, uint8_t *dst, uint32_t w, bool reversed) {
+    const int16x8_t k128 = vdupq_n_s16(128);
+    for (uint32_t x = 0; x < w; x += 16) {
+        uint8x16_t luma = vld1q_u8(y + x);
+        uint8x8x2_t c = vld2_u8(uv + x);
+        int16x8_t u = vsubq_s16(vreinterpretq_s16_u16(vmovl_u8(c.val[0])), k128);
+        int16x8_t v = vsubq_s16(vreinterpretq_s16_u16(vmovl_u8(c.val[1])), k128);
+        int16x8_t r = vaddq_s16(v, vshrq_n_s16(vmulq_n_s16(v, 103), 8)); /* 359/256 */
+        int16x8_t g = vshrq_n_s16(vqaddq_s16(vmulq_n_s16(u, -88), vmulq_n_s16(v, -183)), 8);
+        int16x8_t b = vaddq_s16(u, vshrq_n_s16(vmulq_n_s16(u, 198), 8)); /* 454/256 */
+        int16x8x2_t r2 = vzipq_s16(r, r), g2 = vzipq_s16(g, g), b2 = vzipq_s16(b, b);
+        int16x8_t lo = vreinterpretq_s16_u16(vmovl_u8(vget_low_u8(luma)));
+        int16x8_t hi = vreinterpretq_s16_u16(vmovl_u8(vget_high_u8(luma)));
+        uint8x16x4_t o;
+        o.val[0] = vcombine_u8(vqmovun_s16(vaddq_s16(lo, b2.val[0])), vqmovun_s16(vaddq_s16(hi, b2.val[1])));
+        o.val[1] = vcombine_u8(vqmovun_s16(vaddq_s16(lo, g2.val[0])), vqmovun_s16(vaddq_s16(hi, g2.val[1])));
+        o.val[2] = vcombine_u8(vqmovun_s16(vaddq_s16(lo, r2.val[0])), vqmovun_s16(vaddq_s16(hi, r2.val[1])));
+        o.val[3] = vdupq_n_u8(255);
+        if (reversed) {
+            for (int i = 0; i < 3; i++) {
+                uint8x16_t t = vrev64q_u8(o.val[i]);
+                o.val[i] = vcombine_u8(vget_high_u8(t), vget_low_u8(t));
+            }
+        }
+        vst4q_u8(dst + 4 * (reversed ? w - 16 - x : x), o);
+    }
+}
+
+static void convert_nv12_to_bgra(IOSurfaceRef src_nv12, IOSurfaceRef dst_bgra, uint32_t w, uint32_t h, uint32_t sw,
+                                 uint32_t sh, int rotate180) {
+    if (!src_nv12 || !dst_bgra) {
+        return;
+    }
+    p_IOSurfaceLock(src_nv12, 1 /* ReadOnly */, NULL);
+    p_IOSurfaceLock(dst_bgra, 0, NULL);
+    const uint8_t *y_base = nv12_base(src_nv12, sw, sh, 0);
+    const uint8_t *uv_base = nv12_base(src_nv12, sw, sh, 1);
+    size_t y_bpr = nv12_stride(src_nv12, sw, sh, 0);
+    size_t uv_bpr = nv12_stride(src_nv12, sw, sh, 1);
+    uint8_t *dst_base = (uint8_t *)p_IOSurfaceGetBaseAddress(dst_bgra);
+    size_t dst_bpr = p_IOSurfaceGetBytesPerRow(dst_bgra);
+
+    if (y_base && uv_base && dst_base && w == sw && h == sh && !(w & 15)) {
+        for (uint32_t row = 0; row < h; row++) {
+            bgra_row_neon(y_base + row * y_bpr, uv_base + (row >> 1) * uv_bpr,
+                          dst_base + (rotate180 ? h - 1u - row : row) * dst_bpr, w, rotate180);
+        }
+    } else if (y_base && uv_base && dst_base) {
+        /* Match the iOS 6 still crop coordinate space. Both axes scale
+         * by 21/17. Map pixel centers, preserving the entire sensor view. */
+        bool still = false;
+        uint8_t *lines = still ? malloc(2 * sw) : NULL;
+        int cached[2] = {-1, -1};
+        for (uint32_t row = 0; row < h; row++) {
+            unsigned sy = still ? (row * 21 + 2) / 17 : row * sh / h;
+            unsigned fy = still ? (row * 21 + 2) % 17 : 0;
+            const uint8_t *yp = y_base + sy * y_bpr;
+            const uint8_t *uvp = uv_base + ((sy + (fy >= 9)) >> 1) * uv_bpr;
+            if (lines) {
+                for (int r = sy; r <= (int)sy + 1; r++) {
+                    if (cached[r & 1] == r) {
+                        continue;
+                    }
+                    uint8_t *line = lines + (r & 1) * sw;
+                    const uint8_t *src = y_base + r * y_bpr;
+                    for (unsigned i = 0; i < sw; i++) {
+                        line[i] =
+                            r && r + 1 < (int)sh && i && i + 1 < sw ? smooth_sample(src + i, y_bpr, 1, 16) : src[i];
+                    }
+                    cached[r & 1] = r;
+                }
+            }
+            uint32_t dst_row = rotate180 ? (h - 1u - row) : row;
+            uint32_t *dp = (uint32_t *)(dst_base + dst_row * dst_bpr);
+            for (uint32_t col = 0; col < w; col += 2) {
+                uint32_t x = sw == w ? col : col * sw / w;
+                uint32_t x1 = sw == w ? col + 1 : (col + 1) * sw / w;
+                int u = (int)uvp[x & ~1u] - 128;
+                int v = (int)uvp[x | 1u] - 128;
+                int y0 = yp[x], y1 = yp[x1];
+                if (still) {
+                    unsigned cx = 2 * ((col / 2 * 21 + 10) / 17);
+                    if (sy >= 2 && sy + 3 < sh && cx >= 2 && cx + 3 < sw) {
+                        u = smooth_sample(uvp + cx, uv_bpr, 2, 24) - 128;
+                        v = smooth_sample(uvp + cx + 1, uv_bpr, 2, 24) - 128;
+                    }
+                    if (lines) {
+                        const uint8_t *a = lines + (sy & 1) * sw;
+                        const uint8_t *b = lines + ((sy + 1) & 1) * sw;
+                        for (unsigned j = 0; j < 2; j++) {
+                            unsigned px = (col + j) * 21 + 2;
+                            unsigned ix = px / 17, fx = px % 17;
+                            unsigned top = a[ix] * (17 - fx) + a[ix + 1] * fx;
+                            unsigned bot = b[ix] * (17 - fx) + b[ix + 1] * fx;
+                            int value = (top * (17 - fy) + bot * fy + 144) / 289;
+                            if (j) {
+                                y1 = value;
+                            } else {
+                                y0 = value;
+                            }
+                        }
+                    }
+                }
+                int rv = (359 * v) >> 8;
+                int guv = (-88 * u - 183 * v) >> 8;
+                int bu = (454 * u) >> 8;
+
+                uint32_t p0 = 0xFF000000u | ((uint32_t)clamp_u8(y0 + rv) << 16) | ((uint32_t)clamp_u8(y0 + guv) << 8) |
+                              (uint32_t)clamp_u8(y0 + bu);
+                uint32_t p1 = 0xFF000000u | ((uint32_t)clamp_u8(y1 + rv) << 16) | ((uint32_t)clamp_u8(y1 + guv) << 8) |
+                              (uint32_t)clamp_u8(y1 + bu);
+                if (rotate180) {
+                    dp[w - 1u - col] = p0;
+                    dp[w - 2u - col] = p1;
+                } else {
+                    dp[col] = p0;
+                    dp[col + 1u] = p1;
+                }
+            }
+        }
+        free(lines);
+    }
+    p_IOSurfaceUnlock(dst_bgra, 0, NULL);
+    p_IOSurfaceUnlock(src_nv12, 1, NULL);
+}
+
+/* iPod7,1: the front sensor is mounted the other way round from the rear one. */
+static int camera_needs_rotate180(uint32_t channel) {
+    return channel == 1;
+}
+
+static int start_sweep(H6Stream *st) {
+    struct {
+        uint32_t reserved, opcode, channel;
+    } focus = {0, 0x0407, 0};
+
+    pthread_mutex_lock(&st->dev->isp_lock);
+    int err = isp_send_cmd(st->dev->conn, &focus, sizeof(focus), "OneShotAF");
+    pthread_mutex_unlock(&st->dev->isp_lock);
+    if (!err) {
+        st->settle_frames = 0;
+        st->focus_frames = 1;
+        st->focus_stable_samples = 0;
+    }
+    return err;
+}
+
+/* Sample the full-range luma plane. Leave headroom for text on dark
+ * screens, with separate entry and recovery thresholds for stability. */
+static unsigned rear_bias(const uint8_t *y, size_t stride, unsigned current) {
+    unsigned clipped = 0, bright = 0, samples = 0;
+    if (!y || stride < 3264) {
+        return current;
+    }
+    for (unsigned r = 12; r < 2448; r += 25) {
+        for (unsigned x = 12; x < 3264; x += 25) {
+            unsigned v = y[r * stride + x];
+            clipped += v >= 251;
+            bright += v >= 226;
+            samples++;
+        }
+    }
+    if (clipped * 500 >= samples && current > 64) {
+        return current > 80 ? current - 16 : 64;
+    }
+    if (bright * 500 < samples && current < 158) {
+        return current < 142 ? current + 16 : 158;
+    }
+    return current;
+}
+
+static void on_frame_done(void *refcon, kern_return_t result, void **args, uint32_t numArgs) {
+    (void)args;
+    (void)numArgs;
+    H6BufferSlot *slot = (H6BufferSlot *)refcon;
+    if (!slot || !slot->stream) {
+        return;
+    }
+    H6Stream *st = slot->stream;
+    H6Device *dev = st->dev;
+
+    pthread_mutex_lock(&st->lock);
+    slot->in_isp = 0;
+
+    if (!st->running) {
+        pthread_mutex_unlock(&st->lock);
+        return;
+    }
+
+    bool completed = !result && st->settle_frames && --st->settle_frames == 0;
+    if (st->focus_frames && result == 0) {
+        unsigned age = st->focus_frames++;
+        if (age % 3 == 0) {
+            struct {
+                uint32_t reserved, opcode, channel;
+                uint16_t dac, pad;
+            } sample = {0, 0x0709, 0, 0, 0};
+
+            pthread_mutex_lock(&dev->isp_lock);
+            int err = isp_send_cmd(dev->conn, &sample, sizeof(sample), "FocusDAC");
+            pthread_mutex_unlock(&dev->isp_lock);
+            if (!err && sample.dac == st->focus_dac) {
+                st->focus_stable_samples++;
+            } else {
+                st->focus_stable_samples = 0;
+            }
+            st->focus_dac = sample.dac;
+            if ((age >= 15 && st->focus_stable_samples >= 2) || age >= 60) {
+                h6log("[h6isp] AF end age=%u dac=%u stable=%u\n", age, sample.dac, st->focus_stable_samples);
+
+                struct {
+                    uint32_t reserved, opcode, channel, value;
+                } pos = {0, 0x0703, 0, 0};
+
+                pthread_mutex_lock(&dev->isp_lock);
+                int pos_err = isp_send_cmd(dev->conn, &pos, sizeof(pos), "FocusPosition");
+                pthread_mutex_unlock(&dev->isp_lock);
+                st->focus_position = pos_err ? -1 : (int)(pos.value & 255);
+                h6log("[h6isp] AF completed position=%d frame=%u\n", st->focus_position, st->frame_count);
+                st->focus_frames = 0;
+                st->settle_frames = 10;
+            }
+        }
+    }
+    st->frame_count++;
+    if (st->still_count && st->frame_count % 30 == 0) {
+        h6log("[h6isp] after still frame=%u preview=%d\n", st->frame_count,
+              (int)p_CMBufferQueueGetBufferCount(st->preview_queue));
+    }
+    if (st->frame_count <= 5 || (st->frame_count % 100) == 0 || result != 0) {
+        h6log("[h6isp] ch=%u frame #%u slot=%u sid=%u result=0x%08x qcnt=%ld stillPending=%d\n", st->channel,
+              st->frame_count, slot->index, slot->sid, (uint32_t)result,
+              (long)p_CMBufferQueueGetBufferCount(st->preview_queue), st->still_pending);
+    }
+
+    bool blank = false;
+    if (result == 0 && slot->surf && !p_IOSurfaceLock(slot->surf, 1, NULL)) {
+        blank = nv12_blank(nv12_base(slot->surf, st->out_w, st->out_h, 1),
+                           nv12_stride(slot->surf, st->out_w, st->out_h, 1), st->out_w, st->out_h);
+        p_IOSurfaceUnlock(slot->surf, 1, NULL);
+        if (blank) {
+            h6log("[h6isp] ch=%u frame #%u came back empty, not shown\n", st->channel, st->frame_count);
+        }
+    }
+    if (result == 0 && slot->pb && st->active_fmt_desc && !blank) {
+        if (st->channel == 0 && !st->flash_wait && st->frame_count % 5 == 0 && slot->surf &&
+            !p_IOSurfaceLock(slot->surf, 1, NULL)) {
+            st->last_luma = mean_luma(nv12_base(slot->surf, st->out_w, st->out_h, 0),
+                                      nv12_stride(slot->surf, st->out_w, st->out_h, 0), st->out_w, st->out_h);
+            p_IOSurfaceUnlock(slot->surf, 1, NULL);
+            if (st->rear_target) {
+                st->last_luma = st->last_luma * 158 / st->rear_target; /* undo our own bias */
+            }
+        }
+        H6BufferSlot *preview = slot;
+        if (st->out_w == 3264) {
+            if (st->rear_target && st->ae_enabled && !st->ae_locked && !st->still_pending &&
+                st->frame_count % 10 == 0 && slot->surf && !p_IOSurfaceLock(slot->surf, 1, NULL)) {
+                unsigned next = rear_bias(nv12_base(slot->surf, st->out_w, st->out_h, 0),
+                                          nv12_stride(slot->surf, st->out_w, st->out_h, 0), st->rear_target);
+                p_IOSurfaceUnlock(slot->surf, 1, NULL);
+                if (next != st->rear_target) {
+                    uint32_t cmd[5] = {0, 0x0204, 0, next, 0};
+                    pthread_mutex_lock(&dev->isp_lock);
+                    int err = isp_send_cmd(dev->conn, cmd, sizeof(cmd), "HighlightBias");
+                    pthread_mutex_unlock(&dev->isp_lock);
+                    h6log("[h6isp] rear target %u -> %u err=%d\n", st->rear_target, next, err);
+                    st->rear_target = err ? 0 : next;
+                }
+            }
+            preview = NULL;
+            for (unsigned n = 0; n < H6_NUM_SLOTS; n++) {
+                H6BufferSlot *candidate = &st->slots[(st->frame_count + n) % H6_NUM_SLOTS];
+                if (candidate->bgra_pb && candidate->bgra_surf && p_CFGetRetainCount(candidate->bgra_pb) == 1) {
+                    preview = candidate;
+                    break;
+                }
+            }
+        }
+        CVPixelBufferRef out_pb = preview ? slot->pb : NULL;
+        if (preview && preview->bgra_pb && preview->bgra_surf) {
+            uint64_t t0 = mach_absolute_time();
+            convert_nv12_to_bgra(slot->surf, preview->bgra_surf, st->preview_w, st->preview_h, st->out_w, st->out_h,
+                                 camera_needs_rotate180(st->channel));
+            if (st->frame_count % 100 == 50) {
+                h6log("[h6isp] ch=%u preview conversion took %d us\n", st->channel,
+                      (int)((uint32_t)(p_FigHostTimeToNanoseconds(mach_absolute_time()) -
+                                       p_FigHostTimeToNanoseconds(t0)) /
+                            1000));
+            }
+            out_pb = preview->bgra_pb;
+        }
+        int64_t ns = p_FigHostTimeToNanoseconds(mach_absolute_time());
+        CMSampleTimingInfo timing;
+        timing.duration = *p_kCMTimeInvalid;
+        timing.presentationTimeStamp = p_CMTimeMake(ns, 1000000000);
+        timing.decodeTimeStamp = *p_kCMTimeInvalid;
+
+        CFMutableDictionaryRef meta = build_frame_metadata(st);
+
+        if (out_pb && p_CMBufferQueueGetBufferCount(st->preview_queue) < 5) {
+            CMSampleBufferRef sbuf = NULL;
+            OSStatus err = p_CMSampleBufferCreateForImageBuffer(NULL, out_pb, true, NULL, NULL, st->active_fmt_desc,
+                                                                &timing, &sbuf);
+            if (err == 0 && sbuf) {
+                if (meta && p_kFigCaptureSampleBufferAttachmentKey_MetadataDictionary) {
+                    p_CMSetAttachment(sbuf, *p_kFigCaptureSampleBufferAttachmentKey_MetadataDictionary, meta,
+                                      kCMAttachmentMode_ShouldPropagate);
+                }
+                OSStatus qerr = p_CMBufferQueueEnqueue(st->preview_queue, sbuf);
+                if (st->frame_count <= 5 || qerr != 0) {
+                    h6log("[h6isp] ch=%u preview enqueue frame #%u -> err=%d\n", st->channel, st->frame_count,
+                          (int)qerr);
+                }
+                p_CFRelease(sbuf);
+            } else {
+                h6log("[h6isp] FAIL: CMSampleBufferCreateForImageBuffer preview err=%d\n", (int)err);
+            }
+        }
+
+        bool flashed = false;
+        if (st->flash_wait && --st->flash_wait == 0) {
+            st->still_pending = 1;
+            flashed = true;
+            post_note(st, p_kFigCaptureStreamNotification_PreFlashComplete);
+        }
+        if (st->still_pending && !out_pb && flashed) {
+            st->flash_wait = 1; /* no buffer: next frame */
+        }
+        if (st->still_pending && out_pb) {
+            st->still_pending = 0;
+            st->still_count++;
+            CMSampleBufferRef still_sbuf = NULL;
+            CVPixelBufferRef photo_pb = NULL;
+            CMVideoFormatDescriptionRef photo_desc = NULL;
+            if (st->out_w == 3264) {
+                CFMutableDictionaryRef attrs = dict_create();
+                CFMutableDictionaryRef props = dict_create();
+                p_CFDictionarySetValue(attrs, *p_kCVPixelBufferIOSurfacePropertiesKey, props);
+                OSStatus alloc = p_CVPixelBufferCreate(NULL, 3264, 2448, 0x42475241, attrs, &photo_pb);
+                p_CFRelease(props);
+                p_CFRelease(attrs);
+                IOSurfaceRef target = photo_pb ? p_CVPixelBufferGetIOSurface(photo_pb) : NULL;
+                if (target) {
+                    convert_nv12_to_bgra(slot->surf, target, 3264, 2448, 3264, 2448, camera_needs_rotate180(0));
+                    alloc = p_CMVideoFormatDescriptionCreateForImageBuffer(NULL, photo_pb, &photo_desc);
+                }
+                h6log("[h6isp] 3264x2448 still ready=%d err=%d\n", photo_desc != NULL, (int)alloc);
+            }
+            OSStatus err = p_CMSampleBufferCreateForImageBuffer(NULL, photo_desc ? photo_pb : out_pb, true, NULL, NULL,
+                                                                photo_desc ? photo_desc : st->active_fmt_desc, &timing,
+                                                                &still_sbuf);
+            if (photo_desc) {
+                p_CFRelease(photo_desc);
+            }
+            if (photo_pb) {
+                p_CFRelease(photo_pb);
+            }
+            if (err == 0 && still_sbuf) {
+                if (meta && p_kFigCaptureSampleBufferAttachmentKey_MetadataDictionary) {
+                    p_CMSetAttachment(still_sbuf, *p_kFigCaptureSampleBufferAttachmentKey_MetadataDictionary, meta,
+                                      kCMAttachmentMode_ShouldPropagate);
+                }
+                OSStatus qerr = p_CMBufferQueueEnqueue(st->still_queue, still_sbuf);
+                h6log("[h6isp] ch=%u STILL #%u enqueued on frame #%u -> err=%d\n", st->channel, st->still_count,
+                      st->frame_count, (int)qerr);
+                p_CFRelease(still_sbuf);
+            } else {
+                h6log("[h6isp] FAIL: CMSampleBufferCreateForImageBuffer still err=%d\n", (int)err);
+            }
+        }
+
+        if (flashed && !st->flash_wait) {
+            pthread_mutex_lock(&dev->isp_lock);
+            led_set_locked(st, st->torch_level);
+            pthread_mutex_unlock(&dev->isp_lock);
+            post_note(st, p_kFigCaptureStreamNotification_FlashFired);
+        }
+        if (meta) {
+            p_CFRelease(meta);
+        }
+    }
+
+    /* Recycle any free slots back to the ISP */
+    recycle_free_slots_locked(st);
+    CFMutableDictionaryRef info = completed ? build_frame_metadata(st) : NULL;
+    pthread_mutex_unlock(&st->lock);
+    if (completed && p_kFigCaptureStreamNotification_AFOperationCompleted) {
+        p_CMNotificationCenterPostNotification(p_FigCaptureDeviceGetNotificationCenter(),
+                                               *p_kFigCaptureStreamNotification_AFOperationCompleted, st->self_ref,
+                                               info);
+    }
+    if (info) {
+        p_CFRelease(info);
+    }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Stream Start / Stop                                                        */
+/* -------------------------------------------------------------------------- */
+static OSStatus h6_stream_start(FigCaptureStreamRef streamRef) {
+    H6Stream *st = (H6Stream *)p_CMBaseObjectGetDerivedStorage(streamRef);
+    if (!st || !st->dev) {
+        return kFigBaseObjectError_InvalidParameter;
+    }
+    H6Device *dev = st->dev;
+
+    h6log("[h6isp] === StreamStart ch=%u fmtIdx=%d alt=%ux%u ===\n", st->channel, st->format_index, st->alt_w,
+          st->alt_h);
+
+    pthread_mutex_lock(&st->lock);
+    if (st->running) {
+        pthread_mutex_unlock(&st->lock);
+        h6log("[h6isp] StreamStart ch=%u already running\n", st->channel);
+        return 0;
+    }
+
+    int idx = st->format_index;
+    if (idx < 0 || idx >= st->num_formats) {
+        idx = 0;
+    }
+    H6FormatDesc *fmt = &st->formats[idx];
+
+    uint32_t out_w = (st->alt_w > 0 && st->alt_h > 0) ? ((st->alt_w + 1u) & ~1u) : fmt->width;
+    uint32_t out_h = (st->alt_w > 0 && st->alt_h > 0) ? ((st->alt_h + 1u) & ~1u) : fmt->height;
+    /* Cap rear 4:3 high-res still format (3264x2448) to 1024x768 (native FES output) so
+     * 8x NV12+BGRA ring slots stay within 32-bit mediaserverd memory & avoid SIF overflow. */
+    if (st->channel == 0 && out_w > 1920) {
+        h6log("[h6isp] clamping ch=0 out %ux%u -> 1024x768 (binned mode)\n", out_w, out_h);
+        out_w = 1024;
+        out_h = 768;
+    }
+    uint32_t out_pf = st->color_range_set ? (st->color_range_full ? PIXFMT_420F : PIXFMT_420V) : fmt->pixfmt;
+
+    st->rear_target = 0;
+    st->ae_locked = 0;
+    st->preview_w = out_w;
+    st->preview_h = out_h;
+    bool photo = st->channel == 0 && out_w == 640 && out_h == 480;
+    int slots = photo ? 4 : H6_NUM_SLOTS;
+    if (photo) {
+        out_w = 3264;
+        out_h = 2448;
+    }
+    st->out_w = out_w;
+    st->out_h = out_h;
+    st->out_pixfmt = out_pf;
+    st->focus_frames = 0;
+    st->focus_position = -1;
+    st->settle_frames = 0;
+    st->frame_count = 0;
+    st->focus_window_changed = false;
+    st->still_pending = 0;
+    st->flash_wait = 0;
+    st->last_luma = 255; /* not measured yet: assume there is light */
+
+    if (st->active_fmt_desc) {
+        p_CFRelease(st->active_fmt_desc);
+        st->active_fmt_desc = NULL;
+    }
+
+    /* Allocate CVPixelBuffer (IOSurface NV12) ring slots BEFORE SetOutputFormat so
+     * we can read the exact CoreVideo/IOSurface plane strides and match them in 0x0b01. */
+    CFMutableDictionaryRef pb_attrs = dict_create();
+    CFMutableDictionaryRef io_props = dict_create();
+    dict_set_i32(pb_attrs, *p_kCVPixelBufferWidthKey, (int32_t)out_w);
+    dict_set_i32(pb_attrs, *p_kCVPixelBufferHeightKey, (int32_t)out_h);
+    dict_set_i32(pb_attrs, *p_kCVPixelBufferPixelFormatTypeKey, (int32_t)out_pf);
+    dict_set_i32(pb_attrs, *p_kCVPixelBufferBytesPerRowAlignmentKey, 64);
+    p_CFDictionarySetValue(pb_attrs, *p_kCVPixelBufferIOSurfacePropertiesKey, io_props);
+
+    uint32_t stride_y = (out_w + 63u) & ~63u;
+    uint32_t stride_uv = stride_y;
+
+    for (int i = 0; i < slots; i++) {
+        CVPixelBufferRef pb = NULL;
+        OSStatus perr = p_CVPixelBufferCreate(NULL, out_w, out_h, out_pf, pb_attrs, &pb);
+        if (perr != 0 || !pb) {
+            h6log("[h6isp] FAIL: CVPixelBufferCreate[%d] %ux%u err=%d\n", i, out_w, out_h, (int)perr);
+            p_CFRelease(io_props);
+            p_CFRelease(pb_attrs);
+            for (int j = 0; j < i; j++) {
+                if (st->slots[j].pb) {
+                    p_CFRelease(st->slots[j].pb);
+                    st->slots[j].pb = NULL;
+                }
+                st->slots[j].surf = NULL;
+                st->slots[j].sid = 0;
+            }
+            pthread_mutex_unlock(&st->lock);
+            return perr ? perr : kFigBaseObjectError_AllocationFailed;
+        }
+        /* Attach colorimetry */
+        if (p_kCVImageBufferYCbCrMatrixKey) {
+            CFStringRef *mat = (out_h >= 720 && p_kCVImageBufferYCbCrMatrix_ITU_R_709_2)
+                                   ? p_kCVImageBufferYCbCrMatrix_ITU_R_709_2
+                                   : p_kCVImageBufferYCbCrMatrix_ITU_R_601_4;
+            if (mat && *mat) {
+                p_CVBufferSetAttachment(pb, *p_kCVImageBufferYCbCrMatrixKey, *mat, kCVAttachmentMode_ShouldPropagate);
+            }
+        }
+        if (p_kCVImageBufferColorPrimariesKey && p_kCVImageBufferColorPrimaries_ITU_R_709_2) {
+            p_CVBufferSetAttachment(pb, *p_kCVImageBufferColorPrimariesKey, *p_kCVImageBufferColorPrimaries_ITU_R_709_2,
+                                    kCVAttachmentMode_ShouldPropagate);
+        }
+        if (p_kCVImageBufferTransferFunctionKey && p_kCVImageBufferTransferFunction_ITU_R_709_2) {
+            p_CVBufferSetAttachment(pb, *p_kCVImageBufferTransferFunctionKey,
+                                    *p_kCVImageBufferTransferFunction_ITU_R_709_2, kCVAttachmentMode_ShouldPropagate);
+        }
+
+        IOSurfaceRef surf = p_CVPixelBufferGetIOSurface(pb);
+        uint32_t sid = surf ? p_IOSurfaceGetID(surf) : 0;
+        st->slots[i].stream = st;
+        st->slots[i].index = (uint32_t)i;
+        st->slots[i].pb = pb;
+        st->slots[i].surf = surf;
+        st->slots[i].sid = sid;
+        st->slots[i].bgra_pb = NULL;
+        st->slots[i].bgra_surf = NULL;
+        st->slots[i].in_isp = 0;
+
+        if (i == 0 && surf) {
+            size_t b0 = nv12_stride(surf, out_w, out_h, 0);
+            size_t b1 = nv12_stride(surf, out_w, out_h, 1);
+            if (b0 > 0) {
+                stride_y = (uint32_t)b0;
+            }
+            if (b1 > 0) {
+                stride_uv = (uint32_t)b1;
+            }
+            h6log("[h6isp] ch=%u slot[0] sid=%u %ux%u pf=0x%08x p0=%ux%u(bpr=%u) p1=%ux%u(bpr=%u)\n", st->channel, sid,
+                  out_w, out_h, out_pf, (unsigned)p_IOSurfaceGetWidthOfPlane(surf, 0),
+                  (unsigned)p_IOSurfaceGetHeightOfPlane(surf, 0), stride_y,
+                  (unsigned)p_IOSurfaceGetWidthOfPlane(surf, 1), (unsigned)p_IOSurfaceGetHeightOfPlane(surf, 1),
+                  stride_uv);
+        }
+    }
+    for (int i = 0; i < H6_NUM_SLOTS; i++) {
+        /* Allocate an independent BGRA preview buffer */
+        CFMutableDictionaryRef bgra_attrs = dict_create();
+        dict_set_i32(bgra_attrs, *p_kCVPixelBufferWidthKey, (int32_t)st->preview_w);
+        dict_set_i32(bgra_attrs, *p_kCVPixelBufferHeightKey, (int32_t)st->preview_h);
+        dict_set_i32(bgra_attrs, *p_kCVPixelBufferPixelFormatTypeKey, 0x42475241 /* 'BGRA' */);
+        dict_set_i32(bgra_attrs, *p_kCVPixelBufferBytesPerRowAlignmentKey, 64);
+        p_CFDictionarySetValue(bgra_attrs, *p_kCVPixelBufferIOSurfacePropertiesKey, io_props);
+        CVPixelBufferRef bpb = NULL;
+        if (p_CVPixelBufferCreate(NULL, st->preview_w, st->preview_h, 0x42475241, bgra_attrs, &bpb) == 0 && bpb) {
+            st->slots[i].bgra_pb = bpb;
+            st->slots[i].bgra_surf = p_CVPixelBufferGetIOSurface(bpb);
+        }
+        p_CFRelease(bgra_attrs);
+    }
+    p_CFRelease(io_props);
+    p_CFRelease(pb_attrs);
+
+    CVPixelBufferRef fd_pb = st->slots[0].bgra_pb ? st->slots[0].bgra_pb : st->slots[0].pb;
+    OSStatus err = p_CMVideoFormatDescriptionCreateForImageBuffer(NULL, fd_pb, &st->active_fmt_desc);
+    if (err != 0 || !st->active_fmt_desc) {
+        h6log("[h6isp] FAIL: CMVideoFormatDescriptionCreateForImageBuffer err=%d\n", (int)err);
+        pthread_mutex_unlock(&st->lock);
+        return err ? err : -1;
+    }
+
+    /* Hardware init under dev->isp_lock */
+    pthread_mutex_lock(&dev->isp_lock);
+    if (isp_ensure_powered_locked(dev) != 0 || isp_ensure_setfile_locked(st) != 0) {
+        pthread_mutex_unlock(&dev->isp_lock);
+        goto fail_release_slots;
+    }
+
+    /* Enable sensor power (sel 21) */
+    uint64_t s_in[4] = {st->channel, 1, 0, 0};
+    kern_return_t kr = p_IOConnectCallScalarMethod(dev->conn, 21, s_in, 3, NULL, NULL);
+    h6log("[h6isp] sel 21 (EnableSensorPower ch=%u on): kr=0x%08x\n", st->channel, (uint32_t)kr);
+    if (kr != 0) {
+        pthread_mutex_unlock(&dev->isp_lock);
+        goto fail_release_slots;
+    }
+
+    /* SetCameraConfig */
+    H6ISPPreset preset;
+    choose_isp_preset(st->channel, out_w, out_h, &preset);
+    h6log("[h6isp] ch=%u preset: cfgIdx=%u fes=%d scCrop=%ux%u out=%ux%u stride=%u/%u cr=%u\n", st->channel,
+          preset.cfg_idx, preset.use_fes, preset.sc_crop_w, preset.sc_crop_h, out_w, out_h, stride_y, stride_uv,
+          (out_pf == PIXFMT_420F) ? 1u : 0u);
+
+    {
+        struct __attribute__((packed)) {
+            uint32_t r;
+            uint16_t op, pad;
+            uint32_t ch, cfgIdx;
+        } c107 = {0, 0x0107, 0, st->channel, preset.cfg_idx};
+
+        if (isp_send_cmd(dev->conn, &c107, sizeof(c107), "SelectSensorCfg") != 0) {
+            goto fail_sensor_off;
+        }
+
+        if (preset.use_fes) {
+            struct __attribute__((packed)) {
+                uint32_t r;
+                uint16_t op, pad;
+                uint32_t ch, w, h;
+            } c901 = {0, 0x0901, 0, st->channel, preset.fes_out_w, preset.fes_out_h};
+
+            if (isp_send_cmd(dev->conn, &c901, sizeof(c901), "SetFESOutSize") != 0) {
+                goto fail_sensor_off;
+            }
+
+            struct __attribute__((packed)) {
+                uint32_t r;
+                uint16_t op, pad;
+                uint32_t ch, x, y, w, h;
+            } c900 = {
+                0, 0x0900, 0, st->channel, preset.fes_crop_x, preset.fes_crop_y, preset.fes_crop_w, preset.fes_crop_h};
+
+            if (isp_send_cmd(dev->conn, &c900, sizeof(c900), "SetFESCrop") != 0) {
+                goto fail_sensor_off;
+            }
+        }
+
+        struct __attribute__((packed)) {
+            uint32_t r;
+            uint16_t op, pad;
+            uint32_t ch, x, y, w, h;
+        } c801 = {0, 0x0801, 0, st->channel, preset.sc_crop_x, preset.sc_crop_y, preset.sc_crop_w, preset.sc_crop_h};
+
+        if (isp_send_cmd(dev->conn, &c801, sizeof(c801), "SetScalerCrop") != 0) {
+            goto fail_sensor_off;
+        }
+
+        /* Mode 7: zero gives full-range NV12 for our BGRA conversion. */
+        uint32_t cr_flag = photo ? 0u : (out_pf == PIXFMT_420F) ? 1u : 0u;
+
+        struct __attribute__((packed)) {
+            uint32_t r;
+            uint16_t op, pad;
+            uint32_t ch, w, h, colorRange, outFmt, s0, s1, r2, arg7;
+        } cb01 = {0, 0x0b01, 0, st->channel, out_w, out_h, cr_flag, 0, stride_y, stride_uv, 0, 0};
+
+        if (isp_send_cmd(dev->conn, &cb01, sizeof(cb01), "SetOutputFormat") != 0) {
+            goto fail_sensor_off;
+        }
+
+        struct __attribute__((packed)) {
+            uint32_t r;
+            uint16_t op, pad;
+            uint32_t ch, en;
+        } c10e = {0, 0x010e, 0, st->channel, 1};
+
+        if (isp_send_cmd(dev->conn, &c10e, sizeof(c10e), "EnableOutput") != 0) {
+            goto fail_sensor_off;
+        }
+
+        struct __attribute__((packed)) {
+            uint32_t r;
+            uint16_t op, pad;
+            uint32_t ch;
+        } c10f = {0, 0x010f, 0, st->channel};
+
+        if (isp_send_cmd(dev->conn, &c10f, sizeof(c10f), "CommitConfig") != 0) {
+            goto fail_sensor_off;
+        }
+    }
+
+    /* Query pool_id via sel 31 (ISP_GetSensorConfigInfo) */
+    {
+        uint8_t cfg_info[0x74];
+        memset(cfg_info, 0, sizeof(cfg_info));
+        size_t cfg_info_len = sizeof(cfg_info);
+        s_in[0] = st->channel;
+        s_in[1] = preset.cfg_idx;
+        kr = p_IOConnectCallMethod(dev->conn, 31, s_in, 2, NULL, 0, NULL, NULL, cfg_info, &cfg_info_len);
+        st->pool_id = 0;
+        if (kr == 0 && cfg_info_len >= 0x14) {
+            memcpy(&st->pool_id, cfg_info + 0x10, 4);
+        }
+        h6log("[h6isp] sel 31 (GetSensorConfigInfo ch=%u cfg=%u): kr=0x%08x poolID=%u\n", st->channel, preset.cfg_idx,
+              (uint32_t)kr, st->pool_id);
+    }
+
+    /* Submit all 8 buffers via async sel 5 */
+    {
+        struct H6ISPSendBufferArgs bufs[H6_NUM_SLOTS];
+        memset(bufs, 0, sizeof(bufs));
+        for (int i = 0; i < slots; i++) {
+            bufs[i].callback = (uint64_t)(uintptr_t)on_frame_done;
+            bufs[i].refcon = (uint64_t)(uintptr_t)&st->slots[i];
+            bufs[i].surfaceID = st->slots[i].sid;
+            bufs[i].width = out_w;
+            bufs[i].height = out_h;
+            bufs[i].format = 0;
+            bufs[i].channel = st->pool_id;
+            bufs[i].pad = 0;
+            st->slots[i].in_isp = 1;
+        }
+        uint64_t async_ref[8];
+        memset(async_ref, 0, sizeof(async_ref));
+        kr = p_IOConnectCallAsyncMethod(dev->conn, 5, dev->wake_port, async_ref, 8, NULL, 0, bufs,
+                                        slots * sizeof(bufs[0]), NULL, NULL, NULL, NULL);
+        h6log("[h6isp] sel 5 (SendBuffers x%d ch=%u pool=%u): kr=0x%08x\n", slots, st->channel, st->pool_id,
+              (uint32_t)kr);
+        if (kr != 0) {
+            for (int i = 0; i < H6_NUM_SLOTS; i++) {
+                st->slots[i].in_isp = 0;
+            }
+            goto fail_sensor_off;
+        }
+    }
+
+    /* Mark running BEFORE StartCamera so early callbacks are accepted */
+    st->running = 1;
+    dev->active_stream_count++;
+
+    /* StartCamera (0x0100) + EnableAE (0x0200) + EnableAWB (0x0300) + Rear DisableCAF (0x840f) */
+    {
+        struct __attribute__((packed)) {
+            uint32_t r;
+            uint16_t op, pad;
+            uint32_t ch;
+        } c100 = {0, 0x0100, 0, st->channel};
+
+        kr = isp_send_cmd(dev->conn, &c100, sizeof(c100), "StartCamera");
+        if (kr != 0) {
+            st->running = 0;
+            dev->active_stream_count--;
+            goto fail_sensor_off;
+        }
+
+        if (st->ae_enabled) {
+            struct __attribute__((packed)) {
+                uint32_t r;
+                uint16_t op, pad;
+                uint32_t ch;
+            } c200 = {0, 0x0200, 0, st->channel};
+
+            isp_send_cmd(dev->conn, &c200, sizeof(c200), "EnableAE");
+            if (st->channel == 0 && out_w == 3264 && out_h == 2448) {
+                /* Rear full-resolution path. Neutral is 256, target ~-0.7 EV. */
+                uint32_t bias[5] = {0, 0x0204, 0, 158, 0};
+                if (!isp_send_cmd(dev->conn, bias, sizeof(bias), "RearExposureBias")) {
+                    st->rear_target = bias[3];
+                }
+            }
+        }
+        if (st->awb_enabled) {
+            struct __attribute__((packed)) {
+                uint32_t r;
+                uint16_t op, pad;
+                uint32_t ch;
+            } c300 = {0, 0x0300, 0, st->channel};
+
+            isp_send_cmd(dev->conn, &c300, sizeof(c300), "EnableAWB");
+        }
+        if (st->channel == 0) {
+            struct __attribute__((packed)) {
+                uint32_t r;
+                uint16_t op, pad;
+                uint32_t ch;
+                uint8_t en, mode;
+                uint16_t pad2;
+            } c840f = {0, 0x840f, 0, 0, 0, 0, 0};
+
+            isp_send_cmd(dev->conn, &c840f, sizeof(c840f), "DisableCAF");
+            if (st->torch_level > 0.0f) {
+                led_set_locked(st, st->torch_level);
+            }
+        }
+    }
+
+    pthread_mutex_unlock(&dev->isp_lock);
+    pthread_mutex_unlock(&st->lock);
+
+    /* Post kFigCaptureStreamNotification_StreamStarted */
+    if (p_kFigCaptureStreamNotification_StreamStarted) {
+        p_CMNotificationCenterPostNotification(p_FigCaptureDeviceGetNotificationCenter(),
+                                               *p_kFigCaptureStreamNotification_StreamStarted, st->self_ref, NULL);
+        h6log("[h6isp] posted StreamStarted for ch=%u\n", st->channel);
+    }
+    return 0;
+
+fail_sensor_off:
+    if (dev->active_stream_count == 0) {
+        isp_close_locked(dev);
+    }
+    if (dev->conn) {
+        uint64_t off_in[3] = {st->channel, 0, 0};
+        p_IOConnectCallScalarMethod(dev->conn, 21, off_in, 3, NULL, NULL);
+    }
+    pthread_mutex_unlock(&dev->isp_lock);
+fail_release_slots:
+    for (int i = 0; i < H6_NUM_SLOTS; i++) {
+        if (st->slots[i].pb) {
+            p_CFRelease(st->slots[i].pb);
+            st->slots[i].pb = NULL;
+        }
+        st->slots[i].surf = NULL;
+        st->slots[i].sid = 0;
+        st->slots[i].in_isp = 0;
+    }
+    pthread_mutex_unlock(&st->lock);
+    return -1;
+}
+
+static OSStatus h6_stream_stop(FigCaptureStreamRef streamRef) {
+    H6Stream *st = (H6Stream *)p_CMBaseObjectGetDerivedStorage(streamRef);
+    if (!st || !st->dev) {
+        return kFigBaseObjectError_InvalidParameter;
+    }
+    H6Device *dev = st->dev;
+
+    h6log("[h6isp] === StreamStop ch=%u (frames=%u stills=%u) ===\n", st->channel, st->frame_count, st->still_count);
+
+    pthread_mutex_lock(&st->lock);
+    if (!st->running) {
+        pthread_mutex_unlock(&st->lock);
+        return 0;
+    }
+    st->running = 0;
+    st->still_pending = 0;
+    bool led = st->flash_wait || st->torch_level > 0.0f;
+    st->flash_wait = 0;
+    pthread_mutex_unlock(&st->lock);
+
+    /* StopCamera + SensorPower off outside st->lock to avoid callback deadlock */
+    pthread_mutex_lock(&dev->isp_lock);
+    if (dev->isp_opened && dev->conn) {
+        if (led) {
+            led_set_locked(st, 0);
+        }
+
+        struct __attribute__((packed)) {
+            uint32_t r;
+            uint16_t op, pad;
+            uint32_t ch;
+        } c101 = {0, 0x0101, 0, st->channel};
+
+        isp_send_cmd_ex(dev->conn, &c101, sizeof(c101), 3, "StopCamera");
+    }
+    pthread_mutex_unlock(&dev->isp_lock);
+    isp_return_buffers(st);
+    pthread_mutex_lock(&dev->isp_lock);
+    if (dev->isp_opened && dev->conn) {
+        uint64_t off_in[3] = {st->channel, 0, 0};
+        kern_return_t kr = p_IOConnectCallScalarMethod(dev->conn, 21, off_in, 3, NULL, NULL);
+        h6log("[h6isp] sel 21 (EnableSensorPower ch=%u off): kr=0x%08x\n", st->channel, (uint32_t)kr);
+    }
+    if (dev->active_stream_count > 0) {
+        dev->active_stream_count--;
+    }
+    pthread_mutex_unlock(&dev->isp_lock);
+
+    /* Brief drain for any in-flight async callbacks */
+    usleep(30000);
+
+    pthread_mutex_lock(&st->lock);
+    if (st->preview_queue) {
+        p_CMBufferQueueReset(st->preview_queue);
+    }
+    if (st->still_queue) {
+        p_CMBufferQueueReset(st->still_queue);
+    }
+    for (int i = 0; i < H6_NUM_SLOTS; i++) {
+        if (st->slots[i].pb) {
+            p_CFRelease(st->slots[i].pb);
+            st->slots[i].pb = NULL;
+        }
+        if (st->slots[i].bgra_pb) {
+            p_CFRelease(st->slots[i].bgra_pb);
+            st->slots[i].bgra_pb = NULL;
+        }
+        st->slots[i].surf = NULL;
+        st->slots[i].bgra_surf = NULL;
+        st->slots[i].sid = 0;
+        st->slots[i].in_isp = 0;
+    }
+    pthread_mutex_unlock(&st->lock);
+
+    if (p_kFigCaptureStreamNotification_StreamStopped) {
+        p_CMNotificationCenterPostNotification(p_FigCaptureDeviceGetNotificationCenter(),
+                                               *p_kFigCaptureStreamNotification_StreamStopped, st->self_ref, NULL);
+        h6log("[h6isp] posted StreamStopped for ch=%u\n", st->channel);
+    }
+    return 0;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Stream Properties & Lifecycle                                              */
+/* -------------------------------------------------------------------------- */
+static OSStatus h6_stream_copy_property(CMBaseObjectRef obj, CFStringRef key, CFAllocatorRef alloc, void *valueOut) {
+    (void)alloc;
+    if (valueOut) {
+        *(CFTypeRef *)valueOut = NULL;
+    }
+    H6Stream *st = (H6Stream *)p_CMBaseObjectGetDerivedStorage(obj);
+    if (!st || !key || !valueOut) {
+        return kFigBaseObjectError_InvalidParameter;
+    }
+
+    char kname[128];
+    cfstr_to_cstr(key, kname, sizeof(kname));
+
+    if (key_eq(key, p_kFigCaptureStreamProperty_PortType)) {
+        CFStringRef pt = (st->channel == 0) ? *p_kFigCapturePortType_Camera : *p_kFigCapturePortType_FrontFacingCamera;
+        *(CFTypeRef *)valueOut = p_CFRetain(pt);
+        h6log("[h6isp] Stream[%u] CopyProperty(%s) -> %s\n", st->channel, kname, (st->channel == 0) ? "Back" : "Front");
+        return 0;
+    }
+    if (key_eq(key, p_kFigCaptureStreamProperty_SupportedFormatsArray)) {
+        *(CFTypeRef *)valueOut = p_CFRetain(st->supported_formats_array);
+        h6log("[h6isp] Stream[%u] CopyProperty(%s) -> %d formats\n", st->channel, kname, st->num_formats);
+        return 0;
+    }
+    if (key_eq(key, p_kFigCaptureStreamProperty_FormatIndex)) {
+        *(CFTypeRef *)valueOut = p_CFNumberCreate(NULL, kCFNumberSInt32Type, &st->format_index);
+        h6log("[h6isp] Stream[%u] CopyProperty(%s) -> %d\n", st->channel, kname, st->format_index);
+        return 0;
+    }
+    if (key_eq(key, p_kFigCaptureStreamProperty_FormatDescription)) {
+        int idx = (st->format_index >= 0 && st->format_index < st->num_formats) ? st->format_index : 0;
+        CMVideoFormatDescriptionRef fd = st->active_fmt_desc ? st->active_fmt_desc : st->formats[idx].fmt_desc;
+        *(CFTypeRef *)valueOut = p_CFRetain(fd);
+        h6log("[h6isp] Stream[%u] CopyProperty(%s) -> idx=%d\n", st->channel, kname, idx);
+        return 0;
+    }
+    if (key_eq(key, p_kFigCaptureStreamProperty_BufferQueue)) {
+        *(CFTypeRef *)valueOut = p_CFRetain(st->preview_queue);
+        h6log("[h6isp] Stream[%u] CopyProperty(%s) -> %p\n", st->channel, kname, st->preview_queue);
+        return 0;
+    }
+    if (key_eq(key, p_kFigCaptureStreamProperty_StillImageBufferQueue)) {
+        *(CFTypeRef *)valueOut = p_CFRetain(st->still_queue);
+        h6log("[h6isp] Stream[%u] CopyProperty(%s) -> %p\n", st->channel, kname, st->still_queue);
+        return 0;
+    }
+    if (key_eq(key, p_kFigCaptureStreamProperty_AlternateOutputSize)) {
+        CFMutableDictionaryRef d = dict_create();
+        int idx = (st->format_index >= 0 && st->format_index < st->num_formats) ? st->format_index : 0;
+        int32_t w = (int32_t)(st->alt_w ? st->alt_w : st->formats[idx].width);
+        int32_t h = (int32_t)(st->alt_h ? st->alt_h : st->formats[idx].height);
+        if (p_kFigCaptureStreamPropertyValue_OutputWidth) {
+            dict_set_i32(d, *p_kFigCaptureStreamPropertyValue_OutputWidth, w);
+        }
+        if (p_kFigCaptureStreamPropertyValue_OutputHeight) {
+            dict_set_i32(d, *p_kFigCaptureStreamPropertyValue_OutputHeight, h);
+        }
+        *(CFTypeRef *)valueOut = d;
+        h6log("[h6isp] Stream[%u] CopyProperty(%s) -> %dx%d\n", st->channel, kname, w, h);
+        return 0;
+    }
+    if (key_eq(key, p_kFigCaptureStreamProperty_AlternateOutputSizeLimits)) {
+        CFMutableDictionaryRef d = dict_create();
+        if (p_kFigCaptureStreamPropertyValue_OutputWidthMinimum) {
+            dict_set_i32(d, *p_kFigCaptureStreamPropertyValue_OutputWidthMinimum, 160);
+        }
+        if (p_kFigCaptureStreamPropertyValue_OutputWidthMaximum) {
+            dict_set_i32(d, *p_kFigCaptureStreamPropertyValue_OutputWidthMaximum, 1920);
+        }
+        if (p_kFigCaptureStreamPropertyValue_OutputHeightMinimum) {
+            dict_set_i32(d, *p_kFigCaptureStreamPropertyValue_OutputHeightMinimum, 120);
+        }
+        if (p_kFigCaptureStreamPropertyValue_OutputHeightMaximum) {
+            dict_set_i32(d, *p_kFigCaptureStreamPropertyValue_OutputHeightMaximum, 1080);
+        }
+        *(CFTypeRef *)valueOut = d;
+        h6log("[h6isp] Stream[%u] CopyProperty(%s) -> 320..1920 x 240..1080\n", st->channel, kname);
+        return 0;
+    }
+    if (key_eq(key, p_kFigCaptureStreamProperty_ModuleInfo)) {
+        /* Report N41 sensor IDs so stock MediaToolbox.framework/N41/CameraSetup.plist matches */
+        CFMutableDictionaryRef d = dict_create();
+        int32_t sid = (st->channel == 0) ? 0x0149 : 0x9760;
+        if (p_kFigCapturePropertyValue_SensorID) {
+            dict_set_i32(d, *p_kFigCapturePropertyValue_SensorID, sid);
+        }
+        if (p_kFigCapturePropertyValue_ModuleIntegratorInfo) {
+            dict_set_i32(d, *p_kFigCapturePropertyValue_ModuleIntegratorInfo, 5);
+        }
+        *(CFTypeRef *)valueOut = d;
+        h6log("[h6isp] Stream[%u] CopyProperty(%s) -> SensorID=0x%04x\n", st->channel, kname, sid);
+        return 0;
+    }
+    if (key_eq(key, p_kFigCaptureStreamProperty_ColorRange)) {
+        CFStringRef *cr = st->color_range_full ? p_kFigCapturePropertyValue_ColorRangeFull
+                                               : p_kFigCapturePropertyValue_ColorRangeSDVideo;
+        if (cr && *cr) {
+            *(CFTypeRef *)valueOut = p_CFRetain(*cr);
+            h6log("[h6isp] Stream[%u] CopyProperty(%s) -> full=%d\n", st->channel, kname, st->color_range_full);
+            return 0;
+        }
+    }
+    if (key_eq(key, p_kFigCaptureStreamProperty_MinimumFrameRate)) {
+        *(CFTypeRef *)valueOut = p_CFNumberCreate(NULL, kCFNumberSInt32Type, &st->min_fps);
+        h6log("[h6isp] Stream[%u] CopyProperty(%s) -> %d\n", st->channel, kname, st->min_fps);
+        return 0;
+    }
+    if (key_eq(key, p_kFigCaptureStreamProperty_MaximumFrameRate)) {
+        *(CFTypeRef *)valueOut = p_CFNumberCreate(NULL, kCFNumberSInt32Type, &st->max_fps);
+        h6log("[h6isp] Stream[%u] CopyProperty(%s) -> %d\n", st->channel, kname, st->max_fps);
+        return 0;
+    }
+    if (key_eq(key, p_kFigCaptureStreamProperty_AEEnabled)) {
+        *(CFTypeRef *)valueOut = p_CFRetain(st->ae_enabled ? *p_kCFBooleanTrue : *p_kCFBooleanFalse);
+        h6log("[h6isp] Stream[%u] CopyProperty(%s) -> %d\n", st->channel, kname, st->ae_enabled);
+        return 0;
+    }
+    if (key_eq(key, p_kFigCaptureStreamProperty_AWBEnabled)) {
+        *(CFTypeRef *)valueOut = p_CFRetain(st->awb_enabled ? *p_kCFBooleanTrue : *p_kCFBooleanFalse);
+        h6log("[h6isp] Stream[%u] CopyProperty(%s) -> %d\n", st->channel, kname, st->awb_enabled);
+        return 0;
+    }
+    extern int strcmp(const char *, const char *);
+    if (strcmp(kname, "ColorPrimaries") == 0 && p_kCVImageBufferColorPrimaries_ITU_R_709_2 &&
+        *p_kCVImageBufferColorPrimaries_ITU_R_709_2) {
+        *(CFTypeRef *)valueOut = p_CFRetain(*p_kCVImageBufferColorPrimaries_ITU_R_709_2);
+        h6log("[h6isp] Stream[%u] CopyProperty(%s) -> ITU_R_709_2\n", st->channel, kname);
+        return 0;
+    }
+    if (strcmp(kname, "TransferFunction") == 0 && p_kCVImageBufferTransferFunction_ITU_R_709_2 &&
+        *p_kCVImageBufferTransferFunction_ITU_R_709_2) {
+        *(CFTypeRef *)valueOut = p_CFRetain(*p_kCVImageBufferTransferFunction_ITU_R_709_2);
+        h6log("[h6isp] Stream[%u] CopyProperty(%s) -> ITU_R_709_2\n", st->channel, kname);
+        return 0;
+    }
+    if (strcmp(kname, "YCbCrMatrix") == 0 && p_kCVImageBufferYCbCrMatrix_ITU_R_601_4 &&
+        *p_kCVImageBufferYCbCrMatrix_ITU_R_601_4) {
+        int idx = (st->format_index >= 0 && st->format_index < st->num_formats) ? st->format_index : 0;
+        CFStringRef *mat = (st->formats[idx].height >= 720 && p_kCVImageBufferYCbCrMatrix_ITU_R_709_2 &&
+                            *p_kCVImageBufferYCbCrMatrix_ITU_R_709_2)
+                               ? p_kCVImageBufferYCbCrMatrix_ITU_R_709_2
+                               : p_kCVImageBufferYCbCrMatrix_ITU_R_601_4;
+        *(CFTypeRef *)valueOut = p_CFRetain(*mat);
+        h6log("[h6isp] Stream[%u] CopyProperty(%s) -> matrix\n", st->channel, kname);
+        return 0;
+    }
+    if (st->channel == 0 && key_eq(key, p_kFigCaptureStreamProperty_TorchLevel)) {
+        *(CFTypeRef *)valueOut = p_CFNumberCreate(NULL, 12 /* kCFNumberFloatType */, &st->torch_level);
+        return 0;
+    }
+    if (key_eq(key, p_kFigCaptureProperty_SupportedPropertiesDictionary)) {
+        CFMutableDictionaryRef d = dict_create();
+        add_supported_prop(d, p_kFigCaptureStreamProperty_PortType, p_kFigCapturePropertyReadWriteStatus_ReadOnly,
+                           p_kFigCapturePropertyType_String);
+        add_supported_prop(d, p_kFigCaptureStreamProperty_SupportedFormatsArray,
+                           p_kFigCapturePropertyReadWriteStatus_ReadOnly, p_kFigCapturePropertyType_Collection);
+        add_supported_prop(d, p_kFigCaptureStreamProperty_FormatIndex, p_kFigCapturePropertyReadWriteStatus_ReadWrite,
+                           p_kFigCapturePropertyType_Number);
+        add_supported_prop(d, p_kFigCaptureStreamProperty_FormatDescription,
+                           p_kFigCapturePropertyReadWriteStatus_ReadOnly, p_kFigCapturePropertyType_FormatDescription);
+        add_supported_prop(d, p_kFigCaptureStreamProperty_BufferQueue, p_kFigCapturePropertyReadWriteStatus_ReadOnly,
+                           p_kFigCapturePropertyType_BufferQueue);
+        add_supported_prop(d, p_kFigCaptureStreamProperty_StillImageBufferQueue,
+                           p_kFigCapturePropertyReadWriteStatus_ReadOnly, p_kFigCapturePropertyType_BufferQueue);
+        add_supported_prop(d, p_kFigCaptureStreamProperty_StillImageCaptureNow,
+                           p_kFigCapturePropertyReadWriteStatus_WriteOnly, p_kFigCapturePropertyType_Collection);
+        add_supported_prop(d, p_kFigCaptureStreamProperty_AlternateOutputSize,
+                           p_kFigCapturePropertyReadWriteStatus_ReadWrite, p_kFigCapturePropertyType_Collection);
+        add_supported_prop(d, p_kFigCaptureStreamProperty_AlternateOutputSizeLimits,
+                           p_kFigCapturePropertyReadWriteStatus_ReadOnly, p_kFigCapturePropertyType_Collection);
+        add_supported_prop(d, p_kFigCaptureStreamProperty_ModuleInfo, p_kFigCapturePropertyReadWriteStatus_ReadOnly,
+                           p_kFigCapturePropertyType_Collection);
+        add_supported_prop(d, p_kFigCaptureStreamProperty_ColorRange, p_kFigCapturePropertyReadWriteStatus_ReadWrite,
+                           p_kFigCapturePropertyType_String);
+        add_supported_prop(d, p_kFigCaptureStreamProperty_MinimumFrameRate,
+                           p_kFigCapturePropertyReadWriteStatus_ReadWrite, p_kFigCapturePropertyType_Number);
+        add_supported_prop(d, p_kFigCaptureStreamProperty_MaximumFrameRate,
+                           p_kFigCapturePropertyReadWriteStatus_ReadWrite, p_kFigCapturePropertyType_Number);
+        add_supported_prop(d, p_kFigCaptureStreamProperty_AEEnabled, p_kFigCapturePropertyReadWriteStatus_ReadWrite,
+                           p_kFigCapturePropertyType_Boolean);
+        add_supported_prop(d, p_kFigCaptureStreamProperty_AWBEnabled, p_kFigCapturePropertyReadWriteStatus_ReadWrite,
+                           p_kFigCapturePropertyType_Boolean);
+        add_supported_prop(d, p_kFigCaptureStreamProperty_AutoFocusNow, p_kFigCapturePropertyReadWriteStatus_WriteOnly,
+                           p_kFigCapturePropertyType_Boolean);
+        if (st->channel == 0) {
+            add_supported_prop(d, p_kFigCaptureStreamProperty_FlashMode, p_kFigCapturePropertyReadWriteStatus_ReadWrite,
+                               p_kFigCapturePropertyType_Enumeration);
+            add_supported_prop(d, p_kFigCaptureStreamProperty_TorchLevel,
+                               p_kFigCapturePropertyReadWriteStatus_ReadWrite, p_kFigCapturePropertyType_Number);
+        }
+        *(CFTypeRef *)valueOut = d;
+        h6log("[h6isp] Stream[%u] CopyProperty(%s) -> dict\n", st->channel, kname);
+        return 0;
+    }
+
+    h6log("[h6isp] Stream[%u] CopyProperty(%s) -> NOT FOUND (-12784)\n", st->channel, kname);
+    return kFigBaseObjectError_PropertyNotFound;
+}
+
+static void stream_send_3a_cmd(H6Stream *st, uint16_t opcode, const char *name) {
+    H6Device *dev = st->dev;
+    if (!dev) {
+        return;
+    }
+    pthread_mutex_lock(&dev->isp_lock);
+    if (dev->isp_opened && dev->conn && st->running) {
+        struct __attribute__((packed)) {
+            uint32_t r;
+            uint16_t op, pad;
+            uint32_t ch;
+        } cmd = {0, opcode, 0, st->channel};
+
+        isp_send_cmd(dev->conn, &cmd, sizeof(cmd), name);
+    }
+    pthread_mutex_unlock(&dev->isp_lock);
+}
+
+static OSStatus h6_stream_set_property(CMBaseObjectRef obj, CFStringRef key, CFTypeRef value) {
+    H6Stream *st = (H6Stream *)p_CMBaseObjectGetDerivedStorage(obj);
+    if (!st || !key) {
+        return kFigBaseObjectError_InvalidParameter;
+    }
+
+    char kname[128];
+    cfstr_to_cstr(key, kname, sizeof(kname));
+
+    if (key_eq(key, p_kFigCaptureStreamProperty_FormatIndex)) {
+        int32_t idx = 0;
+        if (cf_to_i32(value, &idx) && idx >= 0 && idx < st->num_formats) {
+            st->format_index = idx;
+            st->alt_w = 0;
+            st->alt_h = 0;
+            h6log("[h6isp] Stream[%u] SetProperty(%s) = %d (%ux%u)\n", st->channel, kname, idx, st->formats[idx].width,
+                  st->formats[idx].height);
+            return 0;
+        }
+        h6log("[h6isp] Stream[%u] SetProperty(%s) invalid idx=%d\n", st->channel, kname, idx);
+        return kFigBaseObjectError_InvalidParameter;
+    }
+
+    if (key_eq(key, p_kFigCaptureStreamProperty_AlternateOutputSize)) {
+        if (!value) {
+            st->alt_w = 0;
+            st->alt_h = 0;
+            h6log("[h6isp] Stream[%u] SetProperty(%s) = NULL (cleared)\n", st->channel, kname);
+            return 0;
+        }
+        if (p_CFGetTypeID(value) == p_CFDictionaryGetTypeID()) {
+            CFDictionaryRef d = (CFDictionaryRef)value;
+            int32_t w = 0, h = 0;
+            if (p_kFigCaptureStreamPropertyValue_OutputWidth) {
+                CFTypeRef vw = p_CFDictionaryGetValue(d, *p_kFigCaptureStreamPropertyValue_OutputWidth);
+                cf_to_i32(vw, &w);
+            }
+            if (p_kFigCaptureStreamPropertyValue_OutputHeight) {
+                CFTypeRef vh = p_CFDictionaryGetValue(d, *p_kFigCaptureStreamPropertyValue_OutputHeight);
+                cf_to_i32(vh, &h);
+            }
+            if (w > 0 && h > 0) {
+                st->alt_w = (uint32_t)w;
+                st->alt_h = (uint32_t)h;
+            }
+            h6log("[h6isp] Stream[%u] SetProperty(%s) = %ux%u\n", st->channel, kname, st->alt_w, st->alt_h);
+        }
+        return 0;
+    }
+
+    if (key_eq(key, p_kFigCaptureStreamProperty_StillImageCaptureNow)) {
+        pthread_mutex_lock(&st->lock);
+        bool flash = st->channel == 0 && st->running && st->flash_mode;
+        unsigned luma = st->last_luma;
+        if (flash && st->flash_mode == 2) {
+            flash = luma < H6_FLASH_AUTO_LUMA;
+        }
+        if (flash) {
+            pthread_mutex_lock(&st->dev->isp_lock);
+            flash = !led_set_locked(st, 1.0f);
+            pthread_mutex_unlock(&st->dev->isp_lock);
+        }
+        if (flash) {
+            st->flash_wait = H6_FLASH_FRAMES;
+        } else {
+            st->still_pending = 1;
+        }
+        pthread_mutex_unlock(&st->lock);
+        h6log("[h6isp] Stream[%u] SetProperty(%s) flash mode=%d luma=%u fired=%d\n", st->channel, kname, st->flash_mode,
+              luma, flash);
+        return 0;
+    }
+
+    if (st->channel == 0 && key_eq(key, p_kFigCaptureStreamProperty_FlashMode)) {
+        st->flash_mode = !value                                               ? 0
+                         : key_eq(value, p_kFigCaptureFlashMode_ForceFlashOn) ? 1
+                         : key_eq(value, p_kFigCaptureFlashMode_Auto)         ? 2
+                                                                              : 0;
+        h6log("[h6isp] Stream[%u] SetProperty(%s) = %d\n", st->channel, kname, st->flash_mode);
+        return 0;
+    }
+
+    if (st->channel == 0 && key_eq(key, p_kFigCaptureStreamProperty_TorchLevel)) {
+        float level = 0;
+        if (!value || p_CFGetTypeID(value) != p_CFNumberGetTypeID() || !p_CFNumberGetValue(value, 12, &level)) {
+            return kFigBaseObjectError_InvalidParameter;
+        }
+        int err = 0;
+        pthread_mutex_lock(&st->lock);
+        st->torch_level = level > 0 ? level : 0;
+        if (!st->flash_wait) {
+            /* Flashlight apps never start the stream: power the ISP and the sensor for the LED alone, and off again
+             * after it. */
+            H6Device *dev = st->dev;
+            pthread_mutex_lock(&dev->isp_lock);
+            if (!st->running && st->torch_level > 0 &&
+                (isp_ensure_powered_locked(dev) || isp_ensure_setfile_locked(st) || torch_power_locked(dev, 1))) {
+                err = -1;
+            }
+            if (!err && dev->isp_opened) {
+                err = led_set_locked(st, st->torch_level) ? -1 : 0;
+            }
+            if (err) {
+                st->torch_level = 0;
+            }
+            if (!st->running && !st->torch_level && dev->isp_opened) {
+                torch_power_locked(dev, 0);
+            }
+            if (!st->torch_level && dev->active_stream_count == 0) {
+                isp_close_locked(dev);
+            }
+            pthread_mutex_unlock(&dev->isp_lock);
+        }
+        pthread_mutex_unlock(&st->lock);
+        h6log("[h6isp] Stream[%u] SetProperty(%s) = %d%% err=%d\n", st->channel, kname, (int)(level * 100), err);
+        return err;
+    }
+
+    if (key_eq(key, p_kFigCaptureStreamProperty_ColorRange)) {
+        st->color_range_set = 1;
+        if (value && p_kFigCapturePropertyValue_ColorRangeFull &&
+            p_CFEqual(value, *p_kFigCapturePropertyValue_ColorRangeFull)) {
+            st->color_range_full = 1;
+        } else {
+            st->color_range_full = 0;
+        }
+        h6log("[h6isp] Stream[%u] SetProperty(%s) -> full=%d\n", st->channel, kname, st->color_range_full);
+        return 0;
+    }
+
+    if (key_eq(key, p_kFigCaptureStreamProperty_MinimumFrameRate)) {
+        int32_t v = 1;
+        cf_to_i32(value, &v);
+        st->min_fps = v;
+        h6log("[h6isp] Stream[%u] SetProperty(%s) = %d\n", st->channel, kname, v);
+        return 0;
+    }
+
+    if (key_eq(key, p_kFigCaptureStreamProperty_MaximumFrameRate)) {
+        int32_t v = 30;
+        cf_to_i32(value, &v);
+        st->max_fps = v;
+        h6log("[h6isp] Stream[%u] SetProperty(%s) = %d\n", st->channel, kname, v);
+        return 0;
+    }
+
+    if (key_eq(key, p_kFigCaptureStreamProperty_AEEnabled)) {
+        int32_t en = 1;
+        cf_to_i32(value, &en);
+        st->ae_enabled = en ? 1 : 0;
+        stream_send_3a_cmd(st, en ? 0x0200 : 0x0201, en ? "EnableAE" : "DisableAE");
+        h6log("[h6isp] Stream[%u] SetProperty(%s) = %d\n", st->channel, kname, st->ae_enabled);
+        return 0;
+    }
+
+    if (key_eq(key, p_kFigCaptureStreamProperty_AWBEnabled)) {
+        int32_t en = 1;
+        cf_to_i32(value, &en);
+        st->awb_enabled = en ? 1 : 0;
+        stream_send_3a_cmd(st, en ? 0x0300 : 0x0301, en ? "EnableAWB" : "DisableAWB");
+        h6log("[h6isp] Stream[%u] SetProperty(%s) = %d\n", st->channel, kname, st->awb_enabled);
+        return 0;
+    }
+
+    if (key_eq(key, p_kFigCaptureStreamProperty_LockAENow)) {
+        st->ae_locked = 1;
+        stream_send_3a_cmd(st, 0x0201, "LockAE");
+        h6log("[h6isp] Stream[%u] SetProperty(%s)\n", st->channel, kname);
+        return 0;
+    }
+    if (key_eq(key, p_kFigCaptureStreamProperty_UnlockAENow)) {
+        st->ae_locked = 0;
+        stream_send_3a_cmd(st, 0x0200, "UnlockAE");
+        h6log("[h6isp] Stream[%u] SetProperty(%s)\n", st->channel, kname);
+        return 0;
+    }
+    if (key_eq(key, p_kFigCaptureStreamProperty_LockAWBNow)) {
+        stream_send_3a_cmd(st, 0x0301, "LockAWB");
+        h6log("[h6isp] Stream[%u] SetProperty(%s)\n", st->channel, kname);
+        return 0;
+    }
+    if (key_eq(key, p_kFigCaptureStreamProperty_UnlockAWBNow)) {
+        stream_send_3a_cmd(st, 0x0300, "UnlockAWB");
+        h6log("[h6isp] Stream[%u] SetProperty(%s)\n", st->channel, kname);
+        return 0;
+    }
+
+    extern int strcmp(const char *, const char *);
+    if (st->channel == 0 && st->dev && strcmp(kname, "AFWindowParams") == 0) {
+        pthread_mutex_lock(&st->lock);
+        st->focus_window_changed = true;
+        pthread_mutex_unlock(&st->lock);
+        return 0;
+    }
+
+    if (key_eq(key, p_kFigCaptureStreamProperty_AutoFocusNow)) {
+        if (st->channel == 0 && st->dev) {
+            pthread_mutex_lock(&st->lock);
+            int err = 0;
+            if (st->running) {
+                /* Merge automatic requests while the lens is moving.
+                 * A new focus window can interrupt an active sweep. */
+                if ((!st->focus_frames && !st->settle_frames) || st->focus_window_changed) {
+                    h6log("[h6isp] AF request frame=%u window=%d\n", st->frame_count, st->focus_window_changed);
+                    err = start_sweep(st);
+                }
+                st->focus_window_changed = false;
+            }
+            pthread_mutex_unlock(&st->lock);
+            return err;
+        }
+        if (p_kFigCaptureStreamNotification_AFOperationCompleted) {
+            p_CMNotificationCenterPostNotification(p_FigCaptureDeviceGetNotificationCenter(),
+                                                   *p_kFigCaptureStreamNotification_AFOperationCompleted, st->self_ref,
+                                                   NULL);
+        }
+        h6log("[h6isp] Stream[%u] SetProperty(%s) -> posted AFCompleted\n", st->channel, kname);
+        return 0;
+    }
+
+    /* Accept all other tuning/histogram/TNR/FD knobs with noErr so Celestial never aborts setup */
+    h6log("[h6isp] Stream[%u] SetProperty(%s) -> ignored (noErr)\n", st->channel, kname);
+    return 0;
+}
+
+static OSStatus h6_stream_invalidate(CMBaseObjectRef obj) {
+    H6Stream *st = (H6Stream *)p_CMBaseObjectGetDerivedStorage(obj);
+    if (!st) {
+        return 0;
+    }
+    h6log("[h6isp] Stream[%u] Invalidate\n", st->channel);
+    if (st->running) {
+        h6_stream_stop(obj);
+    }
+    return 0;
+}
+
+static void h6_stream_finalize(CMBaseObjectRef obj) {
+    H6Stream *st = (H6Stream *)p_CMBaseObjectGetDerivedStorage(obj);
+    if (!st) {
+        return;
+    }
+    h6log("[h6isp] Stream[%u] Finalize\n", st->channel);
+    if (st->running) {
+        h6_stream_stop(obj);
+    }
+    if (st->active_fmt_desc) {
+        p_CFRelease(st->active_fmt_desc);
+        st->active_fmt_desc = NULL;
+    }
+    if (st->preview_queue) {
+        p_CFRelease(st->preview_queue);
+        st->preview_queue = NULL;
+    }
+    if (st->still_queue) {
+        p_CFRelease(st->still_queue);
+        st->still_queue = NULL;
+    }
+    if (st->supported_formats_array) {
+        p_CFRelease(st->supported_formats_array);
+        st->supported_formats_array = NULL;
+    }
+    for (int i = 0; i < st->num_formats; i++) {
+        if (st->formats[i].fmt_desc) {
+            p_CFRelease(st->formats[i].fmt_desc);
+            st->formats[i].fmt_desc = NULL;
+        }
+        if (st->formats[i].dict) {
+            p_CFRelease(st->formats[i].dict);
+            st->formats[i].dict = NULL;
+        }
+    }
+    pthread_mutex_destroy(&st->lock);
+}
+
+static const CMBaseClass kH6StreamBaseClass = {
+    1,                       /* version */
+    sizeof(H6Stream),        /* derivedStorageSize */
+    NULL,                    /* init */
+    h6_stream_finalize,      /* finalize */
+    NULL,                    /* equal (was mistakenly invalidate!) */
+    NULL,                    /* copyFormattingDescription */
+    h6_stream_copy_property, /* copyProperty */
+    h6_stream_set_property,  /* setProperty */
+    NULL                     /* reserved */
+};
+
+static const FigCaptureStreamVTable kH6StreamDerivedVTable = {
+    1,               /* version = 1 (verified @ 0x39967c24 in iOS 6 H4ISP) */
+    h6_stream_start, /* Start */
+    h6_stream_stop,  /* Stop */
+    NULL             /* reserved */
+};
+
+static const CMBaseVTable kH6StreamVTable = {0, /* version */
+                                             &kH6StreamBaseClass, &kH6StreamDerivedVTable};
+
+static int init_stream_formats(H6Stream *st, uint32_t channel) {
+    typedef struct {
+        uint32_t w, h, pf;
+        int32_t min_fps, max_fps;
+    } FmtSpec;
+
+    static const FmtSpec kBackFormats[5] = {
+        {640, 480, PIXFMT_420V, 1, 30},   {960, 540, PIXFMT_420V, 1, 30},    {1280, 720, PIXFMT_420V, 1, 30},
+        {1920, 1080, PIXFMT_420V, 1, 30}, {3264, 2448, PIXFMT_420F, 15, 20}, /* AVCaptureSessionPresetPhoto */
+    };
+    static const FmtSpec kFrontFormats[5] = {
+        {640, 480, PIXFMT_420V, 1, 30},  {352, 288, PIXFMT_420V, 1, 30},   {960, 540, PIXFMT_420V, 1, 30},
+        {1280, 720, PIXFMT_420V, 1, 30}, {1280, 960, PIXFMT_420F, 15, 30}, /* AVCaptureSessionPresetPhoto */
+    };
+    const FmtSpec *specs = (channel == 0) ? kBackFormats : kFrontFormats;
+    st->num_formats = 5;
+
+    CFMutableArrayRef arr = p_CFArrayCreateMutable(NULL, 5, p_kCFTypeArrayCallBacks);
+    if (!arr) {
+        return -1;
+    }
+
+    for (int i = 0; i < 5; i++) {
+        CMVideoFormatDescriptionRef fdesc = NULL;
+        OSStatus err =
+            p_CMVideoFormatDescriptionCreate(NULL, specs[i].pf, (int32_t)specs[i].w, (int32_t)specs[i].h, NULL, &fdesc);
+        if (err != 0 || !fdesc) {
+            h6log("[h6isp] FAIL: CMVideoFormatDescriptionCreate ch=%u [%d] err=%d\n", channel, i, (int)err);
+            p_CFRelease(arr);
+            return -1;
+        }
+        CFMutableDictionaryRef d = dict_create();
+        p_CFDictionarySetValue(d, *p_kFigSupportedFormat_FormatDescription, fdesc);
+        dict_set_i32(d, *p_kFigSupportedFormat_VideoMinFrameRate, specs[i].min_fps);
+        dict_set_i32(d, *p_kFigSupportedFormat_VideoMaxFrameRate, specs[i].max_fps);
+        if (p_kFigSupportedFormat_VideoIsBinned) {
+            p_CFDictionarySetValue(d, *p_kFigSupportedFormat_VideoIsBinned, *p_kCFBooleanFalse);
+        }
+        if (p_kFigSupportedFormat_VideoScaleFactor) {
+            dict_set_f32(d, *p_kFigSupportedFormat_VideoScaleFactor, 1.0f);
+        }
+
+        st->formats[i].width = specs[i].w;
+        st->formats[i].height = specs[i].h;
+        st->formats[i].pixfmt = specs[i].pf;
+        st->formats[i].min_fps = specs[i].min_fps;
+        st->formats[i].max_fps = specs[i].max_fps;
+        st->formats[i].fmt_desc = fdesc;
+        st->formats[i].dict = d;
+
+        p_CFArrayAppendValue(arr, d);
+    }
+
+    st->supported_formats_array = arr;
+    return 0;
+}
+
+static OSStatus create_h6_stream(CFAllocatorRef alloc, H6Device *dev, uint32_t channel,
+                                 FigCaptureStreamRef *outStream) {
+    FigCaptureStreamRef sref = NULL;
+    OSStatus err = p_CMDerivedObjectCreate(alloc, &kH6StreamVTable, p_FigCaptureStreamGetClassID(), &sref);
+    if (err != 0 || !sref) {
+        h6log("[h6isp] FAIL: CMDerivedObjectCreate(Stream ch=%u) err=%d\n", channel, (int)err);
+        return err ? err : kFigBaseObjectError_AllocationFailed;
+    }
+
+    H6Stream *st = (H6Stream *)p_CMBaseObjectGetDerivedStorage(sref);
+    memset(st, 0, sizeof(*st));
+    st->dev = dev;
+    st->self_ref = sref;
+    st->channel = channel;
+    st->format_index = 0;
+    st->min_fps = 15;
+    st->max_fps = 30;
+    st->ae_enabled = 1;
+    st->awb_enabled = 1;
+    pthread_mutex_init(&st->lock, NULL);
+
+    if (init_stream_formats(st, channel) != 0) {
+        p_CFRelease(sref);
+        return kFigBaseObjectError_AllocationFailed;
+    }
+
+    const void *qcb = p_CMBufferQueueGetCallbacksForUnsortedSampleBuffers();
+    err = p_CMBufferQueueCreate(alloc, 6, qcb, &st->preview_queue);
+    if (err != 0 || !st->preview_queue) {
+        h6log("[h6isp] FAIL: CMBufferQueueCreate(preview ch=%u) err=%d\n", channel, (int)err);
+        p_CFRelease(sref);
+        return err ? err : kFigBaseObjectError_AllocationFailed;
+    }
+    err = p_CMBufferQueueCreate(alloc, 4, qcb, &st->still_queue);
+    if (err != 0 || !st->still_queue) {
+        h6log("[h6isp] FAIL: CMBufferQueueCreate(still ch=%u) err=%d\n", channel, (int)err);
+        p_CFRelease(sref);
+        return err ? err : kFigBaseObjectError_AllocationFailed;
+    }
+
+    *outStream = sref;
+    h6log("[h6isp] created Stream ch=%u (%p) previewQ=%p stillQ=%p\n", channel, sref, st->preview_queue,
+          st->still_queue);
+    return 0;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Device Properties & Lifecycle                                              */
+/* -------------------------------------------------------------------------- */
+static OSStatus h6_device_copy_property(CMBaseObjectRef obj, CFStringRef key, CFAllocatorRef alloc, void *valueOut) {
+    (void)alloc;
+    if (valueOut) {
+        *(CFTypeRef *)valueOut = NULL;
+    }
+    H6Device *dev = (H6Device *)p_CMBaseObjectGetDerivedStorage(obj);
+    if (!dev || !key || !valueOut) {
+        return kFigBaseObjectError_InvalidParameter;
+    }
+
+    char kname[128];
+    cfstr_to_cstr(key, kname, sizeof(kname));
+
+    if (key_eq(key, p_kFigCaptureDeviceProperty_StreamArray)) {
+        *(CFTypeRef *)valueOut = p_CFRetain(dev->stream_array);
+        h6log("[h6isp] Device CopyProperty(%s) -> 2 streams\n", kname);
+        return 0;
+    }
+    if (key_eq(key, p_kFigCaptureDeviceProperty_Clock)) {
+        *(CFTypeRef *)valueOut = p_CFRetain(p_CMClockGetHostTimeClock());
+        h6log("[h6isp] Device CopyProperty(%s) -> HostTimeClock\n", kname);
+        return 0;
+    }
+    if (key_eq(key, p_kFigCaptureDeviceProperty_FirmwareVersion)) {
+        CFMutableDictionaryRef d = dict_create();
+        if (p_kFigCaptureStreamPropertyValue_FirmwareName) {
+            dict_set_cstr(d, *p_kFigCaptureStreamPropertyValue_FirmwareName, "Athena-H6");
+        }
+        if (p_kFigCaptureStreamPropertyValue_MetadataVersion) {
+            dict_set_i32(d, *p_kFigCaptureStreamPropertyValue_MetadataVersion, 1);
+        }
+        *(CFTypeRef *)valueOut = d;
+        h6log("[h6isp] Device CopyProperty(%s) -> Athena-H6\n", kname);
+        return 0;
+    }
+    if (key_eq(key, p_kFigCaptureProperty_SupportedPropertiesDictionary)) {
+        CFMutableDictionaryRef d = dict_create();
+        add_supported_prop(d, p_kFigCaptureDeviceProperty_StreamArray, p_kFigCapturePropertyReadWriteStatus_ReadOnly,
+                           p_kFigCapturePropertyType_Collection);
+        add_supported_prop(d, p_kFigCaptureDeviceProperty_Clock, p_kFigCapturePropertyReadWriteStatus_ReadOnly,
+                           p_kFigCapturePropertyType_Clock);
+        add_supported_prop(d, p_kFigCaptureDeviceProperty_FirmwareVersion,
+                           p_kFigCapturePropertyReadWriteStatus_ReadOnly, p_kFigCapturePropertyType_Collection);
+        *(CFTypeRef *)valueOut = d;
+        h6log("[h6isp] Device CopyProperty(%s) -> dict\n", kname);
+        return 0;
+    }
+
+    h6log("[h6isp] Device CopyProperty(%s) -> NOT FOUND (-12784)\n", kname);
+    return kFigBaseObjectError_PropertyNotFound;
+}
+
+static OSStatus h6_device_set_property(CMBaseObjectRef obj, CFStringRef key, CFTypeRef value) {
+    (void)obj;
+    (void)value;
+    char kname[128];
+    cfstr_to_cstr(key, kname, sizeof(kname));
+    h6log("[h6isp] Device SetProperty(%s) -> ignored (noErr)\n", kname);
+    return 0;
+}
+
+static void h6_device_shutdown_isp(H6Device *dev) {
+    if (!dev) {
+        return;
+    }
+    pthread_mutex_lock(&dev->isp_lock);
+    isp_close_locked(dev);
+    pthread_mutex_unlock(&dev->isp_lock);
+
+    if (dev->rl_thread_started) {
+        dev->rl_stop = 1;
+        if (dev->rl) {
+            p_CFRunLoopStop(dev->rl);
+        }
+        pthread_join(dev->rl_thread, NULL);
+        dev->rl_thread_started = 0;
+    }
+}
+
+static OSStatus h6_device_invalidate(CMBaseObjectRef obj) {
+    H6Device *dev = (H6Device *)p_CMBaseObjectGetDerivedStorage(obj);
+    if (!dev) {
+        return 0;
+    }
+    h6log("[h6isp] Device Invalidate\n");
+    for (int i = 0; i < H6_NUM_STREAMS; i++) {
+        if (dev->streams[i]) {
+            h6_stream_stop(dev->streams[i]);
+        }
+    }
+    h6_device_shutdown_isp(dev);
+    return 0;
+}
+
+static void h6_device_finalize(CMBaseObjectRef obj) {
+    H6Device *dev = (H6Device *)p_CMBaseObjectGetDerivedStorage(obj);
+    if (!dev) {
+        return;
+    }
+    h6log("[h6isp] Device Finalize\n");
+    for (int i = 0; i < H6_NUM_STREAMS; i++) {
+        if (dev->streams[i]) {
+            h6_stream_stop(dev->streams[i]);
+        }
+    }
+    h6_device_shutdown_isp(dev);
+    if (dev->stream_array) {
+        p_CFRelease(dev->stream_array);
+        dev->stream_array = NULL;
+    }
+    for (int i = 0; i < H6_NUM_STREAMS; i++) {
+        if (dev->streams[i]) {
+            p_CFRelease(dev->streams[i]);
+            dev->streams[i] = NULL;
+        }
+    }
+    pthread_mutex_destroy(&dev->isp_lock);
+}
+
+static const CMBaseClass kH6DeviceBaseClass = {
+    1,                       /* version */
+    sizeof(H6Device),        /* derivedStorageSize */
+    NULL,                    /* init */
+    h6_device_finalize,      /* finalize */
+    NULL,                    /* equal (was mistakenly invalidate!) */
+    NULL,                    /* copyFormattingDescription */
+    h6_device_copy_property, /* copyProperty */
+    h6_device_set_property,  /* setProperty */
+    NULL                     /* reserved */
+};
+
+static const uint32_t kH6EmptyDerived = 0;
+
+static const CMBaseVTable kH6DeviceVTable = {0, /* version */
+                                             &kH6DeviceBaseClass, &kH6EmptyDerived};
+
+/* -------------------------------------------------------------------------- */
+/* Exported Entry Point: H6ISPCaptureDeviceCreate                             */
+/* -------------------------------------------------------------------------- */
+__attribute__((visibility("default"))) OSStatus H6ISPCaptureDeviceCreate(CFAllocatorRef allocator,
+                                                                         CFDictionaryRef options,
+                                                                         FigCaptureDeviceRef *outDevice) {
+    (void)options;
+    h6log_init();
+    h6log("[h6isp] ============================================================\n");
+    h6log("[h6isp] H6ISPCaptureDeviceCreate(alloc=%p, outDevice=%p)\n", allocator, outDevice);
+
+    if (!outDevice) {
+        return kFigBaseObjectError_InvalidParameter;
+    }
+    *outDevice = NULL;
+
+    if (resolve_all_symbols() != 0) {
+        return -1;
+    }
+
+    FigCaptureDeviceRef devRef = NULL;
+    OSStatus err = p_CMDerivedObjectCreate(allocator, &kH6DeviceVTable, p_FigCaptureDeviceGetClassID(), &devRef);
+    if (err != 0 || !devRef) {
+        h6log("[h6isp] FAIL: CMDerivedObjectCreate(Device) err=%d\n", (int)err);
+        return err ? err : kFigBaseObjectError_AllocationFailed;
+    }
+
+    H6Device *dev = (H6Device *)p_CMBaseObjectGetDerivedStorage(devRef);
+    memset(dev, 0, sizeof(*dev));
+    pthread_mutex_init(&dev->isp_lock, NULL);
+
+    CFMutableArrayRef arr = p_CFArrayCreateMutable(allocator, H6_NUM_STREAMS, p_kCFTypeArrayCallBacks);
+    if (!arr) {
+        p_CFRelease(devRef);
+        return kFigBaseObjectError_AllocationFailed;
+    }
+
+    for (uint32_t ch = 0; ch < H6_NUM_STREAMS; ch++) {
+        err = create_h6_stream(allocator, dev, ch, &dev->streams[ch]);
+        if (err != 0) {
+            p_CFRelease(arr);
+            p_CFRelease(devRef);
+            return err;
+        }
+        p_CFArrayAppendValue(arr, dev->streams[ch]);
+    }
+    dev->stream_array = arr;
+
+    *outDevice = devRef;
+    h6log("[h6isp] H6ISPCaptureDeviceCreate OK -> dev=%p (back=%p, front=%p)\n", devRef, dev->streams[0],
+          dev->streams[1]);
+    return 0;
+}

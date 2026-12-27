@@ -30,7 +30,7 @@ change() {
 }
 
 # ---- gaster, img4 and the tweak converter
-TWEAKFIX=$TOOLS/ipod/tweaks/n0ir_tweakfix.c
+TWEAKFIX=$TOOLS/device/tweaks/n0ir_tweakfix.c
 if [ "$(uname)" = Darwin ] && [ -z "${N0IR_PORTABLE:-}" ]; then
     CXX=(xcrun clang++ -mmacosx-version-min=11.0)
     quiet make -C gaster macos
