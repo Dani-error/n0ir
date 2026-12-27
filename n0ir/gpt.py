@@ -1,7 +1,7 @@
-# n0ir - iOS 6 on the iPod touch 6G.
+# n0ir - iOS 6 on 64-bit iOS devices.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""The iPod's partition table (GPT): reading it, and building the iOS 6 layout.
+"""The device's partition table (GPT): reading it, and building the iOS 6 layout.
 
 iOS 12 has one APFS container over the whole storage. iOS 6 needs two HFS+ partitions in its place:
 entry 0 (disk0s1) is Data and entry 1 (disk0s2) is the system, which sits first on the storage.

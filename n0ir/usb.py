@@ -1,4 +1,4 @@
-# n0ir - iOS 6 on the iPod touch 6G.
+# n0ir - iOS 6 on 64-bit iOS devices.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 """A thin ctypes binding to libusb-1.0.
@@ -97,7 +97,7 @@ def _context() -> C.c_void_p:
     """The one libusb context of this process, never closed.
 
     detect() runs twice a second while waiting for DFU. With a context per call, libusb_exit
-    once hung for good on macOS, just as the iPod changed mode.
+    once hung for good on macOS, just as the device changed mode.
     """
     ctx = C.c_void_p()
     if _lib().libusb_init(C.byref(ctx)):

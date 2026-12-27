@@ -1,7 +1,7 @@
-# n0ir - iOS 6 on the iPod touch 6G.
+# n0ir - iOS 6 on 64-bit iOS devices.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""A TCP connection to a port on the iPod, through the usbmux service (built into macOS, usbmuxd on Linux)."""
+"""A TCP connection to a port on the device, through the usbmux service (built into macOS, usbmuxd on Linux)."""
 from __future__ import annotations
 
 import plistlib
@@ -53,7 +53,7 @@ def connect(device: int, port: int, timeout: float = 5) -> socket.socket:
     s = _open(timeout)
     try:
         if _ask(s, {"MessageType": "Connect", "DeviceID": device, "PortNumber": socket.htons(port)}).get("Number"):
-            raise DeviceError("the iPod is not listening yet")
+            raise DeviceError("the device is not listening yet")
     except (OSError, DeviceError):
         s.close()
         raise

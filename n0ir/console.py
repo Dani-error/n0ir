@@ -1,4 +1,4 @@
-# n0ir - iOS 6 on the iPod touch 6G.
+# n0ir - iOS 6 on 64-bit iOS devices.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Terminal presentation: the banner, colours, status lines and prompts.
@@ -36,7 +36,7 @@ BLUE = _c("\033[34m")
 CYAN = _c("\033[36m")
 GREY = _c("\033[90m")
 
-# The install screen's logo (tools/ipod/installer/screen.h).
+# The install screen's logo (tools/device/installer/screen.h).
 LOGO = """\
 .......XXXXX....XXXXX.......
 ......XXXXXXXXXXXXXXXX......
@@ -77,7 +77,7 @@ def banner() -> None:
     print()
     for line in logo_lines():
         print(f"   {CYAN}{line}{RESET}")
-    print(f"\n   iOS 6 on the iPod touch 6G  {GREY}{VERSION}{RESET}\n")
+    print(f"\n   iOS 6 on iPod7,1  {GREY}{VERSION}{RESET}\n")
 
 
 # ---------------------------------------------------------------- status lines

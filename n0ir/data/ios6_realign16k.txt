@@ -1,4 +1,4 @@
-# 6.1.4 plug-ins that die with SIGBUS in dyld on 16 KB pages (each one found by dlopen on an iPod7,1).
+# 6.1.4 plug-ins that die with SIGBUS in dyld on 16 KB pages (each one found by dlopen on iPod7,1).
 Library/Audio/Plug-Ins/HAL/NullHALPlugin.pdev/NullHALPlugin
 System/Library/AccessibilityBundles/AdSheet.axbundle/AdSheet
 System/Library/AccessibilityBundles/AppleAccountSettings.axbundle/AppleAccountSettings
