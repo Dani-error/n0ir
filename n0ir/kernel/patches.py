@@ -1739,6 +1739,50 @@ def madvise_inner(kc: KernelCache) -> PatchResult:
                        + _cave_fill(base, cave, "madvise cave"))
 
 
+def battery_smooth(kc: KernelCache) -> PatchResult:
+    """Stage 3: let the battery level move by at most 1% a minute.
+
+    The iPod has no gas gauge ("pmu-measured"), so AppleARMPMUCharger guesses the level from the voltage. A busy
+    moment lowers the voltage of a worn battery and the charger raises it, and near the middle of its table 3 mV are
+    1%. Apple's own limiter is skipped in this mode: the level falls at once, keeps the lowest value while unplugged
+    and jumps when plugged in. Two edits:
+
+      * the lowest value is no longer kept as the measured level;
+      * the level goes through the limiter: 1% every 60 s, only down on battery and only up with the charger.
+
+    At boot, and after the level was unknown, the driver resets the limiter, so it starts at the measured level.
+    """
+    name = "battery_smooth"
+    desc = "battery level: at most 1% a minute, not every change of the voltage"
+    keep = _find_sig(kc, [0xB943CA68, 0x360801A8, 0x710002BF, 0x1A9F17E9])   # ldr w8,[x19,#0x3c8]; tbz w8,#1
+    pmu = _find_sig(kc, [0x394DB668, 0x34000228, 0xF941E268, 0xBD401100])    # ldrb w8,[x19,#0x36d]; cbz w8
+    if len(keep) != 1 or len(pmu) != 1:
+        return PatchResult(name, "located" if keep or pmu else "not_found", desc, stage=3,
+                           note=f"{len(keep)} and {len(pmu)} matches")
+    start = pmu[0] + 8
+    old = [_u32_or_none(kc, start + 4 * i) for i in range(16)]
+    call = pmu[0] - 0xF4                                        # an earlier `bl externalConnected`
+    connected = _u32_or_none(kc, call) or 0
+    if (connected >> 26 != 0x25 or _u32_or_none(kc, call - 4) != 0xAA1303E0     # mov x0,x19
+            or _u32_or_none(kc, call + 4) != 0xF80042DF                         # stur xzr,[x22,#4]
+            or old[10] != 0x350007A9 or old[15] != 0x14000038):                 # cbnz w9,out ; b out
+        return PatchResult(name, "located", desc, anchor_va=pmu[0], stage=3, note="unexpected code around it")
+    out = start + 4 * 15 + 4 * 0x38
+    new = [
+        0xAA1303E0, _bl(start + 4, _bl_target(connected, call)),    # externalConnected()
+        0x51000402,                         # sub w2,w0,#1          -1: only down, 0: only up
+        0xF941E260,                         # ldr x0,[x19,#0x3c0]   the limiter
+        0x52A78469, 0x729AE149, 0xB9000C09,  # its largest step = 0.01f
+        0xF9400008, 0xF9400D08,             # its method 3: (level s0, seconds w1, direction w2)
+        0x52800781, 0x4EAA1D40, 0xD63F0100,  # w1 = 60 ; s0 = level ; blr x8
+        0x4EA01C0B, 0xF941E268,             # s11 = result ; x8 = the limiter, as expected at `out`
+        _b(start + 4 * 14, out), NOP,
+    ]
+    return PatchResult(name, "applied", desc, anchor_va=pmu[0], stage=3, edits=[
+        Edit(keep[0] + 4, 0x360801A8, _b(keep[0] + 4, keep[0] + 0x38), "do not keep the lowest level"),
+        *(Edit(start + 4 * i, o, n, "limiter") for i, (o, n) in enumerate(zip(old, new)))])
+
+
 # Order matters only for display. Stage 3 entries are gated out of the default
 # apply() by KernelPatcher.apply(max_stage=...); scan() always reports them.
 ALL_PATCHES = (amfi_get_out_of_my_way, cs_enforcement_disable, root_mount_rw,
@@ -1753,7 +1797,7 @@ ALL_PATCHES = (amfi_get_out_of_my_way, cs_enforcement_disable, root_mount_rw,
                iomfb_compat, applekeystore_sepless, iomfb_scanout,
                sandbox_seatbelt, chroot_shared_region, iosurface_sendright,
                apple80211_ios6, iosurface_planes, iosurface_scaler,
-               file_protection_accept, madvise_inner)
+               file_protection_accept, madvise_inner, battery_smooth)
 
 
 def scan(kc: KernelCache) -> list[PatchResult]:

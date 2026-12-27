@@ -470,6 +470,26 @@ class TestFeaturePatches(unittest.TestCase):
         self.assertEqual([e.new for e in cave[:2]], [0x7100187F, 0x7A481864])          # only behaviours 6 and 8
         self.assertEqual([e.new for e in cave[-2:]], [hook.old, patches._b(cave[-1].va, hook.va + 4)])
 
+    def test_battery_level_goes_through_the_limiter(self):
+        w = fx.words
+        keep = w(0xB943CA68, 0x360801A8, 0x710002BF, 0x1A9F17E9)
+        call = w(0xAA1303E0, patches._bl(0x4, 0x7000), 0xF80042DF)             # mov x0,x19 ; bl ; stur
+        pmu = w(0x394DB668, 0x34000228, 0xF941E268, 0xBD401100, *[fx.NOP] * 8, 0x350007A9, *[fx.NOP] * 4, 0x14000038)
+        code = bytearray(0x4000)
+        code[0x100:0x110], code[0x200:0x20C], code[0x204 + 0xF4:0x204 + 0xF4 + len(pmu)] = keep, call, pmu
+        kc = KernelCache(fx.build_macho([("__TEXT_EXEC", self.EXEC, bytes(code))]))
+        r = patches.battery_smooth(kc)
+        self.assertEqual((r.status, r.stage), ("applied", 3))
+        hold, *block = r.edits
+        self.assertEqual((hold.va, hold.new), (self.EXEC + 0x104, patches._b(0x104, 0x138)))
+        start = self.EXEC + 0x204 + 0xF4 + 8
+        self.assertEqual([e.va for e in block], [start + 4 * i for i in range(16)])
+        self.assertEqual(patches._bl_target(block[1].new, block[1].va), self.EXEC + 0x204 + 0x7000 - 4)
+        self.assertEqual(patches._bl_target(block[14].new, block[14].va),      # leaves where the old code did
+                         patches._bl_target(block[15].old, block[15].va))
+        step = (block[4].new >> 5 & 0xFFFF) << 16 | (block[5].new >> 5 & 0xFFFF)
+        self.assertAlmostEqual(struct.unpack("<f", struct.pack("<I", step))[0], 0.01)
+
     def test_hid_event_options(self):
         # The button's option word goes through the filter behind the serializer, which ends inside its slot.
         w = patches._HID_SER6_CAVE

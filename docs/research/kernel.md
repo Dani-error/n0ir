@@ -45,6 +45,7 @@ Drivers:
 | `hid_user_access`, `hid_event_format` | iOS 6 may open the buttons and sensors, and gets events in its own layout, without the flag that silences the lock sound |
 | `iomfb_compat`, `iomfb_scanout` | display requests in iOS 6's sizes |
 | `iosurface_smethods`, `iosurface_sendright`, `iosurface_planes`, `iosurface_scaler` | the same for picture buffers |
+| `battery_smooth` | the battery level moves by at most 1% a minute, see [below](#battery-level) |
 | `apple80211_ios6` | the same for Wi-Fi (17 edits and 138 words of added code) |
 
 Added code goes into the zero padding at the end of `__TEXT_EXEC`, about 0x3a00 bytes.
@@ -94,6 +95,15 @@ them in securityd. It uses AES-256 key wrap (RFC 3394) under a random key file. 
 - A plane takes 0x1c bytes in iOS 10's list and 0x28 in iOS 6's. `iosurface_planes` converts them for camera and video.
 - **Leave `iomfb_pa` alone.** The first half of Skeuse's p26 forces this flag (`AppleH7DisplayPipe`, `this+0x9114`). The display then
   reads from the buffer's physical address. On the iPod, buffers are not contiguous, and everything that moves turns to coloured noise.
+
+## Battery level
+
+The iPod has no gas gauge. `AppleARMPMUCharger` reads the voltage and looks the level up in a table, where 3 mV are 1% around the middle.
+A worn battery gives way much more than that: one busy moment took 56 mV and 6%, and plugging in added 128 mV and 10%. The driver has a
+limiter for this but skips it without a gauge (`pmu-measured`). `battery_smooth` sends the level through it: at most 1% a minute, only
+down on battery and only up with the charger.
+
+The level is still a guess from the voltage. A worn battery can switch the iPod off above 0%, because that depends on the voltage itself.
 
 ## Boot arguments
 
