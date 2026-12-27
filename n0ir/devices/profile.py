@@ -39,12 +39,18 @@ class Profile:
     keys: dict[str, KeyPair] = field(hash=False)        # of that IPSW, by component
     parts: tuple[Part, ...]
     extra_args: str = ""        # boot-args this device needs on top of the common ones
+    without: tuple[str, ...] = ()       # stock iOS 6 files that do harm on this model, besides ios6.REMOVED
     replug: bool = False        # its DFU mode is unreliable: check every step, send again, ask for the cable (A7)
 
     @property
     def from_ios10(self) -> tuple[str, ...]:
         """The files and folders needed from its iOS 10 system."""
         return tuple(rel for p in self.parts for rel in p.from_ios10 + p.for_tools)
+
+    @property
+    def jailbreaks(self) -> bool:
+        """n0ir_tweakfix rewrites tweaks for 16 KB pages, which would be wrong with 4 KB ones."""
+        return self.page_size == 0x4000
 
     def reached(self, status: str) -> bool:
         order = list(STATUSES)
@@ -53,5 +59,5 @@ class Profile:
     def need(self, status: str) -> None:
         """Raise unless the device was proven far enough for this."""
         if not self.reached(status):
-            raise N0irError(f"n0ir cannot {STATUSES[status]} yet: the {self.name} ({self.product_type}) is at "
+            raise N0irError(f"n0ir cannot {STATUSES[status]} yet: {self.product_type} is at "
                             f"\"{self.status}\". CONTRIBUTING.md says what is missing.")

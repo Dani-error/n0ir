@@ -64,12 +64,15 @@ def _listing(root: str) -> dict[str, str]:
     return out
 
 
-def items(stock: str, adapted: str) -> tuple[list[Item], list[Item]]:
-    """What goes on the system and on the data partition; folders before their contents."""
+def items(stock: str, adapted: str, without: tuple[str, ...] = ()) -> tuple[list[Item], list[Item]]:
+    """What goes on the system and on the data partition; folders before their contents. `without`: files or folders to
+    leave out, besides ios6.REMOVED."""
+    if missing := [rel for rel in without if not os.path.lexists(os.path.join(stock, rel))]:
+        raise N0irError(f"stock iOS 6 has no {', '.join(missing)}")
     files, changed = _listing(stock), _listing(adapted)
     system, data = [], []
     for rel in sorted(files.keys() | changed.keys()):
-        if rel in ios6.REMOVED:
+        if rel in ios6.REMOVED or any(rel == w or rel.startswith(w + "/") for w in without):
             continue
         # A replaced file keeps the stock permissions, except that our own programs can need more.
         source = changed.get(rel, files.get(rel))

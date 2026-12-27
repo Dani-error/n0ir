@@ -327,14 +327,45 @@ class TestInstall(Trees):
         self.assertLessEqual({e[0] for e in self.state["log"]}, {"hello", "blocks", "read", "screen"})
 
     @quiet
-    def test_iphone6_1_can_be_prepared_but_not_installed_or_booted(self):
+    def test_iphone6_1_is_not_installed_without_untested(self):
         self.on_iphone6_1()
         with mock.patch.object(install, "prepare") as prepare, mock.patch.object(install, "start_installer") as start:
-            for command in (lambda: install.install(install.Options(), erase=True), install.boot_ios6):
-                with self.assertRaises(N0irError):
-                    command()
+            self.assertRaises(N0irError, install.install, install.Options(), erase=True)
         prepare.assert_not_called()
         start.assert_not_called()
+
+    @quiet
+    def test_a_first_install_always_asks(self):
+        self.on_iphone6_1()
+        opt = install.Options(untested=True)
+        with mock.patch.object(install, "prepare"), mock.patch.object(install.sources, "ios6_image"), \
+                mock.patch.object(install, "start_installer") as start, mock.patch.object(install.sys, "stdin") as stdin, \
+                mock.patch("builtins.input", return_value="yes") as asked:
+            for tty in (False, True):
+                stdin.isatty.return_value = tty
+                self.assertRaises(N0irError, install.install, opt, erase=True)
+        asked.assert_called_once()
+        start.assert_not_called()
+
+    @quiet
+    def test_a_first_install_does_not_use_a_test_installer(self):
+        self.on_iphone6_1()
+        with mock.patch.object(install, "prepare"), mock.patch.object(install.sources, "ios6_image"), \
+                mock.patch.object(install, "confirm"), mock.patch.object(install.boot, "boot_images") as sent, \
+                mock.patch.object(install.agent, "find", return_value=(mock.Mock(), mock.Mock())):
+            with self.assertRaisesRegex(N0irError, "already running"):
+                install.install(install.Options(untested=True))
+        sent.assert_not_called()
+
+    def test_no_jailbreak_with_4_kb_pages(self):
+        self.on_iphone6_1()
+        self.assertRaisesRegex(N0irError, "no jailbreak", install.prepare, install.Options(jailbreak=True))
+        self.assertRaisesRegex(N0irError, "no jailbreak", install.jailbreak, None)
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"N0IR_HOME": d}):
+            args = cli.build_parser().parse_args(["install", "--keychain", "--ssh"])
+            self.assertFalse(cli._options(args).jailbreak)
+            self.assertTrue(os.path.isfile(os.path.join(d, "iPhone6,1", "choices.json")))
+            self.assertFalse(os.path.exists(os.path.join(d, "choices.json")))
 
     def test_a_running_installer_does_not_count_as_the_full_kernel(self):
         self.on_iphone6_1()
@@ -583,6 +614,8 @@ class TestUnpackingCode(Trees):
         os.makedirs(os.path.dirname(path))
         with open(path, "wb") as f:
             f.write(b"z" * 700001)
+        less, _ = flash.items(os.path.join(self.dir, "stock"), os.path.join(self.dir, "new"), ("usr",))
+        self.assertFalse([i.name for i in less if i.name.split("/")[0] == "usr"])
         what, _ = flash.items(os.path.join(self.dir, "stock"), os.path.join(self.dir, "new"))
         code = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools/device/installer/installer.c")
         src, prog, out = (os.path.join(self.dir, n) for n in ("t.c", "t", "out"))

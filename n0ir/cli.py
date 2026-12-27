@@ -16,7 +16,7 @@ from .errors import N0irError
 # --------------------------------------------------------------------- choices kept between runs
 def _options(args) -> install.Options:
     """Options from the command line, else from last time, else asked once."""
-    kept = sources.Memory(install.path("choices.json"))
+    kept = sources.Memory(install.path(install.CHOICES))
     keychain = args.keychain if args.keychain is not None else kept.get("keychain")
     if keychain is None:
         console.step("Saved passwords")
@@ -27,6 +27,8 @@ def _options(args) -> install.Options:
         if not sys.stdin.isatty():
             console.warn("nobody to ask: passwords will not be saved (--keychain changes that)")
     jailbreak = args.jailbreak if args.jailbreak is not None else kept.get("jailbreak")
+    if args.jailbreak is None and not install.DEVICE.jailbreaks:
+        jailbreak = False
     if jailbreak is None:
         console.step("Jailbreak")
         console.info("Optional: Cydia, to install tweaks and other software Apple did not approve, and current certificates")
@@ -45,8 +47,10 @@ def _options(args) -> install.Options:
 def cmd_install(args) -> int:
     if args.full_kernel and not args.test:
         raise N0irError("--full-kernel only goes with --test")
+    if args.untested and args.test:
+        raise N0irError("--untested is for a real install, not for --test")
     opt = _options(args)
-    opt.full_kernel = args.full_kernel
+    opt.full_kernel, opt.untested = args.full_kernel, args.untested
     if args.test:
         install.try_installer(opt)
     else:
@@ -152,7 +156,7 @@ def cmd_ios6(args) -> int:
 
 
 def _over_ssh() -> bool:
-    return bool(sources.Memory(install.path("choices.json")).get("ssh")) and device.detect().mode is Mode.NORMAL
+    return bool(sources.Memory(install.path(install.CHOICES)).get("ssh")) and device.detect().mode is Mode.NORMAL
 
 
 def cmd_jailbreak(args) -> int:
@@ -161,7 +165,7 @@ def cmd_jailbreak(args) -> int:
             install.jailbreak(live, add=not args.remove)
     else:
         install.jailbreak(None, add=not args.remove)
-    sources.Memory(install.path("choices.json")).set("jailbreak", not args.remove)
+    sources.Memory(install.path(install.CHOICES)).set("jailbreak", not args.remove)
     return 0
 
 
@@ -245,7 +249,7 @@ def interactive() -> int:
 
 # --------------------------------------------------------------------- parser
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="n0ir", description="iOS 6 on iPod7,1.",
+    p = argparse.ArgumentParser(prog="n0ir", description="iOS 6 on 64-bit iOS devices.",
                                 epilog="Run `n0ir` alone for a menu.")
     p.add_argument("--version", action="version", version=f"n0ir {console.VERSION}")
     p.add_argument("--device", default=devices.IPOD7_1.product_type, metavar="MODEL",
@@ -275,6 +279,8 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--test", action="store_true", help="only start the installer and show its screen; changes nothing")
     c.add_argument("--full-kernel", action="store_true",
                    help="with --test, for a device without iOS 6 yet: use the kernel with every patch iOS 6 needs")
+    c.add_argument("--untested", action="store_true",
+                   help="be the first to install on a model whose status is \"ram\"; always asks before erasing")
     c = add("boot", cmd_boot, "start the installed iOS 6 (from DFU)")
     c.add_argument("--no-tweaks", action="store_true",
                    help="with the jailbreak: load no tweaks this time, to remove one that breaks iOS 6")

@@ -39,13 +39,15 @@ class Options:
     folders: tuple[str, ...] = ()   # where to look for the IPSWs
     yes: bool = False               # download without asking
     full_kernel: bool = False       # `--test` only: the installer on the kernel iOS 6 gets
+    untested: bool = False          # the first install on a model that has none yet
 
 
 BOOT, INSTALLER, TREE = "boot", "installer", "ios6_adapted"
 FULL_KERNEL = "installer_full_kernel"           # the installer again, with every kernel patch
 HELPERS, PROGRAMS = "ios6_helpers", "ios6_programs"        # our programs: for every device, for this model
 GPU, KEYS, DEBS = "ios6_gpu", "ssh", "jailbreak/debs"
-PER_DEVICE = (BOOT, INSTALLER, FULL_KERNEL, TREE, GPU, PROGRAMS)      # the rest of work/ is the same for every device
+CHOICES = "choices.json"
+PER_DEVICE = (BOOT, INSTALLER, FULL_KERNEL, TREE, GPU, PROGRAMS, CHOICES)      # the rest of work/ is the same for every device
 
 
 def use(device: Profile) -> None:
@@ -88,6 +90,11 @@ def _need_space(size: int) -> None:
         raise N0irError(f"{sources.human(size)} of free space needed in {sources.home()}, {sources.human(free)} left")
 
 
+def need_jailbreaks() -> None:
+    if not DEVICE.jailbreaks:
+        raise N0irError(f"there is no jailbreak for {DEVICE.product_type} yet: tweaks are only converted for 16 KB pages")
+
+
 def build_tools(opt: Options) -> None:
     """`n0ir tools`: only build the device's programs, without Apple's firmware."""
     check_computer()
@@ -104,7 +111,10 @@ def prepare(opt: Options, *, system: bool = True) -> dict[str, str]:
 
     Returns where the inputs are, by name. `system` False: only the installer, not iOS 6's files.
     """
-    whole = DEVICE.reached("install")       # else its files are only made to look at: nothing sends them
+    if opt.jailbreak:
+        need_jailbreaks()
+    # Until the first install, the installer's kernel must not be able to write.
+    writing = (DEVICE.reached("install") or opt.untested) and not opt.full_kernel
     check_computer()
     os.makedirs(sources.home(), exist_ok=True)
     memory = sources.Memory(path("prepared.json"))
@@ -135,11 +145,11 @@ def prepare(opt: Options, *, system: bool = True) -> dict[str, str]:
         _prepare_system(opt, found, memory, key, todo, chain, fw)
     name, stage = (FULL_KERNEL, 3) if opt.full_kernel else (INSTALLER, 2)
     if new := todo(name, name, *chain, path(f"{HELPERS}/{devicetools.INSTALLER}"), os.path.join(_ROOT, "n0ir", "hfs.py"),
-                      opt.verbose):
+                      opt.verbose, writing):
         console.info("· boot images for the installer")
         prep = images.Preparer(fw, DEVICE, workdir=path(name))
         prep.build(found[DEVICE.ticket.name], max_stage=stage,
-                   boot_args=images.installer_boot_args(verbose=opt.verbose, writing=whole and not opt.full_kernel, extra=DEVICE.extra_args))
+                   boot_args=images.installer_boot_args(verbose=opt.verbose, writing=writing, extra=DEVICE.extra_args))
         _ramdisk(prep)
         memory.set(key(name), new)
     if opt.jailbreak:
@@ -203,7 +213,7 @@ def ready(name: str = BOOT) -> bool:
 # ---------------------------------------------------------------- on the device
 def boot_ios6(*, tweaks: bool = True) -> None:
     """`tweaks` False: this start only, nothing installed through Cydia is loaded into iOS 6 or its apps."""
-    DEVICE.need("install")
+    DEVICE.need("ram")          # writes nothing by itself, and a first install has to be started
     if not ready():
         raise N0irError("nothing to boot yet; run `n0ir install`, or `n0ir prepare` if the device already has iOS 6")
     chain = boot.BootImages.from_dir(path(BOOT))
@@ -213,14 +223,17 @@ def boot_ios6(*, tweaks: bool = True) -> None:
     boot.boot_images(chain, DEVICE)
 
 
-def start_installer(*, trial: bool = False, name: str = INSTALLER) -> tuple[agent.Installer, agent.Hello]:
-    """`trial`: reads only, so it may also be the first thing ever started on a new device."""
+def start_installer(*, trial: bool = False, name: str = INSTALLER, fresh: bool = False) -> tuple[agent.Installer, agent.Hello]:
+    """`trial`: reads only, so it may also be the first thing ever started on a new device.
+
+    `fresh`: do not go on with one that is already running. It cannot say which kernel and boot-args it has.
+    """
     DEVICE.need("study" if trial else "ram")
     try:
         link, hello = agent.find(1)         # still running from `n0ir install --test`
-        if name != INSTALLER:               # it cannot say which kernel it runs on
+        if fresh:
             link.close()
-            raise N0irError("an installer is already running, maybe on the other kernel. Enter DFU mode and try again")
+            raise N0irError("an installer is already running, maybe from another test. Enter DFU mode and try again")
     except DeviceError:
         boot.boot_images(boot.BootImages.from_dir(path(name)), DEVICE)
         console.info("Waiting for the installer to start on the device")
@@ -340,20 +353,23 @@ def confirm(erase: bool) -> None:
     console.warn(f"{console.BOLD}This erases the device: every photo, app, account and setting on it.{console.RESET}")
     console.info("Going back to iOS 12 later is possible: enter DFU and restore with Finder on a Mac or iTunes on Windows.")
     console.info("iOS 6 needs this computer to start: every time the device was off, enter DFU and run `n0ir boot`.")
-    if erase:
+    if untested := not DEVICE.reached("install"):
+        console.warn(f"Nobody has installed iOS 6 on {DEVICE.product_type} with n0ir yet. It may not start. Then only the way back to")
+        console.info("Apple's latest iOS is left, and that restore asks for the Apple ID if Find My is on: turn it off first.")
+    if erase and not untested:
         return
     if not sys.stdin.isatty():
-        raise N0irError("not erasing without being asked: add --erase")
+        raise N0irError("not erasing without being asked" + ("" if untested else ": add --erase"))
     if input(f"  {console.YELLOW}?{console.RESET} Type erase to go on: ").strip().lower() != "erase":
         raise N0irError("stopped; the device was not changed")
 
 
 def install(opt: Options, *, erase: bool = False) -> None:
-    DEVICE.need("install")
+    DEVICE.need("ram" if opt.untested else "install")
     image = sources.ios6_image(prepare(opt)[sources.IOS6.name])
     extra = jailbreak_files(image) if opt.jailbreak else None
     confirm(erase)
-    link, _ = start_installer()
+    link, _ = start_installer(fresh=not DEVICE.reached("install"))
     try:
         disk, parts = read_table(link)
         show_storage(disk, parts)
@@ -366,7 +382,7 @@ def install(opt: Options, *, erase: bool = False) -> None:
             if not partition(link):
                 raise N0irError("the device does not show its new partitions; run `n0ir install` again")
         with sources.mounted(image) as stock, tempfile.TemporaryDirectory() as tmp:
-            system, data = flash.items(stock, path(TREE))
+            system, data = flash.items(stock, path(TREE), DEVICE.without)
             if extra:
                 more = jb.offline(extra, system, data, tmp, lambda rel: _stock_file(stock, rel))
                 system, data = (_over(a, b) for a, b in zip((system, data), more))
@@ -413,6 +429,7 @@ def jailbreak(live: ios6.Live | None, *, add: bool = True) -> None:
 
     `live`: iOS 6 running, over SSH. Without it the installer adds it, from DFU.
     """
+    need_jailbreaks()
     if not add:
         if live is None:
             raise N0irError("removing the jailbreak needs iOS 6 running, with SSH on it (docs/install.md); "
@@ -442,7 +459,7 @@ def jailbreak(live: ios6.Live | None, *, add: bool = True) -> None:
             if link.cat("/mnt2" + jb.STATE[len("/" + flash.VAR):] + "/new") is not None:
                 raise N0irError("the jailbreak is installed already")
             with sources.mounted(image) as stock, tempfile.TemporaryDirectory() as tmp:
-                more = jb.offline(tree, *flash.items(stock, path(TREE)), tmp,
+                more = jb.offline(tree, *flash.items(stock, path(TREE), DEVICE.without), tmp,
                                   lambda rel: link.cat("/mnt2" + rel[len(flash.VAR):]))
                 for (_, folder, _, _), what in zip(VOLUMES, more):
                     link.untar(folder, flash.size(what), lambda out: flash.write(what, out))
@@ -513,9 +530,10 @@ def try_installer(opt: Options) -> None:
         DEVICE.need("ram")
         if DEVICE.reached("install"):
             raise N0irError(f"{DEVICE.product_type} already starts iOS 6 with this kernel; there is nothing to test")
-        prepare(opt, system=False)      # quick when nothing changed, and --verbose has to reach the boot-args
+    if not DEVICE.reached("install"):   # quick when nothing changed; not the one of `--untested`, which can write
+        prepare(opt, system=False)
     elif not ready(INSTALLER):
-        prepare(opt, system=DEVICE.reached("install"))
+        prepare(opt)
     if not DEVICE.reached("ram"):
         console.warn(f"Nobody has started this on an {DEVICE.product_type} yet.")
         console.info("It runs from memory and n0ir writes nothing on the device. Afterwards, hold Home and Power until")
@@ -523,7 +541,8 @@ def try_installer(opt: Options) -> None:
         if not console.ask("Try it?", default=False):
             raise N0irError("stopped; nothing was started")
     try:
-        link, hello = start_installer(trial=True, name=FULL_KERNEL if opt.full_kernel else INSTALLER)
+        link, hello = start_installer(trial=True, name=FULL_KERNEL if opt.full_kernel else INSTALLER,
+                                      fresh=opt.full_kernel)
     except DeviceError:
         if opt.full_kernel:
             console.info("Nothing was written. Hold Home and Power until the logo shows; the device starts its own iOS again.")

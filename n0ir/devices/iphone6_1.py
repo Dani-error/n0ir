@@ -47,6 +47,9 @@ IPHONE6_1 = Profile(
     status="ram", tested="the maintainer on an A1533, December 2026",
     kernel="xnu-3789.42.2~1/RELEASE_ARM64_S5L8960X", page_size=0x1000,
     extra_args="radar_20804515=0 -use_hwpagesize", replug=True,
+    # For another compass chip. It unloads itself, but the sensors' drivers keep pointing into it, and backboardd crashes.
+    # Found by the iPhone6,1 port (docs/multi-device.md).
+    without=("System/Library/HIDPlugins/CompassPlugIn.plugin",),
     ios10=IOS10, ios10_root="058-67191-028.dmg", ticket=TICKET, keys=KEYS,
     # Enough for the first install, with the screen drawn in software. None of it has run on the phone yet.
     # Its names for sound, location and motion are in data/ios6_10B350.json.

@@ -54,7 +54,7 @@ def main() -> None:
     with contextlib.redirect_stdout(sys.stderr):
         extra = install.jailbreak_files(image)
         with sources.mounted(image) as stock, tempfile.TemporaryDirectory() as tmp:
-            volumes = flash.items(stock, tree)
+            volumes = flash.items(stock, tree, install.DEVICE.without)
             more = jb.offline(extra, *volumes, tmp, lambda rel: install._stock_file(stock, rel))
             for kind, lists in (("iOS 6", volumes), ("jailbreak", more)):
                 for place, items in zip(("", "/" + flash.VAR), lists):
