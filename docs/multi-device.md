@@ -238,8 +238,8 @@ Order: starts to the home screen, USB, touch, sound, Wi-Fi. The storage driver a
 `nand-enable-reformat` (**iPhone6,1 port**, with an iOS 12 ramdisk). n0ir's installer already sets it for iPod7,1.
 
 **2026-12-27, first install:** iOS 6 starts to the home screen with software drawing. Wi-Fi, vibration, the ringer switch, the volume
-buttons and automatic brightness work. Touch stopped at the first lock. BTServer crashes about every 12 seconds: the
-profile has no Bluetooth part yet.
+buttons and automatic brightness work. Touch stopped at the first lock. BTServer crashed about every 12 seconds: the
+profile had no Bluetooth part then.
 
 Done when the phone starts twice in a row and connects to Wi-Fi.
 
@@ -249,7 +249,12 @@ Done when the phone starts twice in a row and connects to Wi-Fi.
 `n0ir_gltest 6` passes every step ("Apple A7 GPU") and `n0ir_catest` draws iOS 6's layers with all pixels right.
 The interface is smooth and clean after a restart, the second start in a row.
 
-One at a time, each with its own test: Bluetooth, camera and flash, motion, location, video, vibration, proximity sensor.
+**Bluetooth, 2026-12-27.** "BCM43342A1 Chardonnay Murata" out of its own iOS 10's BlueTool, with the scripts for iPod7,1. BTServer no longer
+crashes. It found AirPods
+once; pairing and sound are open. Phones with a TDK or USI module need that maker's firmware; `ModuleInfo` of AppleBCMWLANCore says
+which it is (`V=m` is Murata).
+
+One at a time, each with its own test: camera and flash, motion, location, video, vibration, proximity sensor.
 
 ### 7. Jailbreak
 
