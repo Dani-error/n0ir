@@ -101,7 +101,10 @@ them in securityd. It uses AES-256 key wrap (RFC 3394) under a random key file. 
 The iPod has no gas gauge. `AppleARMPMUCharger` reads the voltage and looks the level up in a table, where 3 mV are 1% around the middle.
 A worn battery gives way much more than that: one busy moment took 56 mV and 6%, and plugging in added 128 mV and 10%. The driver has a
 limiter for this but skips it without a gauge (`pmu-measured`). `battery_smooth` sends the level through it: at most 1% a minute, only
-down on battery and only up with the charger.
+down on battery and only up with the charger. In the first two minutes after a start the level follows the measurement.
+
+The driver also took its first level from iBoot's `boot-voltage`. After a DFU start that was 65535, which counted as 100%, and the iPod
+started at 99% instead of about 60%. The patch makes the driver measure instead.
 
 The level is still a guess from the voltage. A worn battery can switch the iPod off above 0%, because that depends on the voltage itself.
 

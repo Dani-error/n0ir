@@ -1745,41 +1745,49 @@ def battery_smooth(kc: KernelCache) -> PatchResult:
     The iPod has no gas gauge ("pmu-measured"), so AppleARMPMUCharger guesses the level from the voltage. A busy
     moment lowers the voltage of a worn battery and the charger raises it, and near the middle of its table 3 mV are
     1%. Apple's own limiter is skipped in this mode: the level falls at once, keeps the lowest value while unplugged
-    and jumps when plugged in. Two edits:
+    and jumps when plugged in. The edits:
 
       * the lowest value is no longer kept as the measured level;
-      * the level goes through the limiter: 1% every 60 s, only down on battery and only up with the charger.
-
-    At boot, and after the level was unknown, the driver resets the limiter, so it starts at the measured level.
+      * the level goes through the limiter: 1% every 60 s, only down on battery and only up with the charger. In the
+        first two minutes after a start it follows the measurement, so that a bad first one does not stay;
+      * the limiter always gets its step of 1%, which depended on an option;
+      * the first level comes from a measurement, not from iBoot's `boot-voltage`: that was 65535 after a DFU start
+        and counted as 100%.
     """
     name = "battery_smooth"
     desc = "battery level: at most 1% a minute, not every change of the voltage"
     keep = _find_sig(kc, [0xB943CA68, 0x360801A8, 0x710002BF, 0x1A9F17E9])   # ldr w8,[x19,#0x3c8]; tbz w8,#1
     pmu = _find_sig(kc, [0x394DB668, 0x34000228, 0xF941E268, 0xBD401100])    # ldrb w8,[x19,#0x36d]; cbz w8
-    if len(keep) != 1 or len(pmu) != 1:
-        return PatchResult(name, "located" if keep or pmu else "not_found", desc, stage=3,
-                           note=f"{len(keep)} and {len(pmu)} matches")
+    step = _find_sig(kc, [0x36280094, 0x52A78468, 0x729AE148, 0xB9000EE8])   # tbz w20,#5 ; w8 = 0.01f ; str
+    boot = _find_sig(kc, [0xB40000C0, 0xF9400008, 0xF9406908, 0xD63F0100,    # cbz x0,none ; x0->getBytesNoCopy()
+                          0xB9400002, 0x14000002, 0x52800002, 0x320003E1])   # ldr w2,[x0] ; b ; none: mov w2,#0
+    found = [len(x) for x in (keep, pmu, step, boot)]
+    if found != [1] * 4:
+        return PatchResult(name, "located" if any(found) else "not_found", desc, stage=3, note=f"{found} matches")
     start = pmu[0] + 8
     old = [_u32_or_none(kc, start + 4 * i) for i in range(16)]
-    call = pmu[0] - 0xF4                                        # an earlier `bl externalConnected`
-    connected = _u32_or_none(kc, call) or 0
+    call, clock = pmu[0] - 0xF4, step[0] - 8                    # earlier `bl externalConnected`, `bl uptime`
+    connected, uptime = _u32_or_none(kc, call) or 0, _u32_or_none(kc, clock) or 0
     if (connected >> 26 != 0x25 or _u32_or_none(kc, call - 4) != 0xAA1303E0     # mov x0,x19
             or _u32_or_none(kc, call + 4) != 0xF80042DF                         # stur xzr,[x22,#4]
+            or uptime >> 26 != 0x25 or _u32_or_none(kc, clock + 4) != 0xF90012E0    # str x0,[x23,#0x20]
             or old[10] != 0x350007A9 or old[15] != 0x14000038):                 # cbnz w9,out ; b out
         return PatchResult(name, "located", desc, anchor_va=pmu[0], stage=3, note="unexpected code around it")
     out = start + 4 * 15 + 4 * 0x38
     new = [
-        0xAA1303E0, _bl(start + 4, _bl_target(connected, call)),    # externalConnected()
+        _bl(start, _bl_target(uptime, clock)),
+        0xF101E01F, 0x4EAA1D4B, 0x54000163,  # x0 < 120 s ? s11 = level, done
+        0xAA1303E0, _bl(start + 20, _bl_target(connected, call)),   # externalConnected()
         0x51000402,                         # sub w2,w0,#1          -1: only down, 0: only up
-        0xF941E260,                         # ldr x0,[x19,#0x3c0]   the limiter
-        0x52A78469, 0x729AE149, 0xB9000C09,  # its largest step = 0.01f
-        0xF9400008, 0xF9400D08,             # its method 3: (level s0, seconds w1, direction w2)
+        0xF941E260, 0xF9400008, 0xF9400D08,  # x0 = the limiter, x8 = its method 3 (level s0, seconds w1, direction w2)
         0x52800781, 0x4EAA1D40, 0xD63F0100,  # w1 = 60 ; s0 = level ; blr x8
-        0x4EA01C0B, 0xF941E268,             # s11 = result ; x8 = the limiter, as expected at `out`
-        _b(start + 4 * 14, out), NOP,
+        0x4EA01C0B,                         # s11 = result
+        0xF941E268, _b(start + 60, out),    # done: x8 = the limiter, which keeps s11 at `out`
     ]
     return PatchResult(name, "applied", desc, anchor_va=pmu[0], stage=3, edits=[
         Edit(keep[0] + 4, 0x360801A8, _b(keep[0] + 4, keep[0] + 0x38), "do not keep the lowest level"),
+        Edit(step[0], 0x36280094, NOP, "always a step of 1%"),
+        Edit(boot[0], 0xB40000C0, _b(boot[0], boot[0] + 0x18), "measure at boot"),
         *(Edit(start + 4 * i, o, n, "limiter") for i, (o, n) in enumerate(zip(old, new)))])
 
 
