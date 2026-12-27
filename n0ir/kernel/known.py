@@ -36,7 +36,8 @@ KERNELS = {
         "apple0_exec_path": 0x70564d4, "iosurface_smethods": 0x6efa978, "iomfb_compat": 0x6f76708, "applekeystore_sepless": 0x6a69b00,
         "iomfb_scanout": 0x66cff78, "sandbox_seatbelt": 0x6bbb6c0, "chroot_shared_region": 0x741df54, "iosurface_sendright": 0x6efb440,
         "apple80211_ios6": 0x67d26a8, "iosurface_planes": 0x66cb64c, "iosurface_scaler": 0x6f173c8, "file_protection_accept": 0x6dcd540,
-        "madvise_inner": 0x73a2dcc}),
+        "madvise_inner": 0x73a2dcc, "battery_boot_voltage": 0x64cf160}),
+    # Its battery has a gauge, so the level does not depend on the voltage at boot.
     "xnu-3789.42.2~1/RELEASE_ARM64_S5L8960X": Known("iPhone6,1, iOS 10.2.1", {
         "amfi_get_out_of_my_way": 0x651cc28, "cs_enforcement_disable": 0x651cc70, "root_mount_rw": 0x71be410,
         "bsdthread_register_legacy": 0x7407a44, "shared_region_base_arm": 0x738845c, "posix_spawn_compat": 0x738b3f8, "csops_bypass":
@@ -46,7 +47,7 @@ KERNELS = {
         "iosurface_smethods": 0x6f2d078, "iomfb_compat": 0x6f6b388, "applekeystore_sepless": 0x6b36b00, "iomfb_scanout": 0x6888f78,
         "sandbox_seatbelt": 0x6cbe6c0, "chroot_shared_region": 0x7411cc4, "iosurface_sendright": 0x6f2db40, "apple80211_ios6":
         0x67106a8, "iosurface_planes": 0x688464c, "iosurface_scaler": 0x6f2ed88, "file_protection_accept": 0x6dde540},
-        unused=PAGES_16K),
+        unused=(*PAGES_16K, "battery_boot_voltage")),
 }
 
 

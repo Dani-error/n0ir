@@ -474,6 +474,14 @@ class TestFeaturePatches(unittest.TestCase):
         self.assertEqual([e.new for e in cave[:2]], [0x7100187F, 0x7A481864])          # only behaviours 6 and 8
         self.assertEqual([e.new for e in cave[-2:]], [hook.old, patches._b(cave[-1].va, hook.va + 4)])
 
+    def test_battery_is_measured_at_boot(self):
+        code = fx.words(fx.NOP, 0xB40000C0, 0xF9400008, 0xF9406908, 0xD63F0100, 0xB9400002, 0x14000002, 0x52800002,
+                        0x320003E1)
+        r = patches.battery_boot_voltage(KernelCache(fx.build_macho([("__TEXT_EXEC", self.EXEC, code)])))
+        self.assertEqual((r.status, r.stage, len(r.edits)), ("applied", 3, 1))
+        edit = r.edits[0]
+        self.assertEqual((edit.va, patches._bl_target(edit.new, edit.va)), (self.EXEC + 4, self.EXEC + 0x1C))
+
     def test_hid_event_options(self):
         # The button's option word goes through the filter behind the serializer, which ends inside its slot.
         w = patches._HID_SER6_CAVE

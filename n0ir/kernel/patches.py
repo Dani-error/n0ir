@@ -1742,6 +1742,24 @@ def madvise_inner(kc: KernelCache) -> PatchResult:
                        + _cave_fill(base, cave, "madvise cave"))
 
 
+def battery_boot_voltage(kc: KernelCache) -> PatchResult:
+    """Stage 3: measure the battery at boot instead of believing iBoot.
+
+    iPod7,1 has no gas gauge, so AppleARMPMUCharger guesses the level from the voltage. It takes the first one from
+    iBoot's `boot-voltage`, which is 65535 after a DFU start: that counted as 100%. Without the property the driver
+    measures, as it does every later time, so the edit takes that path.
+    """
+    name = "battery_boot_voltage"
+    desc = "battery level at boot: measured, not iBoot's 65535"
+    found = _find_sig(kc, [0xB40000C0, 0xF9400008, 0xF9406908, 0xD63F0100,    # cbz x0,none ; x0->getBytesNoCopy()
+                           0xB9400002, 0x14000002, 0x52800002, 0x320003E1])   # ldr w2,[x0] ; b ; none: mov w2,#0
+    if len(found) != 1:
+        return PatchResult(name, "located" if found else "not_found", desc, stage=3, note=f"{len(found)} matches")
+    va = found[0]
+    return PatchResult(name, "applied", desc, anchor_va=va, stage=3, edits=[
+        Edit(va, 0xB40000C0, _b(va, va + 0x18), "always measure")])
+
+
 # Order matters only for display. Stage 3 entries are gated out of the default
 # apply() by KernelPatcher.apply(max_stage=...); scan() always reports them.
 ALL_PATCHES = (amfi_get_out_of_my_way, cs_enforcement_disable, root_mount_rw,
@@ -1756,7 +1774,7 @@ ALL_PATCHES = (amfi_get_out_of_my_way, cs_enforcement_disable, root_mount_rw,
                iomfb_compat, applekeystore_sepless, iomfb_scanout,
                sandbox_seatbelt, chroot_shared_region, iosurface_sendright,
                apple80211_ios6, iosurface_planes, iosurface_scaler,
-               file_protection_accept, madvise_inner)
+               file_protection_accept, madvise_inner, battery_boot_voltage)
 
 
 def scan(kc: KernelCache) -> list[PatchResult]:
