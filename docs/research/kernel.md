@@ -45,7 +45,7 @@ Drivers:
 | `hid_user_access`, `hid_event_format` | iOS 6 may open the buttons and sensors, and gets events in its own layout, without the flag that silences the lock sound |
 | `iomfb_compat`, `iomfb_scanout` | display requests in iOS 6's sizes |
 | `iosurface_smethods`, `iosurface_sendright`, `iosurface_planes`, `iosurface_scaler` | the same for picture buffers |
-| `battery_smooth` | the battery level moves by at most 1% a minute, see [below](#battery-level) |
+| `battery_boot_voltage` | the battery is measured at boot, see [below](#battery-level) |
 | `apple80211_ios6` | the same for Wi-Fi (17 edits and 138 words of added code) |
 
 Added code goes into the zero padding at the end of `__TEXT_EXEC`, about 0x3a00 bytes.
@@ -99,12 +99,14 @@ them in securityd. It uses AES-256 key wrap (RFC 3394) under a random key file. 
 ## Battery level
 
 The iPod has no gas gauge. `AppleARMPMUCharger` reads the voltage and looks the level up in a table, where 3 mV are 1% around the middle.
-A worn battery gives way much more than that: one busy moment took 56 mV and 6%, and plugging in added 128 mV and 10%. The driver has a
-limiter for this but skips it without a gauge (`pmu-measured`). `battery_smooth` sends the level through it: at most 1% a minute, only
-down on battery and only up with the charger. In the first two minutes after a start the level follows the measurement.
+A worn battery gives way much more than that: one busy moment took 56 mV and 6%, and plugging in added 128 mV and 10%. So the level
+jumps with the load and the charger.
 
-The driver also took its first level from iBoot's `boot-voltage`. After a DFU start that was 65535, which counted as 100%, and the iPod
-started at 99% instead of about 60%. The patch makes the driver measure instead.
+The driver took its first level from iBoot's `boot-voltage`. After a DFU start that was 65535, which counted as 100%, and the iPod
+started at 99% instead of about 60%. `battery_boot_voltage` makes the driver measure instead.
+
+Sending the level through the driver's own limiter (1% a minute), which it skips without a gauge, was tried and removed: the level
+stayed at 18% for minutes on the charger while the driver measured 63%.
 
 The level is still a guess from the voltage. A worn battery can switch the iPod off above 0%, because that depends on the voltage itself.
 

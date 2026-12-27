@@ -470,31 +470,13 @@ class TestFeaturePatches(unittest.TestCase):
         self.assertEqual([e.new for e in cave[:2]], [0x7100187F, 0x7A481864])          # only behaviours 6 and 8
         self.assertEqual([e.new for e in cave[-2:]], [hook.old, patches._b(cave[-1].va, hook.va + 4)])
 
-    def test_battery_level_goes_through_the_limiter(self):
-        w = fx.words
-        parts = {
-            0x100: w(0xB943CA68, 0x360801A8, 0x710002BF, 0x1A9F17E9),
-            0x200: w(0xAA1303E0, patches._bl(0x204, 0x7000), 0xF80042DF),      # externalConnected
-            0x2F8: w(0x394DB668, 0x34000228, 0xF941E268, 0xBD401100, *[fx.NOP] * 8, 0x350007A9, *[fx.NOP] * 4,
-                     0x14000038),
-            0x500: w(patches._bl(0x500, 0x6000), 0xF90012E0, 0x36280094, 0x52A78468, 0x729AE148, 0xB9000EE8),  # uptime
-            0x600: w(0xB40000C0, 0xF9400008, 0xF9406908, 0xD63F0100, 0xB9400002, 0x14000002, 0x52800002, 0x320003E1)}
-        code = bytearray(0x4000)
-        for at, part in parts.items():
-            code[at:at + len(part)] = part
-        r = patches.battery_smooth(KernelCache(fx.build_macho([("__TEXT_EXEC", self.EXEC, bytes(code))])))
-        self.assertEqual((r.status, r.stage), ("applied", 3))
-        target = patches._bl_target
-        hold, step, boot, *block = r.edits
-        self.assertEqual((hold.va, target(hold.new, hold.va)), (self.EXEC + 0x104, self.EXEC + 0x138))
-        self.assertEqual((step.va, step.new), (self.EXEC + 0x508, fx.NOP))
-        self.assertEqual((boot.va, target(boot.new, boot.va)), (self.EXEC + 0x600, self.EXEC + 0x618))
-        self.assertEqual([e.va for e in block], [self.EXEC + 0x300 + 4 * i for i in range(16)])
-        self.assertEqual(target(block[0].new, block[0].va), self.EXEC + 0x6000)
-        self.assertEqual(target(block[5].new, block[5].va), self.EXEC + 0x7000)
-        early = block[3]                                                       # b.lo to `x8 = the limiter`
-        self.assertEqual(early.va + (early.new >> 5 & 0x7FFFF) * 4, block[14].va)
-        self.assertEqual(target(block[15].new, block[15].va), target(block[15].old, block[15].va))
+    def test_battery_is_measured_at_boot(self):
+        code = fx.words(fx.NOP, 0xB40000C0, 0xF9400008, 0xF9406908, 0xD63F0100, 0xB9400002, 0x14000002, 0x52800002,
+                        0x320003E1)
+        r = patches.battery_boot_voltage(KernelCache(fx.build_macho([("__TEXT_EXEC", self.EXEC, code)])))
+        self.assertEqual((r.status, r.stage, len(r.edits)), ("applied", 3, 1))
+        edit = r.edits[0]
+        self.assertEqual((edit.va, patches._bl_target(edit.new, edit.va)), (self.EXEC + 4, self.EXEC + 0x1C))
 
     def test_hid_event_options(self):
         # The button's option word goes through the filter behind the serializer, which ends inside its slot.
