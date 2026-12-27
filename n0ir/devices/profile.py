@@ -1,4 +1,4 @@
-# n0ir - iOS 6 on the iPod touch 6G.
+# n0ir - iOS 6 on 64-bit iOS devices.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 from __future__ import annotations
@@ -38,15 +38,20 @@ class Profile:
     ticket: Source
     keys: dict[str, KeyPair] = field(hash=False)        # of that IPSW, by component
     parts: tuple[Part, ...]
+    extra_args: str = ""        # boot-args this device needs on top of the common ones
+    replug: bool = False        # its DFU mode is unreliable: check every step, send again, ask for the cable (A7)
 
     @property
     def from_ios10(self) -> tuple[str, ...]:
         """The files and folders needed from its iOS 10 system."""
         return tuple(rel for p in self.parts for rel in p.from_ios10 + p.for_tools)
 
+    def reached(self, status: str) -> bool:
+        order = list(STATUSES)
+        return order.index(self.status) >= order.index(status)
+
     def need(self, status: str) -> None:
         """Raise unless the device was proven far enough for this."""
-        order = list(STATUSES)
-        if order.index(self.status) < order.index(status):
+        if not self.reached(status):
             raise N0irError(f"n0ir cannot {STATUSES[status]} yet: the {self.name} ({self.product_type}) is at "
                             f"\"{self.status}\". CONTRIBUTING.md says what is missing.")

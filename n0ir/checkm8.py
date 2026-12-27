@@ -1,4 +1,4 @@
-# n0ir - iOS 6 on the iPod touch 6G.
+# n0ir - iOS 6 on 64-bit iOS devices.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 """The checkm8 bootrom exploit, via gaster.
@@ -18,10 +18,11 @@ import subprocess
 import sys
 
 from . import console, dfu, toolchain
-from .device import Device, Mode, detect
+from .device import Device, Mode, detect, wait_for
 from .errors import ExploitError
 
 LIMIT = 60      # seconds; a try that works takes 10 to 30
+REPLUG_TRIES = 6        # for a device that needs its cable replugged, such as the A7
 
 
 def pwn(*, retries: int = 3) -> Device:
@@ -40,29 +41,39 @@ def pwn(*, retries: int = 3) -> Device:
         chip = f"chip {dev.cpid:#06x}" if dev.cpid is not None else "unknown chip"
         console.warn(f"n0ir does not know this device ({chip}). Continuing, but this is untested.")
 
+    replug = bool(dev.target and dev.target.replug)
     console.step("Running checkm8 (gaster)")
-    console.info("This takes up to half a minute. Leave the iPod plugged in, and don't press its buttons.")
+    if replug:
+        retries = max(retries, REPLUG_TRIES)
+        console.info(f"This often takes a few tries on {dev.target.product_type}. When gaster stops at {console.BOLD}Stage: PATCH"
+                     f"{console.RESET}, unplug the cable and plug it back in quickly.")
+    else:
+        console.info("This takes up to half a minute. Leave the device plugged in, and don't press its buttons.")
     for attempt in range(1, retries + 1):
         last = ""
         if attempt > 1:
             console.info(f"Attempt {attempt} of {retries}…")
         try:
-            toolchain.run("gaster", ["pwn"], timeout=LIMIT)
+            # with replug, gaster's own output has to be on the screen while it runs
+            toolchain.run("gaster", ["pwn"], timeout=LIMIT, capture=not replug)
         except subprocess.TimeoutExpired:
             last = f"gaster was still not done after {LIMIT} seconds"
             console.warn("checkm8 got stuck, which happens now and then.")
-            if attempt < retries and detect().mode not in (Mode.DFU, Mode.PWNED_DFU):
+            if not replug and attempt < retries and detect().mode not in (Mode.DFU, Mode.PWNED_DFU):
                 dfu.guide()
         except Exception as exc:  # gaster non-zero / missing
             last = str(exc)
-        dev = detect()
+        dev = wait_for(Mode.DFU, timeout=5) if replug else detect()
         if dev.mode is Mode.PWNED_DFU:
             console.ok("checkm8 succeeded — device is in pwned DFU.")
             return dev
         last = last or "gaster reported success but the device is not in pwned DFU"
+        if replug and attempt < retries and dev.mode is not Mode.DFU:
+            console.warn("The phone left DFU mode, which happens when a try fails.")
+            dfu.guide()
 
     if sys.platform.startswith("linux") and os.geteuid():
-        last += ("\n    Over SSH, Linux may not let you use the iPod's USB. Log in at the PC itself, or run n0ir as root: "
+        last += ("\n    Over SSH, Linux may not let you use the device's USB. Log in at the PC itself, or run n0ir as root: "
                  "sudo .venv/bin/n0ir boot")
     raise ExploitError(
         "checkm8 did not take after "

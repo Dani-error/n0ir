@@ -1,4 +1,4 @@
-# n0ir - iOS 6 on the iPod touch 6G.
+# n0ir - iOS 6 on 64-bit iOS devices.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 """APTicket (IM4M) handling for the tethered boot.
@@ -93,5 +93,5 @@ def ensure_for_chip(im4m: bytes, cpid: int, *, allow_mismatch: bool = False) -> 
     if chip != cpid and not allow_mismatch:
         raise N0irError(
             f"IM4M is for chip {chip:#06x}, but the target is {cpid:#06x}. "
-            f"Use a {cpid:#06x} (A8) IM4M, or override if you are sure."
+            f"Use a {cpid:#06x} IM4M, or override if you are sure."
         )

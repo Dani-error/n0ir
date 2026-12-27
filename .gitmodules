@@ -1,6 +1,6 @@
 [submodule "vendor/gaster"]
 	path = vendor/gaster
-	url = https://github.com/0x7ff/gaster
+	url = https://github.com/verygenericname/gaster
 	shallow = true
 	ignore = untracked
 [submodule "vendor/img4lib"]
