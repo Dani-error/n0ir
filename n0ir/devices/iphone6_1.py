@@ -1,7 +1,7 @@
 # n0ir - iOS 6 on 64-bit iOS devices.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""iPhone6,1: N51AP, A7. Starts from memory (installer + display); nothing installed yet."""
+"""iPhone6,1: N51AP, A7. The first install reached the home screen on 2026-12-27; docs/multi-device.md says what works."""
 from __future__ import annotations
 
 import plistlib
@@ -51,12 +51,12 @@ IPHONE6_1 = Profile(
     # Found by the iPhone6,1 port (docs/multi-device.md).
     without=("System/Library/HIDPlugins/CompassPlugIn.plugin",),
     ios10=IOS10, ios10_root="058-67191-028.dmg", ticket=TICKET, keys=KEYS,
-    # Enough for the first install, with the screen drawn in software. None of it has run on the phone yet.
     # Its names for sound, location and motion are in data/ios6_10B350.json.
     parts=(
         parts.Capabilities("N51AP", capabilities),
         parts.Usb("stdMuxPTPEthValIDA"),
         parts.Touch("usr/share/firmware/multitouch/N51.mtprops"),
         parts.Wifi("usr/share/firmware/wifi/43342a0"),
+        parts.Gpu(),
         parts.CpuSpeed(),
     ))

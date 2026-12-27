@@ -37,7 +37,7 @@ The test phone is an A1533, iPhone6,1. It may be erased.
 | System | 10B350 | 10B350 | most edits to iOS 6 are shared |
 | Pages | 16 KB | 4 KB kernel; 32-bit programs get 16 KB unless told otherwise | see below |
 | Screen | 640x1136 | 640x1136 | nothing to do |
-| GPU | GX6450, `AGXGLDriver` | G6430, `AGXGLDriver` | same method, other library set |
+| GPU | GX6450, `AGXGLDriver` | G6430, `AGXGLDriver` | same method, the libraries from its own iOS 10 |
 | Wi-Fi | BCM4345 | older driver | `n0ir_wifiloader` with 64-bit sizes, see step 5. The iPhone6,1 port uses Apple's own iOS 10 loader |
 | Bluetooth | BCM4345B0 | BCM43342A1 | other firmware and script |
 | Camera | `adc-athena`, IMX229 and IMX190 | `adc-athena`, IMX164 or IMX149 and OV9760 or OV9762 | same plug-in, other sensor tables |
@@ -245,7 +245,11 @@ Done when the phone starts twice in a row and connects to Wi-Fi.
 
 ### 6. The rest of the hardware
 
-One at a time, each with its own test: GPU, Bluetooth, camera and flash, motion, location, video, vibration, proximity sensor.
+**GPU, 2026-12-27.** `tools/python/gpu` and the programs for iPod7,1 work on iPhone6,1's iOS 10 without a change, also with 4 KB pages. Off screen,
+`n0ir_gltest 6` passes every step ("Apple A7 GPU") and `n0ir_catest` draws iOS 6's layers with all pixels right.
+The interface is smooth and clean after a restart, the second start in a row.
+
+One at a time, each with its own test: Bluetooth, camera and flash, motion, location, video, vibration, proximity sensor.
 
 ### 7. Jailbreak
 

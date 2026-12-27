@@ -37,7 +37,7 @@ differs is a value in `model.h`, or in `camera.h` for the camera.
 
 `programs` lists what to build with it, one name per line: `cpu_speed`, `wifi`, `gpu`, `camera`. Each is a function in
 `scripts/build_model.sh`. `camera` also needs a
-`camera.h` with the sensors. `gpu` was written for the A8 and has not been tried with another chip.
+`camera.h` with the sensors. `gpu` is the same for the A7 and the A8.
 
 To add a model:
 
