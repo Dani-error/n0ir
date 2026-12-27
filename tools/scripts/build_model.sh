@@ -22,6 +22,12 @@ build_wifi() {
     link_program n0ir_wifiloader n0ir_wifiloader "$IOKIT" "$COREFOUNDATION"
 }
 
+# For chips whose calibration iOS 10's `bcm -Q` loads.
+build_bluetooth_calibration() {
+    compile system n0ir_btcal
+    link_library n0ir_btcal "$IOKIT" "$COREFOUNDATION"
+}
+
 # iOS 10's GPU libraries on iOS 6; so far for the A8 only.
 build_gpu() {
     bare_program gpu n0ir_chroot

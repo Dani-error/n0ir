@@ -8,13 +8,13 @@ IOKIT=$TMP/IOKit.tbd
 COREFOUNDATION=$TMP/CoreFoundation.tbd
 
 write_tbd "$IOKIT" armv7 /System/Library/Frameworks/IOKit.framework/Versions/A/IOKit \
-    "_kIOMasterPortDefault, _IOServiceMatching, _IOServiceGetMatchingService, _IOServiceOpen, _IOServiceClose, \
+    "_kIOMasterPortDefault, _IOServiceMatching, _IOServiceNameMatching, _IOServiceGetMatchingService, _IOServiceOpen, _IOServiceClose, \
      _IOObjectRelease, _IOConnectCallScalarMethod, _IOConnectCallStructMethod, _IOConnectCallMethod, \
      _IORegistryEntryCreateCFProperty"
 write_tbd "$COREFOUNDATION" armv7 /System/Library/Frameworks/CoreFoundation.framework/CoreFoundation \
     "_CFStringCreateWithCString, _CFStringGetCString, _CFArrayGetCount, _CFArrayGetValueAtIndex, \
      _CFDictionaryGetValue, _CFGetTypeID, _CFStringGetTypeID, _CFArrayGetTypeID, _CFBooleanGetTypeID, _CFBooleanGetValue, _CFRelease, \
-     _CFDataCreate, _CFDataGetBytePtr, _CFDataGetLength"
+     _CFDataCreate, _CFDataGetBytePtr, _CFDataGetLength, _CFDataGetTypeID"
 
 # -marm in both: the linker drops the Thumb bit of constructors, and the program that loads the library would crash.
 
@@ -29,7 +29,7 @@ compile_bare() {
 # usage: compile <folder> <name>
 compile() {
     ios_clang -target armv7-apple-ios6.0 -marm -Os -fno-stack-protector -D_FORTIFY_SOURCE=0 \
-        -Wall -Wno-deprecated-declarations -c "$DEVICE/$1/$2.c" -o "$TMP/$2.o"
+        -Wall -Wno-deprecated-declarations ${MODEL:+-I"$MODEL"} -c "$DEVICE/$1/$2.c" -o "$TMP/$2.o"
 }
 
 # usage: link_program <name> <entitlements, or ""> [more libraries]

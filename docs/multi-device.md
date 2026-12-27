@@ -249,10 +249,12 @@ Done when the phone starts twice in a row and connects to Wi-Fi.
 `n0ir_gltest 6` passes every step ("Apple A7 GPU") and `n0ir_catest` draws iOS 6's layers with all pixels right.
 The interface is smooth and clean after a restart, the second start in a row.
 
-**Bluetooth, 2026-12-27.** "BCM43342A1 Chardonnay Murata" out of its own iOS 10's BlueTool, with the scripts for iPod7,1. BTServer no longer
-crashes. It found AirPods
-once; pairing and sound are open. Phones with a TDK or USI module need that maker's firmware; `ModuleInfo` of AppleBCMWLANCore says
-which it is (`V=m` is Murata).
+**Bluetooth, 2026-12-27.** "BCM43342A1 Chardonnay Murata" out of its own iOS 10's BlueTool (0xf082a, 68645 bytes), with the scripts for
+iPod7,1. The first version of the file lacked its first 14 commands. The chip accepted the rest without an error and went on with its ROM code:
+AirPods were heard at -86 dBm, connections timed out (0x04) and were lost after 7 s (0x08). With the whole file the chip reports build 2393
+(HCI Read Verbose Config, 0xfc79; the ROM reports 0). iOS 10 also loads the factory calibration of the radio (`bcm -Q`), which iOS 6's BlueTool
+cannot: `n0ir_btcal` sends it, and the chip accepts both parts. Confirmed with the whole file: AirPods. Phones with a TDK or USI module need
+that maker's firmware; `ModuleInfo` of AppleBCMWLANCore says which it is (`V=m` is Murata).
 
 **Motion, 2026-12-27.** The M7 starts with `CoreMotionOscarFirmware.image` out of its own iOS 10; the driver names no file, so `n0ir_oscar`
 sends the default one. To check: rotation.

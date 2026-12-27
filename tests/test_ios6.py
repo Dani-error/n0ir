@@ -351,7 +351,7 @@ class TestBuildTree(Tmp):
 
     def test_bluetooth_firmware_is_cut_out_whole(self):
         def hcd(label):
-            return (b"\x4c\xfc\x04abcd" + b"\x4c\xfc" + bytes([len(label)]) + label + b"\x4c\xfc\x02zz"
+            return (b"\x4c\xfc\x04abcd" + 14 * (b"\x4c\xfc\xc8" + bytes(200)) + b"\x4c\xfc" + bytes([len(label)]) + label + b"\x4c\xfc\x02zz"
                     + b"\x4e\xfc\x04\xff\xff\xff\xff")
         want = hcd(b"BCM4345B0 Bacchus USI")
         tool = b"Bacchus USI in a table\0" + hcd(b"BCM4345B0 Bacchus TDK") + want + b"tail"

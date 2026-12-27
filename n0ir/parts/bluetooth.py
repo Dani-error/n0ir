@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 from __future__ import annotations
 
+import plistlib
 from dataclasses import dataclass
 
 from ..errors import N0irError
@@ -10,6 +11,8 @@ from .base import Build, Part
 
 BT_DIR = "private/etc/bluetool"
 BLUETOOL = "usr/sbin/BlueTool"
+BLUETOOL_JOB = "System/Library/LaunchDaemons/com.apple.BlueTool.plist"
+CALIBRATION_LIB = "usr/lib/n0ir_btcal.dylib"
 _BT_SLEEP = "bcm -s 0x01,0x00,0x00,0x01,0x01,0x00,0x01,0x00,0x00,0x00,0x00,0x01"
 
 
@@ -33,8 +36,9 @@ def bluetooth_firmware(bluetool: bytes, module: bytes) -> bytes:
     launch = b"\x4e\xfc\x04\xff\xff\xff\xff"
     label = bluetool.find(module)
     while label >= 0:
-        # The label sits in the first commands, so the start is a little before it.
-        for start in range(max(0, label - 0x400), label):
+        # The label sits up to some 4 KB after the first command. The earliest start counts: without its first commands the chip
+        # still accepts the rest, but does not run it.
+        for start in range(max(0, label - 0x4000), label):
             end = start
             while bluetool[end:end + 2] == b"\x4c\xfc" and end + 2 < len(bluetool):
                 end += 3 + bluetool[end + 2]
@@ -49,6 +53,7 @@ class Bluetooth(Part):
     product_id: str     # /product/product-id in the device tree: iOS 6's BlueTool names its scripts after it
     module: bytes       # the module's label in iOS 10's BlueTool
     hcd: str            # name for the firmware file
+    calibrated: bool = False    # iOS 10 runs `bcm -Q` for this chip (see tools/device/system/n0ir_btcal.c)
 
     @property
     def from_ios10(self) -> tuple[str, ...]:
@@ -58,4 +63,8 @@ class Bluetooth(Part):
         done = [b.write(f"{BT_DIR}/{self.hcd}", bluetooth_firmware(b.firmware(BLUETOOL), self.module))]
         for name, lines in scripts(self.hcd).items():
             done.append(b.write(f"{BT_DIR}/{self.product_id}.{name}.script", ("\n".join(lines) + "\n").encode()))
+        if self.calibrated:
+            job = plistlib.loads(b.stock(BLUETOOL_JOB))
+            job.setdefault("EnvironmentVariables", {})["DYLD_INSERT_LIBRARIES"] = "/" + CALIBRATION_LIB
+            done += [b.program(CALIBRATION_LIB), b.plist(BLUETOOL_JOB, job)]
         return done
