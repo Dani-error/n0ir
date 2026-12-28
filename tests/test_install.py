@@ -30,7 +30,8 @@ def setUpModule():
     """A test that gets this far would wait for a real device, or start something on it."""
     real = mock.patch("n0ir.dfu.guide", side_effect=AssertionError("a test asked for a device in DFU mode"))
     found = mock.patch("n0ir.boot.detect", side_effect=AssertionError("a test looked for a device"))
-    real.start(), found.start()
+    connected = mock.patch("n0ir.device.detect_all", return_value=[])      # not what is plugged into this computer
+    real.start(), found.start(), connected.start()
     unittest.addModuleCleanup(mock.patch.stopall)
     install.use(IPOD7_1)
 
