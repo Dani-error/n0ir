@@ -32,7 +32,6 @@ iPhone 5s, 2013
 - Touch ID. It needs firmware signed for that one phone, too, and its driver is left out for deep sleep as well.
 - The rear camera, and with it rear photos, rear video, panoramas and the flash: on the tested unit it gives no picture most of the time.
   The cause is not known.
-- Voice Memos records with the phone's own microphone, also with AirPods connected. Only apps that ask for a Bluetooth microphone get it.
 - Adding music with Finder. The sync stops before the first song.
 - HDR photos, video stabilisation, and video above 720p.
 - USB accessories that use the phone as their host, such as a camera adapter. Their controller is the modem's.

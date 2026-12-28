@@ -21,11 +21,8 @@ iPod touch (6th generation), 2015
 
 ## What does not
 
-- An exact battery percentage. The device has no battery gauge, so iOS works the level out from the voltage. With a worn battery it jumps
-  under load and on the charger, and the device can switch off above 0%.
-- Voice Memos records with the device's own microphone, also with AirPods connected. Only apps that ask for a Bluetooth microphone get it.
 - Adding music with Finder. The sync stops before the first song.
-- HDR photos and video stabilisation. The camera plug-in does not have them.
+- HDR photos, video stabilisation, and video above 720p.
 - What does not work [on any device](../../README.md#what-to-expect).
 
 ## Install
