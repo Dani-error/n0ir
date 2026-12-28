@@ -7,12 +7,14 @@ Regression: PongoOS advertises the same CPID/BDID/ECID serial as DFU, so a
 device in PongoOS must be identified (not reported as 'unknown'). This serial
 format is the one a real iPod7,1 returned in PongoOS.
 """
+import os
 import subprocess
+import tempfile
 import time
 import unittest
 from unittest import mock
 
-from n0ir import checkm8, device, devices
+from n0ir import checkm8, device, devices, dfu, toolchain, usb
 from n0ir.device import Device, _identify, _parse_serial, Mode
 from n0ir.errors import DeviceError, ExploitError, USBError
 
@@ -214,9 +216,14 @@ class TestWatch(unittest.TestCase):
 class TestCheckm8(unittest.TestCase):
     """gaster can hang; that must not look like a frozen n0ir, or end the install."""
 
+    def setUp(self):
+        self.present = mock.patch.object(usb, "present", return_value=[]).start()
+        self.addCleanup(mock.patch.stopall)
+
     def pwn(self, tries, modes):
-        stuck = subprocess.TimeoutExpired("gaster", checkm8.LIMIT)
-        with mock.patch.object(checkm8.toolchain, "run", side_effect=[stuck if t else None for t in tries]) as run, \
+        """`tries`: 0 = gaster ends, 1 = it hangs, 2 = it is stopped because of recovery mode."""
+        ends = [None, subprocess.TimeoutExpired("gaster", checkm8.LIMIT), toolchain.Stopped()]
+        with mock.patch.object(checkm8.toolchain, "run", side_effect=[ends[t] for t in tries]) as run, \
                 mock.patch.object(checkm8, "detect", side_effect=[Device(m) for m in modes]), \
                 mock.patch.object(checkm8.dfu, "require_dfu", return_value=Device(Mode.DFU)), \
                 mock.patch.object(checkm8.dfu, "guide") as guide, mock.patch("builtins.print"):
@@ -240,10 +247,56 @@ class TestCheckm8(unittest.TestCase):
         self.assertEqual(self.pwn([0], [Mode.PWNED_DFU]), (Mode.PWNED_DFU, 1, 0))
 
     def test_stuck_then_works(self):
-        self.assertEqual(self.pwn([1, 0], [Mode.DFU, Mode.DFU, Mode.PWNED_DFU]), (Mode.PWNED_DFU, 2, 0))
+        self.assertEqual(self.pwn([1, 0], [Mode.DFU, Mode.PWNED_DFU]), (Mode.PWNED_DFU, 2, 0))
 
     def test_stuck_and_left_dfu(self):
-        self.assertEqual(self.pwn([1, 0], [Mode.RECOVERY, Mode.DFU, Mode.PWNED_DFU]), (Mode.PWNED_DFU, 2, 1))
+        self.assertEqual(self.pwn([1, 0], [Mode.NONE, Mode.PWNED_DFU]), (Mode.PWNED_DFU, 2, 1))
+
+    def test_recovery_starts_again_and_does_not_count(self):
+        """The user puts the device back in DFU every time, so more than the usual three tries are fine."""
+        self.assertEqual(self.pwn([2] * 5 + [0], [Mode.RECOVERY] * 5 + [Mode.PWNED_DFU]), (Mode.PWNED_DFU, 6, 5))
+        self.assertEqual(self.pwn([0, 0], [Mode.RECOVERY, Mode.PWNED_DFU]), (Mode.PWNED_DFU, 2, 1))      # gaster ended first
+
+    def test_recovery_on_iphone6_1_is_not_waited_for(self):
+        a7 = device.by_chip(0x8960, 0)
+        self.present.side_effect = [[(usb.PID_RECOVERY, 1, 2)], []]
+        with mock.patch.object(checkm8.toolchain, "run", side_effect=[toolchain.Stopped(), None]), \
+                mock.patch.object(checkm8, "detect", return_value=Device(Mode.RECOVERY)), \
+                mock.patch.object(checkm8, "wait_for", return_value=Device(Mode.PWNED_DFU)) as waited, \
+                mock.patch.object(checkm8.dfu, "require_dfu", return_value=Device(Mode.DFU, target=a7)), \
+                mock.patch.object(checkm8.dfu, "guide") as guide, mock.patch("builtins.print") as said:
+            self.assertIs(checkm8.pwn().mode, Mode.PWNED_DFU)
+        self.assertEqual((guide.call_count, waited.call_count), (1, 1))
+        self.assertIn("went to recovery mode", " ".join(str(c) for c in said.call_args_list))
+
+    def test_gaster_is_stopped_when_recovery_shows_up(self):
+        """With a stand-in that waits for DFU for good, as gaster does."""
+        with tempfile.TemporaryDirectory() as folder:
+            tool = os.path.join(folder, "gaster")
+            with open(tool, "w", encoding="utf-8") as f:
+                f.write("#!/bin/sh\n[ \"$1\" = pwn ] || { echo done; exit 0; }\nexec sleep 30\n")
+            os.chmod(tool, 0o755)
+            self.present.side_effect = [[(usb.PID_DFU, 1, 1)], [], [(usb.PID_RECOVERY, 1, 2)]]
+            with mock.patch.dict(os.environ, {toolchain.TOOLS["gaster"].env: tool}):
+                start = time.monotonic()
+                self.assertRaises(toolchain.Stopped, toolchain.run, "gaster", ["pwn"], timeout=20, stop=checkm8._in_recovery)
+                self.assertLess(time.monotonic() - start, 5)
+                self.present.side_effect = None
+                self.assertRaises(subprocess.TimeoutExpired, toolchain.run, "gaster", ["pwn"], timeout=0.6, stop=checkm8._in_recovery)
+                self.assertEqual(toolchain.run("gaster", ["reset"], stop=checkm8._in_recovery).stdout, "done\n")
+
+    def test_a_usb_error_does_not_stop_gaster(self):
+        self.present.side_effect = USBError("gone")
+        self.assertFalse(checkm8._in_recovery())
+
+    def test_the_guide_does_not_blame_a_failed_try(self):
+        """Only recovery mode entered while following the steps means that the buttons were wrong."""
+        for modes, blamed in (([Mode.RECOVERY, Mode.RECOVERY, Mode.NONE, Mode.DFU], False),
+                              ([Mode.RECOVERY, Mode.NONE, Mode.RECOVERY, Mode.DFU], True)):
+            with mock.patch.object(dfu, "detect", side_effect=[Device(m) for m in modes]), \
+                    mock.patch.object(dfu.time, "sleep"), mock.patch("builtins.print") as said:
+                dfu.guide()
+            self.assertEqual("That is recovery mode" in " ".join(str(c) for c in said.call_args_list), blamed)
 
     def test_always_stuck(self):
         text, runs, guides = self.pwn([1, 1, 1], [Mode.DFU] * 5)

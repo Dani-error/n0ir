@@ -174,6 +174,7 @@ for it.
 | "vendor/ has no ..." | You have a ZIP download. Use `git clone` as [above](#getting-n0ir). |
 | "of free space needed" | Free some space, or set `N0IR_HOME` to a folder on another disk. |
 | "That is recovery mode" | Start again from step 1 and let go of Power a little sooner. |
+| "the device went to recovery mode" | A checkm8 try failed; nothing on the device changed. Follow the buttons on the screen, and checkm8 starts again by itself. |
 | "checkm8 got stuck" | Nothing, n0ir tries again by itself. If the device has left DFU mode, it shows the buttons again. |
 | "which device?" | Connect the device, or name it: `n0ir --device <model> boot`. |
 | "STOP: ... is connected, not ..." | Another model than the chosen one is connected, and nothing was started. Connect the right one, or choose the other with `--device`. |

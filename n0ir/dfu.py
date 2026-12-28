@@ -23,7 +23,7 @@ def guide(timeout: float = 600, *, model: Profile | None = None) -> Device:
     console.info(f"  2. About 8 seconds after that, let go of {b}Power{r} only.")
     console.info(f"  3. Keep holding {b}Home{r} for 10 more seconds. The screen has to stay black.")
     console.info("Waiting for it (Ctrl-C stops)")
-    end, told = time.time() + timeout, False
+    end, told = time.time() + timeout, detect().mode is Mode.RECOVERY      # already there: not a mistake with the buttons
     while time.time() < end:
         dev = detect()
         if dev.mode in _DFU:

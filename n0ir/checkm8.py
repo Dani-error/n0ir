@@ -17,13 +17,21 @@ import os
 import subprocess
 import sys
 
-from . import console, dfu, toolchain
+from . import console, dfu, toolchain, usb
 from .device import Device, Mode, detect, wait_for
 from .devices import Profile
-from .errors import ExploitError
+from .errors import ExploitError, USBError
 
 LIMIT = 60      # seconds; a try that works takes 10 to 30
 REPLUG_TRIES = 6        # for a device that needs its cable replugged (`replug` in its profile)
+
+
+def _in_recovery() -> bool:
+    """Whether a device shows up in recovery mode. Opens none, so it can be asked while gaster works."""
+    try:
+        return any(pid == usb.PID_RECOVERY for pid, _bus, _address in usb.present())
+    except USBError:
+        return False
 
 
 def pwn(model: Profile | None = None, *, retries: int = 3) -> Device:
@@ -32,6 +40,11 @@ def pwn(model: Profile | None = None, *, retries: int = 3) -> Device:
     Idempotent: if the device is already pwned, returns at once. Retries the
     exploit a few times (the bootrom heap groom is probabilistic) before
     giving up with guidance. With `model`, it is never run on another one.
+
+    A failed try can restart the device into recovery mode. gaster does not
+    notice and waits for DFU, so it is stopped, the user is told, and checkm8
+    starts again once the device is back in DFU. That needs the user's hands
+    every time, so it does not count as one of the tries.
     """
     dev = dfu.require_dfu(model)
     if dev.mode is Mode.PWNED_DFU:
@@ -50,28 +63,36 @@ def pwn(model: Profile | None = None, *, retries: int = 3) -> Device:
                      f"{console.RESET}, unplug the cable and plug it back in quickly.")
     else:
         console.info("This takes up to half a minute. Leave the device plugged in, and don't press its buttons.")
-    for attempt in range(1, retries + 1):
-        last = ""
+    attempt, last = 1, ""
+    while attempt <= retries:
+        last, stuck = "", False
         if attempt > 1:
             console.info(f"Attempt {attempt} of {retries}…")
         try:
             # with replug, gaster's own output has to be on the screen while it runs
-            toolchain.run("gaster", ["pwn"], timeout=LIMIT, capture=not replug)
+            toolchain.run("gaster", ["pwn"], timeout=LIMIT, capture=not replug, stop=_in_recovery)
+        except toolchain.Stopped:
+            pass
         except subprocess.TimeoutExpired:
-            last = f"gaster was still not done after {LIMIT} seconds"
+            last, stuck = f"gaster was still not done after {LIMIT} seconds", True
             console.warn("checkm8 got stuck, which happens now and then.")
-            if not replug and attempt < retries and detect().mode not in (Mode.DFU, Mode.PWNED_DFU):
-                dfu.guide(model=model)
         except Exception as exc:  # gaster non-zero / missing
             last = str(exc)
-        dev = wait_for(Mode.DFU, timeout=5) if replug else detect()
+        dev = wait_for(Mode.DFU, timeout=5) if replug and not _in_recovery() else detect()
         if dev.mode is Mode.PWNED_DFU:
             console.ok("checkm8 succeeded — device is in pwned DFU.")
             return dev
+        if dev.mode is Mode.RECOVERY:
+            console.warn("checkm8 failed and the device went to recovery mode. That happens now and then, and changes nothing on it.")
+            console.info("Put it back in DFU mode; checkm8 then starts again by itself.")
+            dfu.guide(model=model)
+            console.step("Running checkm8 again")
+            continue
         last = last or "gaster reported success but the device is not in pwned DFU"
-        if replug and attempt < retries and dev.mode is not Mode.DFU:
+        if (replug or stuck) and attempt < retries and dev.mode is not Mode.DFU:
             console.warn("The device left DFU mode, which happens when a try fails.")
             dfu.guide(model=model)
+        attempt += 1
 
     if sys.platform.startswith("linux") and os.geteuid():
         last += ("\n    Over SSH, Linux may not let you use the device's USB. Log in at the PC itself, or run n0ir as root: "

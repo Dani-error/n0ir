@@ -20,6 +20,8 @@ import os
 import shutil
 import subprocess
 import sys
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from . import sources
@@ -110,17 +112,40 @@ def find(name: str, *, required: bool = True) -> str | None:
     return None
 
 
-def run(name: str, args: list[str], *, timeout: float | None = None,
-        check: bool = True, capture: bool = True) -> subprocess.CompletedProcess:
+class Stopped(Exception):
+    """run() ended the tool because its `stop` said so."""
+
+
+def _run_until(cmd: list[str], stop: Callable[[], bool], timeout: float | None, capture: bool) -> subprocess.CompletedProcess:
+    """Like subprocess.run, but asks `stop` twice a second whether to end the program early."""
+    pipe = subprocess.PIPE if capture else None
+    end = time.monotonic() + timeout if timeout else None
+    with subprocess.Popen(cmd, stdout=pipe, stderr=pipe, text=True) as proc:
+        try:
+            while True:
+                try:
+                    out, err = proc.communicate(timeout=0.5)
+                    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+                except subprocess.TimeoutExpired:
+                    if stop():
+                        raise Stopped from None
+                    if end and time.monotonic() >= end:
+                        raise subprocess.TimeoutExpired(cmd, timeout) from None
+        except BaseException:
+            proc.kill()
+            raise
+
+
+def run(name: str, args: list[str], *, timeout: float | None = None, check: bool = True, capture: bool = True,
+        stop: Callable[[], bool] | None = None) -> subprocess.CompletedProcess:
     """Invoke a located tool. Returns the CompletedProcess; raises on failure
-    when check=True (with the tool's own stderr tail in the message)."""
+    when check=True (with the tool's own stderr tail in the message).
+    With `stop`, the tool is ended and Stopped raised once that returns true."""
     exe = find(name)
-    proc = subprocess.run(
-        [exe, *args],
-        timeout=timeout,
-        capture_output=capture,
-        text=True,
-    )
+    if stop:
+        proc = _run_until([exe, *args], stop, timeout, capture)
+    else:
+        proc = subprocess.run([exe, *args], timeout=timeout, capture_output=capture, text=True)
     if check and proc.returncode != 0:
         tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-4:]
         detail = ("\n    " + "\n    ".join(tail)) if tail else ""
