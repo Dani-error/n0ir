@@ -129,14 +129,17 @@ typedef struct {
 typedef struct {
     uint32_t version; /* 1 */
     size_t derivedStorageSize;
-    OSStatus (*init)(CMBaseObjectRef);
-    void (*finalize)(CMBaseObjectRef);
-    OSStatus (*invalidate)(CMBaseObjectRef);
-    CFStringRef (*copyFormattingDescription)(CMBaseObjectRef, CFDictionaryRef);
+    unsigned char (*equal)(CMBaseObjectRef, CMBaseObjectRef);
+    OSStatus (*invalidate)(CMBaseObjectRef); /* only from FigDisposeVideoCaptureDevice, not before every release */
+    void (*finalize)(CMBaseObjectRef);       /* when the last reference is gone; the memory is freed right after */
+    CFStringRef (*copyDebugDescription)(CMBaseObjectRef);
     OSStatus (*copyProperty)(CMBaseObjectRef, CFStringRef, CFAllocatorRef, void *);
     OSStatus (*setProperty)(CMBaseObjectRef, CFStringRef, CFTypeRef);
     void *reserved; /* NULL */
 } CMBaseClass;
+/* As CoreMedia calls them (FigBaseObjectFinalize takes 0x10). In the wrong slot the ISP thread outlives its device. */
+_Static_assert(__builtin_offsetof(CMBaseClass, invalidate) == 0x0c && __builtin_offsetof(CMBaseClass, finalize) == 0x10,
+               "CMBaseClass layout");
 
 typedef struct {
     uint32_t version; /* 0 */

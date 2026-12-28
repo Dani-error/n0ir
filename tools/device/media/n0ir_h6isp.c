@@ -1212,7 +1212,6 @@ static OSStatus h6_stream_start(FigCaptureStreamRef streamRef) {
     if (!st || !st->dev) {
         return kFigBaseObjectError_InvalidParameter;
     }
-    H6Device *dev = st->dev;
 
     h6log("[h6isp] === StreamStart ch=%u fmtIdx=%d alt=%ux%u ===\n", st->channel, st->format_index, st->alt_w,
           st->alt_h);
@@ -1222,6 +1221,11 @@ static OSStatus h6_stream_start(FigCaptureStreamRef streamRef) {
         pthread_mutex_unlock(&st->lock);
         h6log("[h6isp] StreamStart ch=%u already running\n", st->channel);
         return 0;
+    }
+    H6Device *dev = st->dev;
+    if (!dev) {
+        pthread_mutex_unlock(&st->lock);
+        return kFigBaseObjectError_InvalidParameter;
     }
 
     int idx = st->format_index;
@@ -1895,8 +1899,10 @@ static OSStatus h6_stream_copy_property(CMBaseObjectRef obj, CFStringRef key, CF
 }
 
 static void stream_send_3a_cmd(H6Stream *st, uint16_t opcode, const char *name) {
+    pthread_mutex_lock(&st->lock);
     H6Device *dev = st->dev;
     if (!dev) {
+        pthread_mutex_unlock(&st->lock);
         return;
     }
     pthread_mutex_lock(&dev->isp_lock);
@@ -1910,6 +1916,7 @@ static void stream_send_3a_cmd(H6Stream *st, uint16_t opcode, const char *name) 
         isp_send_cmd(dev->conn, &cmd, sizeof(cmd), name);
     }
     pthread_mutex_unlock(&dev->isp_lock);
+    pthread_mutex_unlock(&st->lock);
 }
 
 static OSStatus h6_stream_set_property(CMBaseObjectRef obj, CFStringRef key, CFTypeRef value) {
@@ -2001,6 +2008,10 @@ static OSStatus h6_stream_set_property(CMBaseObjectRef obj, CFStringRef key, CFT
         }
         int err = 0;
         pthread_mutex_lock(&st->lock);
+        if (!st->dev) {
+            pthread_mutex_unlock(&st->lock);
+            return kFigBaseObjectError_InvalidParameter;
+        }
         st->torch_level = level > 0 ? level : 0;
         if (!st->flash_wait) {
             /* Flashlight apps never start the stream: power the ISP and the sensor for the LED alone, and off again
@@ -2190,10 +2201,10 @@ static void h6_stream_finalize(CMBaseObjectRef obj) {
 static const CMBaseClass kH6StreamBaseClass = {
     1,                       /* version */
     sizeof(H6Stream),        /* derivedStorageSize */
-    NULL,                    /* init */
+    NULL,                    /* equal */
+    h6_stream_invalidate,    /* invalidate */
     h6_stream_finalize,      /* finalize */
-    NULL,                    /* equal (was mistakenly invalidate!) */
-    NULL,                    /* copyFormattingDescription */
+    NULL,                    /* copyDebugDescription */
     h6_stream_copy_property, /* copyProperty */
     h6_stream_set_property,  /* setProperty */
     NULL                     /* reserved */
@@ -2408,6 +2419,15 @@ static void h6_device_finalize(CMBaseObjectRef obj) {
         }
     }
     h6_device_shutdown_isp(dev);
+    /* A stream can outlive its device: whoever still holds one must not reach the freed memory. */
+    for (int i = 0; i < H6_NUM_STREAMS; i++) {
+        H6Stream *st = dev->streams[i] ? (H6Stream *)p_CMBaseObjectGetDerivedStorage(dev->streams[i]) : NULL;
+        if (st) {
+            pthread_mutex_lock(&st->lock);
+            st->dev = NULL;
+            pthread_mutex_unlock(&st->lock);
+        }
+    }
     if (dev->stream_array) {
         p_CFRelease(dev->stream_array);
         dev->stream_array = NULL;
@@ -2424,10 +2444,10 @@ static void h6_device_finalize(CMBaseObjectRef obj) {
 static const CMBaseClass kH6DeviceBaseClass = {
     1,                       /* version */
     sizeof(H6Device),        /* derivedStorageSize */
-    NULL,                    /* init */
+    NULL,                    /* equal */
+    h6_device_invalidate,    /* invalidate */
     h6_device_finalize,      /* finalize */
-    NULL,                    /* equal (was mistakenly invalidate!) */
-    NULL,                    /* copyFormattingDescription */
+    NULL,                    /* copyDebugDescription */
     h6_device_copy_property, /* copyProperty */
     h6_device_set_property,  /* setProperty */
     NULL                     /* reserved */

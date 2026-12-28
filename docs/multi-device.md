@@ -274,6 +274,13 @@ iPod7,1 is not in the list either and counts as iPod5,1 (9). Confirmed there, to
 **Both models, 2026-12-28.** iPod7,1 now has `n0ir_btaudio` and `n0ir_btcal` as well: iOS 10's start script for its chip also runs `bcm -Q`,
 and the chip accepts both parts of the calibration.
 
+**Camera service crash, 2026-12-28.** mediaserverd crashed in the camera plug-in's own thread (`isp_runloop_thread_fn`). CoreMedia frees
+an object through slot 0x10 of its class table (`FigBaseObjectFinalize`); slot 0x0c, invalidate, is called only for the camera that
+`FigDisposeVideoCaptureDevice` has registered. The plug-in had its cleanup in 0x0c and nothing in 0x10, so a camera that was only released
+left its thread running on freed memory. A test program that releases a camera and reuses the memory crashed at once with the old plug-in
+and passed six rounds with the new one on iPhone6,1. The plug-in is the same for every model. Both cameras, video and the torch work with
+it there, checked by the owner.
+
 **Music from Finder, 2026-12-28.** Before Finder adds a song, it shakes hands with `fairplayd`, Apple's copy protection. iOS 6 starts that
 service on iPhone5,1 only (`LimitLoadToHardware`), so the Mac logged "Failed to initialize grappa, err=-42551" and atc answered
 `SyncFailed`, error 4. n0ir now takes the limit out of the job on every model. The first song arrived, the next two did not: with
