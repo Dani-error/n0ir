@@ -53,6 +53,8 @@ if [ "$(uname)" = Darwin ] && [ -z "${N0IR_PORTABLE:-}" ]; then
     build_tweakfix cc
 else
     CXX=(clang++ -pthread)
+    # Linked like every other program: the static libusb and OpenSSL of Linux need more libraries than the Makefile names.
+    change 's/ -static$//' gaster/Makefile
     quiet make -C gaster libusb CC=clang
     # OpenSSL 4 no longer has this call. Every version since 1.1 cleans up by itself.
     change '/ERR_remove_state(0);/d' img4lib/libvfs/vfs_img4.c
