@@ -118,6 +118,7 @@ The [device pages](docs/devices/README.md) say what differs. On every device:
   latest iOS.
 - **Signing in with an Apple ID** fails, also in FaceTime and iMessage, because iOS 6 is too old for it. It takes the jailbreak and a
   tweak that brings it back; n0ir does not include one.
+- **Push notifications** do not arrive. They need a certificate from an activation by Apple.
 - **Location** takes a tweak that adds newer encryption, such as TLS Fix.
 - **Other Apple services that no longer answer iOS 6** stay that way. n0ir does not imitate them.
 

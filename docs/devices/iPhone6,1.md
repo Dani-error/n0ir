@@ -25,18 +25,26 @@ iPhone 5s, 2013
 
 ## What does not
 
-- Calls, SMS, mobile data and GPS. The modem needs firmware that Apple signs for each single phone.
-- Touch ID. It needs firmware signed for that one phone, too.
-- The rear camera, and with it rear photos and the flash: on the tested unit it gives no picture most of the time. The cause is not known.
+- Calls, SMS, mobile data, GPS and Personal Hotspot. The modem needs firmware that Apple signs for each single phone. Its driver is left
+  out, because it kept the phone from staying asleep.
+- Touch ID. It needs firmware signed for that one phone, too, and its driver is left out for deep sleep as well.
+- The rear camera, and with it rear photos, rear video, panoramas and the flash: on the tested unit it gives no picture most of the time.
+  The cause is not known.
+- HDR photos, video stabilisation, and video above 720p.
+- USB accessories that use the phone as their host, such as a camera adapter. Their controller is the modem's.
+- Falling asleep takes at least 30 seconds longer than it should.
+- Units with other parts: a TDK or USI radio module has no Bluetooth yet, and an IMX149 or OV9760 camera is not known to n0ir.
 - What does not work [on any device](../../README.md#what-to-expect).
 
 ## Not confirmed yet
 
-- How long the battery lasts with the screen off
-- What happens when the battery reaches 0%
-- The earpiece, the AirPods microphone
+- Sound: the earpiece, the AirPods microphone, headphones with a cable and their microphone and buttons, AirPlay
+- The passcode lock and Setup
+- Bluetooth with anything other than AirPods
+- Syncing with Finder or iTunes
+- Location without a tweak
+- How long the battery lasts with the screen off, and what happens when it reaches 0%
 - Removing the jailbreak
-- Units with other parts: a TDK or USI radio module has no Bluetooth yet, and an IMX149 or OV9760 camera is not known to n0ir
 
 ## Starting it
 
