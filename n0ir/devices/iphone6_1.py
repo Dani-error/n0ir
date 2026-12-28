@@ -74,6 +74,7 @@ IPHONE6_1 = Profile(
         parts.Camera("N51", "System/Library/PrivateFrameworks/H6ISPServices.framework/adc-athena.bin.gz", CAMERA_SETFILES),
         # The driver names no file, so the loader sends the default one.
         parts.Motion("usr/standalone/firmware/oscar/CoreMotionOscarFirmware.image"),
+        parts.Video(),
         parts.Gpu(),
         parts.CpuSpeed(),
     ))

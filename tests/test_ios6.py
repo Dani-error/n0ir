@@ -97,6 +97,13 @@ class TestRecipeFile(unittest.TestCase):
             (e,) = [e for e in edits[rel][1] if e.off == off]
             self.assertEqual((e.new, e.state(old)), (b"51", "todo"))        # N78 or N42 -> N51
 
+    def test_only_our_video_encoder_registers_on_iphone6_1(self):
+        def edit_at(device):
+            return [e for e in ios6.load_edits(device)[ios6.CACHE][1] if e.off == 0x8158B64]     # H264H4EncoderRegister
+        (e,) = edit_at(IPHONE6_1)
+        self.assertEqual((e.new, e.state(bytes.fromhex("80b5"))), (bytes.fromhex("7047"), "todo"))      # push {r7, lr} -> bx lr
+        self.assertEqual(edit_at(IPOD7_1), [], "the A8 kernel has no AppleVXE380Driver")
+
     def test_edits_are_in_range_sorted_and_disjoint(self):
         for rel, (size, edits) in [*ios6.load_edits(IPOD7_1).items(), *ios6.load_edits(IPHONE6_1).items()]:
             end = 0

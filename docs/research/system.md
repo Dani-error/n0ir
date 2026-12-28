@@ -65,6 +65,15 @@ iOS 6's H.264 plug-ins need iPhone5,1's video hardware. Both are replaced behind
 | x264 (ultrafast, baseline, two threads) | 9 ms a frame while the camera runs |
 | FFmpeg's decoder | 1.7 ms a frame |
 
+Neither uses the chip's video hardware. Recordings are 720p to leave the processor time for the camera.
+
+On iPhone6,1 iOS 6 brings a second H.264 encoder, `H264H4.videoencoder` in the shared cache. It registers when the kernel has an
+`AppleVXE380Driver`; the A7's has, the A8's has not. iOS 10's driver lets it open, but its requests have other sizes than the driver takes
+(0x490 bytes for a call that takes 4). iOS 6 rates both encoders the same and asks only one, so an edit keeps Apple's from registering.
+This comes from reading the code of both; no recording was tried without the edit.
+
+[Sundance](https://github.com/RosemGuy/Sundance) runs iOS 10's own encoder plug-in on that driver: 720p works, 1080p hangs iPhone6,1, cause open.
+
 VideoToolbox rejects every property that is missing from `CopySupportedPropertyDictionary` (-12900), the bitrate included.
 
 ## CPU speed

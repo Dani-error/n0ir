@@ -282,7 +282,11 @@ The front camera works: live picture, photos and their direction, checked by the
 of iPod7,1. To check, once the rear camera gives pictures: its photos and the flash.
 A Camera app left open while its settings are replaced keeps asking for HDR, and mediaserverd crashes in a loop: close it first.
 
-Next, each with its own test: video, battery temperature and torch, location, proximity sensor.
+**Video, 2026-12-27.** Software, the same two plug-ins as on iPod7,1, and recordings are 720p. The A7's encoder driver has the name that iOS 6's
+own `H264H4.videoencoder` looks for, so an edit keeps that one from registering ([more](research/system.md#video)). Recording with the front camera and playback
+work, checked by the owner on 2026-12-28.
+
+Next, each with its own test: battery temperature and torch, location, proximity sensor.
 
 ### 7. Jailbreak
 
