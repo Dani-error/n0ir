@@ -41,6 +41,7 @@ CACHE = "System/Library/Caches/com.apple.dyld/dyld_shared_cache_armv7s"
 BACKBOARDD_PLIST = "System/Library/LaunchDaemons/com.apple.backboardd.plist"
 UI_LAUNCHER = "usr/libexec/n0ir_ui"
 FTP_PROXY_JOB = "System/Library/LaunchDaemons/com.apple.ftp-proxy-embedded.plist"
+FAIRPLAY_JOB = "System/Library/LaunchDaemons/com.apple.fairplayd.N41.plist"
 SPRINGBOARD_PLIST = "System/Library/LaunchDaemons/com.apple.SpringBoard.plist"
 FSTAB = "private/etc/fstab"
 
@@ -214,6 +215,7 @@ def build_tree(device: Profile, rootfs: str, out: str, *, helpers: str, programs
     pl = plistlib.loads(b.stock(BACKBOARDD_PLIST))
     pl["ProgramArguments"] = ["/" + UI_LAUNCHER]        # picks GPU or software drawing
     done += [b.plist(BACKBOARDD_PLIST, pl), b.program(UI_LAUNCHER), b.write(FTP_PROXY_JOB, ftp_proxy_job(b.stock(FTP_PROXY_JOB))),
+             b.write(FAIRPLAY_JOB, fairplay_job(b.stock(FAIRPLAY_JOB))),
              b.write(SPRINGBOARD_PLIST, springboard_job(b.stock(SPRINGBOARD_PLIST))), b.write(FSTAB, FSTAB_DATA)]
     done += _add_passcode(out, helpers)
     if keychain:
@@ -262,6 +264,16 @@ def ftp_proxy_job(stock: bytes) -> bytes:
     """
     pl = plistlib.loads(stock)
     pl["Sockets"]["Listeners"]["SockNodeName"] = "127.0.0.1"
+    return plistlib.dumps(pl, fmt=plistlib.FMT_BINARY)
+
+
+def fairplay_job(stock: bytes) -> bytes:
+    """fairplayd's job without its limit to iPhone5,1.
+
+    Finder and iTunes shake hands with this service before they add music. Without it every sync stops with "SyncFailed".
+    """
+    pl = plistlib.loads(stock)
+    pl.pop("LimitLoadToHardware", None)
     return plistlib.dumps(pl, fmt=plistlib.FMT_BINARY)
 
 

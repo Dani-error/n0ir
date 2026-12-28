@@ -232,6 +232,7 @@ class TestBuildTree(Tmp):
         self.file(root + system.USB_PLIST, plistlib.dumps({"configurations": {"standardMuxOnly": {"x": 1}}}))
         self.file(root + ios6.FTP_PROXY_JOB, plistlib.dumps({"Sockets": {"Listeners": {"SockNodeName": "localhost"}}}))
         self.file(root + bluetooth.BTSERVER_JOB, plistlib.dumps({"UserName": "mobile"}))
+        self.file(root + ios6.FAIRPLAY_JOB, plistlib.dumps({"Label": "fp", "LimitLoadToHardware": {"machine": ["iPhone5,1"]}}))
         for rel in ios6.realign_list():
             self.file(root + rel, macho32(0x3000))
         for name in ("n0ir_ui", "n0ir_gltest", "n0ir_passcoded", "n0ir_passcode.dylib", "n0ir_thermal", "n0ir_btaudio.dylib"):
@@ -264,6 +265,7 @@ class TestBuildTree(Tmp):
         self.assertTrue(os.access(os.path.join(self.dir, "out", ios6.UI_LAUNCHER), os.X_OK))
         job = plistlib.loads(self.read("out/" + ios6.SPRINGBOARD_PLIST))
         self.assertEqual(job, {"Label": "sb", "ThrottleInterval": 1}, "no 5 s of black screen while iOS starts")
+        self.assertEqual(plistlib.loads(self.read("out/" + ios6.FAIRPLAY_JOB)), {"Label": "fp"}, "for music from Finder")
         usb = plistlib.loads(self.read("out/" + system.USB_PLIST))["configurations"]
         self.assertEqual(usb, {"standardMuxOnly": {"x": 1}, "stdMuxPTPEthValIDA": {"x": 1}})
 
