@@ -280,6 +280,8 @@ without sensor power, both sensors powered at once. The driver's log (flags 0xa4
 After one more restart the rear camera gave 0 frames in 16 starts from the first one on, with Camera never opened; the front gave 16.
 The front camera works: live picture, photos and their direction, checked by the owner on 2026-12-28. It needs no turning, unlike the one
 of iPod7,1. To check, once the rear camera gives pictures: its photos and the flash.
+Open: on 2026-12-28 mediaserverd crashed once in the plug-in's thread `isp_runloop_thread_fn`, on a device object whose memory was in use
+for something else. The device's end waits for that thread, so how it outlived the device is not known.
 A Camera app left open while its settings are replaced keeps asking for HDR, and mediaserverd crashes in a loop: close it first.
 
 **Video, 2026-12-27.** Software, the same two plug-ins as on iPod7,1, and recordings are 720p. The A7's encoder driver has the name that iOS 6's
@@ -299,7 +301,9 @@ comes from Wi-Fi networks: GPS is behind the modem.
 ### 7. Jailbreak
 
 Installed over SSH on 2026-12-28: Cydia opens, a tweak works, no service crashed. Tweaks load after a restart too. Activator failed
-once after one: `docs/research/jailbreak.md`, "Crashes that did not end SpringBoard". To check: removing it.
+once after one: `docs/research/jailbreak.md`, "Crashes that did not end SpringBoard". Removed with
+`n0ir jailbreak --remove` the same day, with 10 more packages from Cydia on it: none of the 1094 added files is left, and all 25 replaced
+ones are the originals again.
 `n0ir_tweakfix` is now built per model, with `PROGRAM_PAGE_SIZE` from `model.h`.
 
 | | iPod7,1 | iPhone6,1 |

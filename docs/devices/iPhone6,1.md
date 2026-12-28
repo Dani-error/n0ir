@@ -15,13 +15,13 @@ iPhone 5s, 2013
 ## What works
 
 - Interface drawn by the GPU, touch, rotation, buttons, ringer switch, vibration
-- Wi-Fi, Bluetooth with AirPods, speaker, microphone
+- Wi-Fi, Bluetooth with AirPods, speaker, earpiece, microphone
 - Front camera, video recording (720p) and playback, torch
 - Compass, proximity sensor, automatic brightness
 - Location over Wi-Fi, tested with the tweaks MapsX and tlsfix
 - Battery level, read from the battery's own gauge, and charging
 - Deep sleep, waking with the Home button
-- Cydia and tweaks
+- Cydia and tweaks, and removing them again
 
 ## What does not
 
@@ -38,13 +38,12 @@ iPhone 5s, 2013
 
 ## Not confirmed yet
 
-- Sound: the earpiece, the AirPods microphone, headphones with a cable and their microphone and buttons, AirPlay
+- Sound: the AirPods microphone, headphones with a cable and their microphone and buttons, AirPlay
 - The passcode lock and Setup
 - Bluetooth with anything other than AirPods
 - Syncing with Finder or iTunes
 - Location without a tweak
 - How long the battery lasts with the screen off, and what happens when it reaches 0%
-- Removing the jailbreak
 
 ## Starting it
 
