@@ -786,6 +786,17 @@ class TestMisc(unittest.TestCase):
             self.assertNotIn("UserName", job)
             self.assertEqual(job["ProgramArguments"][0], "/usr/libexec/n0ir_clpc")
 
+    def test_battery_gauge_runs_as_root_all_the_time(self):
+        with tempfile.TemporaryDirectory() as programs, tempfile.TemporaryDirectory() as out:
+            with open(os.path.join(programs, "n0ir_gauge"), "wb") as f:
+                f.write(b"tool")
+            self.assertEqual(len(power.BatteryGauge().add(Build("", out, programs=programs))), 2)
+            with open(os.path.join(out, power.GAUGE_JOB), "rb") as f:
+                job = plistlib.load(f)
+            self.assertEqual(job["ProgramArguments"], ["/usr/libexec/n0ir_gauge", "-s"])
+            self.assertTrue(job["RunAtLoad"] and job["KeepAlive"])
+            self.assertNotIn("UserName", job)
+
     def _words(self, code):
         return KernelCache(build_macho([
             ("__TEXT_EXEC", 0xFFFFFFF007000000, bytes(0x4000)),

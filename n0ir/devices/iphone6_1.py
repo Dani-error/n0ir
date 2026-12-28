@@ -76,6 +76,7 @@ IPHONE6_1 = Profile(
         parts.Motion("usr/standalone/firmware/oscar/CoreMotionOscarFirmware.image"),
         parts.Video(),
         parts.Thermal(),
+        parts.BatteryGauge(),
         parts.Gpu(),
         parts.CpuSpeed(),
     ))

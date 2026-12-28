@@ -10,9 +10,9 @@ from .bluetooth import Bluetooth, BluetoothAudio
 from .camera import Camera, Video
 from .gpu import Gpu
 from .motion import Motion
-from .power import CpuSpeed, Thermal
+from .power import BatteryGauge, CpuSpeed, Thermal
 from .system import Capabilities, Touch, Usb
 from .wifi import Wifi
 
-__all__ = ["Bluetooth", "BluetoothAudio", "Build", "Camera", "Capabilities", "CpuSpeed", "Gpu", "Motion", "Part", "Thermal", "Touch",
-           "Usb", "Video", "Wifi"]
+__all__ = ["BatteryGauge", "Bluetooth", "BluetoothAudio", "Build", "Camera", "Capabilities", "CpuSpeed", "Gpu", "Motion", "Part",
+           "Thermal", "Touch", "Usb", "Video", "Wifi"]

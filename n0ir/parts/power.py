@@ -11,6 +11,8 @@ from .base import Build, Part
 
 CPU_SPEED_TOOL = "usr/libexec/n0ir_clpc"
 CPU_SPEED_JOB = "System/Library/LaunchDaemons/com.n0ir.clpc.plist"
+GAUGE_TOOL = "usr/libexec/n0ir_gauge"
+GAUGE_JOB = "System/Library/LaunchDaemons/com.n0ir.gauge.plist"
 THERMAL_TOOL = "usr/libexec/n0ir_thermal"
 THERMAL_JOB = "System/Library/LaunchDaemons/com.n0ir.thermal.plist"
 
@@ -36,3 +38,12 @@ class Thermal(Part):
     def add(self, b: Build) -> list[str]:
         return [b.program(THERMAL_TOOL), b.plist(THERMAL_JOB, {
             "Label": "com.n0ir.thermal", "ProgramArguments": ["/" + THERMAL_TOOL], "RunAtLoad": True, "KeepAlive": True})]
+
+
+@dataclass(frozen=True)
+class BatteryGauge(Part):
+    """Pass the battery's real level to the charger driver, which only guesses one at boot (see tools/device/system/n0ir_gauge.c)."""
+
+    def add(self, b: Build) -> list[str]:
+        return [b.program(GAUGE_TOOL), b.plist(GAUGE_JOB, {
+            "Label": "com.n0ir.gauge", "ProgramArguments": ["/" + GAUGE_TOOL, "-s"], "RunAtLoad": True, "KeepAlive": True})]

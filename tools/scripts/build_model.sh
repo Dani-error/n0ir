@@ -34,6 +34,12 @@ build_bluetooth_audio() {
     link_library n0ir_btaudio
 }
 
+# For models with a gauge chip in the battery.
+build_battery_gauge() {
+    compile_bare system n0ir_gauge
+    link_program n0ir_gauge n0ir_gauge
+}
+
 build_thermal() {
     program system n0ir_thermal
 }
