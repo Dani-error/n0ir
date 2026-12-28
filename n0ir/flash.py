@@ -70,9 +70,10 @@ def items(stock: str, adapted: str, without: tuple[str, ...] = ()) -> tuple[list
     if missing := [rel for rel in without if not os.path.lexists(os.path.join(stock, rel))]:
         raise N0irError(f"stock iOS 6 has no {', '.join(missing)}")
     files, changed = _listing(stock), _listing(adapted)
+    left_out = (*ios6.REMOVED, *without)
     system, data = [], []
     for rel in sorted(files.keys() | changed.keys()):
-        if rel in ios6.REMOVED or any(rel == w or rel.startswith(w + "/") for w in without):
+        if any(rel == w or rel.startswith(w + "/") for w in left_out):
             continue
         # A replaced file keeps the stock permissions, except that our own programs can need more.
         source = changed.get(rel, files.get(rel))

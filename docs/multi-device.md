@@ -276,7 +276,14 @@ and the chip accepts both parts of the calibration.
 
 **Music from Finder, 2026-12-28.** Before Finder adds a song, it shakes hands with `fairplayd`, Apple's copy protection. iOS 6 starts that
 service on iPhone5,1 only (`LimitLoadToHardware`), so the Mac logged "Failed to initialize grappa, err=-42551" and atc answered
-`SyncFailed`, error 4. n0ir now takes the limit out of the job on every model. Confirmed on iPhone6,1; not tried on iPod7,1 yet.
+`SyncFailed`, error 4. n0ir now takes the limit out of the job on every model. The first song arrived, the next two did not: with
+`fairplayd` running from the start, the sync module `AirFair` also starts and asks the Mac for the rights to protected purchases. The Mac
+refuses ("failed to create AirFair response (-42001)") and cancels the whole sync, although Finder lists the songs. During the first sync
+`fairplayd` had been started by hand after the sync service, and no such request was made. n0ir now leaves the folder `AirFair.syncBundle`
+out (`REMOVED` in `ios6.py`). Removing only the program inside it is not enough: `atc` stops with "Client plugins could not be loaded,
+fatal error" if one module does not load. Why the Mac refuses is open; the device ID in the request's source is the right one. Confirmed
+on iPhone6,1: songs were removed and added over two syncs, and the Mac only noted "failed to read AirFair request file". iPod7,1 not tried
+yet.
 
 **Music crashed when Cover Flow closed, 2026-12-28.** For a song without a cover, iOS 6 turns a file into a picture buffer with
 `IOSurfaceWrapClientImage`. That is request 8 in iOS 6 and 6 in iOS 10, and `IOSurfaceWrapClientMemory` is 9 and 7. These two were missing
@@ -286,7 +293,7 @@ Apple's own code loads all four placeholders on iPhone6,1. After a restart Music
 **Covers showed as coloured noise, 2026-12-28.** iOS 6 keeps the two largest cover sizes in the pixel order of iPhone5,1's GPU (Morton
 order: the bits of x and y take turns) and hands them over unchanged. Other GPUs read them row by row. `cover_stub.s` replaces that part
 of MediaPlayer's `imageFromAlbumArtData:artworkInfo:`: it puts the pixels in rows and goes on as for ordinary pictures. In a test program
-on iPhone6,1 all pixels of Apple's placeholder came out right. Not seen in Music yet.
+on iPhone6,1 all pixels of Apple's placeholder came out right. Confirmed in Music on iPhone6,1.
 
 **Cameras, 2026-12-27.** The driver reports IMX164 (rear, module 0x18) and OV9762 (front, module 0x20) on the test unit. Modes and calibration
 are in `tools/models/iPhone6,1/camera.h`. Units with IMX149 or OV9760 need theirs added.

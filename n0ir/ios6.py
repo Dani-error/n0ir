@@ -72,6 +72,9 @@ REMOVED = (
     # iOS downloads the newest iOS for this device by itself (12.5.8) and offers to install it over iOS 6.
     "System/Library/LaunchDaemons/com.apple.softwareupdateservicesd.plist",
     "System/Library/LaunchDaemons/com.apple.mobile.softwareupdated.plist",
+    # Asks the Mac for the rights to protected purchases. The Mac refuses (-42001) and cancels the whole sync, music too.
+    # The whole folder: with one module that cannot be loaded, the sync service stops.
+    "System/Library/SyncBundles/AirFair.syncBundle",
 )
 # Optional SSH. libz, libiconv, libgcc_s and libncurses.5.4 are in iOS 6's shared cache; these libraries are not.
 SSH_FILES = (

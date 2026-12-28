@@ -82,6 +82,7 @@ class Trees(unittest.TestCase):
                 ("stock/private/var/mobile/m", b"m", 0o600), ("stock/private/var/Keychains/k", b"k", 0o600),
                 ("stock/dev/null", b"", 0o666), ("stock/.file", b"", 0), ("stock/.fseventsd/z", b"", 0o600),
                 ("stock/" + ios6.REMOVED[0], b"no", 0o755),
+                ("stock/" + ios6.REMOVED[-1] + "/AirFair", b"no", 0o755),      # a whole folder
                 ("new/usr/lib/x", b"patched", 0o755), ("new/usr/libexec/ours", b"p", 0o755),
                 ("new/private/var/root/.ssh/authorized_keys", b"key", 0o600)):
             path = os.path.join(self.dir, rel)
@@ -100,7 +101,8 @@ class TestFlash(Trees):
         data = {i.name: i for i in self.data}
         self.assertEqual(set(system), {
             ".file", "Applications", "Applications/A.app", "Applications/A.app/A", "dev", "private", "private/var", "usr",
-            "usr/lib", "usr/lib/x", "usr/libexec", "usr/libexec/ours", "usr/libexec/twin", "var"})
+            "usr/lib", "usr/lib/x", "usr/libexec", "usr/libexec/ours", "usr/libexec/twin", "var",
+            "System", "System/Library", "System/Library/SyncBundles"})
         self.assertEqual(set(data), {"mobile", "mobile/m", "Keychains", "Keychains/k", "root", "root/.ssh",
                                      "root/.ssh/authorized_keys"})
         self.assertEqual(system["Applications/A.app/A"].owner, (0, 80))
