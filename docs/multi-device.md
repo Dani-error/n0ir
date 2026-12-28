@@ -293,7 +293,8 @@ The torch works, checked by the owner on 2026-12-28.
 cover, and the recording has four near/far pairs. Uncovered, it stayed quiet for 65 s.
 The first try showed "near" for 0.1 s, cause not known. A real call is not possible yet.
 
-Next, with its own test: location.
+**Location, 2026-12-28.** Works, checked by the owner, with the tweaks MapsX and tlsfix installed; not tried without them. The position
+comes from Wi-Fi networks: GPS is behind the modem.
 
 ### 7. Jailbreak
 
