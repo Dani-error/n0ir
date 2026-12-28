@@ -15,7 +15,7 @@ iPhone 5s, 2013
 ## What works
 
 - Interface drawn by the GPU, touch, rotation, buttons, ringer switch, vibration
-- Wi-Fi, Bluetooth with AirPods and their microphone, speaker, earpiece, microphone
+- Wi-Fi, Bluetooth with AirPods and their microphone, speaker, earpiece, microphone, headphones with a cable
 - Front camera, video recording (720p) and playback, torch
 - Compass, proximity sensor, automatic brightness
 - Location over Wi-Fi, tested with the tweaks MapsX and tlsfix
@@ -40,7 +40,7 @@ iPhone 5s, 2013
 
 ## Not confirmed yet
 
-- Sound: headphones with a cable and their microphone and buttons, AirPlay
+- The microphone and buttons of headphones with a cable, AirPlay
 - Setup
 - Bluetooth with anything other than AirPods
 - Syncing with Finder or iTunes
