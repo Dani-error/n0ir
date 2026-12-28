@@ -315,8 +315,10 @@ Also without effect in that phase: shaking the phone, Apple's frame-rate limits 
 without sensor power, both sensors powered at once. The driver's log (flags 0xa40) shows the same clock and power steps for both sensors.
 After one more restart the rear camera gave 0 frames in 16 starts from the first one on, with Camera never opened; the front gave 16. On
 2026-12-28, with the modem hidden, it is still the same: 0 frames in 10 starts, and 14 in each of the 20 starts of the front camera. The
-rear camera of Sundance works on iPhone6,1 with the same firmware and calibration files, so either this unit or the way n0ir starts it
-differs.
+rear camera of Sundance works on iPhone6,1 with the same firmware and calibration files, so our plug-in was compared with Apple's: iOS
+10's own 64-bit `H6ISP.mediacapture`, run on the phone in the chroot of the shader compiler, gives the same. Rear: 0 frames in 12 starts
+over 4 formats, all error counters 0, "Frame done timeout" from the ISP. Front: 61 to 90 frames in 3 s in between. So the plug-in is not
+the cause. With the same kernel the camera gave pictures at times, so the unit's camera is the likely one; not proven.
 The front camera works: live picture, photos and their direction, checked by the owner on 2026-12-28. It needs no turning, unlike the one
 of iPod7,1. To check, once the rear camera gives pictures: its photos and the flash.
 
