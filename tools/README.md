@@ -72,6 +72,7 @@ To add a model:
 | `n0ir_btaudio` | AAC sound on Bluetooth headphones after a gap, and the hands-free connection of AirPods (loaded into BTServer) |
 | `n0ir_passcode`, `n0ir_passcoded` | the passcode lock |
 | `passcode_stub.s` | calls `n0ir_passcode` from the shared cache; `python/passcode_stub.py` prints the edits |
+| `cover_stub.s` | puts album covers in rows, for GPUs other than iPhone5,1's; `python/cover_stub.py` prints the edit |
 
 ## device/debug
 

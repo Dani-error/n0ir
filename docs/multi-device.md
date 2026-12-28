@@ -281,7 +281,12 @@ service on iPhone5,1 only (`LimitLoadToHardware`), so the Mac logged "Failed to 
 **Music crashed when Cover Flow closed, 2026-12-28.** For a song without a cover, iOS 6 turns a file into a picture buffer with
 `IOSurfaceWrapClientImage`. That is request 8 in iOS 6 and 6 in iOS 10, and `IOSurfaceWrapClientMemory` is 9 and 7. These two were missing
 among the renumbered requests, so the placeholder cover was empty and UIKit crashed on it (`CFGetTypeID` of nothing). With both edits
-Apple's own code loads all four placeholders on iPhone6,1. The edits are for every model and take effect with the next start.
+Apple's own code loads all four placeholders on iPhone6,1. After a restart Music no longer crashes on iPhone6,1.
+
+**Covers showed as coloured noise, 2026-12-28.** iOS 6 keeps the two largest cover sizes in the pixel order of iPhone5,1's GPU (Morton
+order: the bits of x and y take turns) and hands them over unchanged. Other GPUs read them row by row. `cover_stub.s` replaces that part
+of MediaPlayer's `imageFromAlbumArtData:artworkInfo:`: it puts the pixels in rows and goes on as for ordinary pictures. In a test program
+on iPhone6,1 all pixels of Apple's placeholder came out right. Not seen in Music yet.
 
 **Cameras, 2026-12-27.** The driver reports IMX164 (rear, module 0x18) and OV9762 (front, module 0x20) on the test unit. Modes and calibration
 are in `tools/models/iPhone6,1/camera.h`. Units with IMX149 or OV9760 need theirs added.
