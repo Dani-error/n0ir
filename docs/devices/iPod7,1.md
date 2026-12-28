@@ -17,11 +17,11 @@ iPod touch (6th generation), 2015
 - Both cameras, flash, torch, video recording (720p, 30 fps) and playback
 - Passcode lock, Setup
 - Location over Wi-Fi, with a tweak that adds newer encryption, such as TLS Fix
+- Finder: adding music
 - Cydia and tweaks
 
 ## What does not
 
-- Adding music with Finder. The sync stops before the first song.
 - HDR photos, video stabilisation, and video above 720p.
 - What does not work [on any device](../../README.md#what-to-expect).
 

@@ -282,8 +282,8 @@ refuses ("failed to create AirFair response (-42001)") and cancels the whole syn
 `fairplayd` had been started by hand after the sync service, and no such request was made. n0ir now leaves the folder `AirFair.syncBundle`
 out (`REMOVED` in `ios6.py`). Removing only the program inside it is not enough: `atc` stops with "Client plugins could not be loaded,
 fatal error" if one module does not load. Why the Mac refuses is open; the device ID in the request's source is the right one. Confirmed
-on iPhone6,1: songs were removed and added over two syncs, and the Mac only noted "failed to read AirFair request file". iPod7,1 not tried
-yet.
+on iPhone6,1: songs were removed and added over two syncs, and the Mac only noted "failed to read AirFair request file". iPod7,1 works the
+same way.
 
 **Music crashed when Cover Flow closed, 2026-12-28.** For a song without a cover, iOS 6 turns a file into a picture buffer with
 `IOSurfaceWrapClientImage`. That is request 8 in iOS 6 and 6 in iOS 10, and `IOSurfaceWrapClientMemory` is 9 and 7. These two were missing
