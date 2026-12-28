@@ -185,6 +185,12 @@
     { "off": "0x1aeae", "new": "0122", "old": [ "2fbfb79e658f517e" ], "note": "count as activated, as Apple no longer activates iOS 6" }
    ]
   },
+  "usr/sbin/BTServer": {
+   "size": 1520384,
+   "edits": [
+    { "off": "0x157db0", "new": "05", "old": [ "1f18d650d205d71d" ], "note": "a model it does not know counts as iPhone5,1, not as one without hands-free and call sound", "only": "iPhone6,1" }
+   ]
+  },
   "Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin/VirtualAudio": {
    "size": 2382752,
    "edits": [

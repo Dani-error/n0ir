@@ -264,7 +264,12 @@ bit 5 is the compass, bit 6 the gyroscope, bit 3 the GPS. The three edits set bi
 
 **Bluetooth audio, 2026-12-28.** `n0ir_btaudio` in BTServer: AAC packet times count samples, not bytes, and `AT+IPHONEACCEV` needs no
 return character. Causes found by Dane Bentley (ios6-airpods-fix) and [Skeuse](https://github.com/KiwiOnGit/Skeuse). Confirmed with
-AirPods: two songs in a row, a pause, staying connected. To check: the microphone.
+AirPods: two songs in a row, a pause, staying connected.
+
+**Bluetooth microphone, 2026-12-28.** BTServer picks the services it offers, and the code for call sound, by a model number that it looks up
+from the device tree's product-id. Models it does not know get neither hands-free nor call sound, so the AirPods' own microphone was never
+used. One byte (the number to start from, 29) makes them count as iPhone5,1 (5). Confirmed: a recording through AirPods, played back. The
+edit is for iPhone6,1 only; iPod7,1 is not in the list either.
 
 **Cameras, 2026-12-27.** The driver reports IMX164 (rear, module 0x18) and OV9762 (front, module 0x20) on the test unit. Modes and calibration
 are in `tools/models/iPhone6,1/camera.h`. Units with IMX149 or OV9760 need theirs added.

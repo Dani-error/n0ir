@@ -15,7 +15,7 @@ iPhone 5s, 2013
 ## What works
 
 - Interface drawn by the GPU, touch, rotation, buttons, ringer switch, vibration
-- Wi-Fi, Bluetooth with AirPods, speaker, earpiece, microphone
+- Wi-Fi, Bluetooth with AirPods and their microphone, speaker, earpiece, microphone
 - Front camera, video recording (720p) and playback, torch
 - Compass, proximity sensor, automatic brightness
 - Location over Wi-Fi, tested with the tweaks MapsX and tlsfix
@@ -30,6 +30,7 @@ iPhone 5s, 2013
 - Touch ID. It needs firmware signed for that one phone, too, and its driver is left out for deep sleep as well.
 - The rear camera, and with it rear photos, rear video, panoramas and the flash: on the tested unit it gives no picture most of the time.
   The cause is not known.
+- Voice Memos records with the phone's own microphone, also with AirPods connected. Only apps that ask for a Bluetooth microphone get it.
 - HDR photos, video stabilisation, and video above 720p.
 - USB accessories that use the phone as their host, such as a camera adapter. Their controller is the modem's.
 - Falling asleep takes at least 30 seconds longer than it should.
@@ -38,7 +39,7 @@ iPhone 5s, 2013
 
 ## Not confirmed yet
 
-- Sound: the AirPods microphone, headphones with a cable and their microphone and buttons, AirPlay
+- Sound: headphones with a cable and their microphone and buttons, AirPlay
 - The passcode lock and Setup
 - Bluetooth with anything other than AirPods
 - Syncing with Finder or iTunes
