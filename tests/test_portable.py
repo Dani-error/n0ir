@@ -182,7 +182,8 @@ class TestPrograms(unittest.TestCase):
             with open(os.path.join(folder, "programs")) as f:
                 programs = set(f.read().split())
             kinds = {type(p).__name__ for p in device.parts}
-            for part, program in (("CpuSpeed", "cpu_speed"), ("Wifi", "wifi"), ("Gpu", "gpu"), ("Camera", "camera")):
+            for part, program in (("CpuSpeed", "cpu_speed"), ("Wifi", "wifi"), ("Gpu", "gpu"), ("Camera", "camera"),
+                                  ("BluetoothAudio", "bluetooth_audio")):
                 self.assertEqual(part in kinds, program in programs, f"{device.product_type}: {program}")
         self.assertEqual(len(names), 1, "every model.h defines the same names")
 

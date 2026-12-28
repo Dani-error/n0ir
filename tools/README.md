@@ -35,9 +35,8 @@ differs is a value in `model.h`, or in `camera.h` for the camera.
 | `CPU_SPEED_CONTROLLER` | class of the CPU speed driver in this chip's iOS 10 kernel |
 | `WIFI_FILE_SIZE`, `WIFI_REQUEST_SIZE` | how the Wi-Fi driver wants file sizes, and the bytes of the whole request |
 
-`programs` lists what to build with it, one name per line: `cpu_speed`, `wifi`, `gpu`, `camera`. Each is a function in
-`scripts/build_model.sh`. `camera` also needs a
-`camera.h` with the sensors. `gpu` is the same for the A7 and the A8.
+`programs` lists what to build with it, one name per line: `cpu_speed`, `wifi`, `gpu`, `camera`, `bluetooth_audio`.
+Each is a function in `scripts/build_model.sh`. `camera` also needs a `camera.h` with the sensors. `gpu` is the same for the A7 and the A8.
 
 To add a model:
 
@@ -66,6 +65,7 @@ To add a model:
 | `n0ir_clpc` | keeps the CPU from staying slow while the screen moves |
 | `n0ir_thermal` | reports the battery's temperature; iOS 6 keeps the torch off without it |
 | `n0ir_keywrap` | protects saved passwords with a key file (loaded into securityd) |
+| `n0ir_btaudio` | AAC sound on Bluetooth headphones after a gap, and the hands-free connection of AirPods (loaded into BTServer) |
 | `n0ir_passcode`, `n0ir_passcoded` | the passcode lock |
 | `passcode_stub.s` | calls `n0ir_passcode` from the shared cache; `python/passcode_stub.py` prints the edits |
 

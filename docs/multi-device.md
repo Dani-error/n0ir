@@ -262,6 +262,10 @@ sends the default one. To check: rotation.
 **Compass, 2026-12-27.** locationd, CoreLocation and CoreMotion hold one feature mask per board. The iPod5,1 entry (0xa3d2) has no compass:
 bit 5 is the compass, bit 6 the gyroscope, bit 3 the GPS. The three edits set bit 5 only, so nothing asks the modem. Confirmed: the Compass app.
 
+**Bluetooth audio, 2026-12-28.** `n0ir_btaudio` in BTServer: AAC packet times count samples, not bytes, and `AT+IPHONEACCEV` needs no
+return character. Causes found by Dane Bentley (ios6-airpods-fix) and [Skeuse](https://github.com/KiwiOnGit/Skeuse). Confirmed with
+AirPods: two songs in a row, a pause, staying connected. To check: the microphone.
+
 One at a time, each with its own test: camera and flash, location, video, vibration, proximity sensor.
 
 ### 7. Jailbreak

@@ -28,6 +28,12 @@ build_bluetooth_calibration() {
     link_library n0ir_btcal "$IOKIT" "$COREFOUNDATION"
 }
 
+# BTServer is the same on every model, but only the ones that list this get it.
+build_bluetooth_audio() {
+    compile system n0ir_btaudio
+    link_library n0ir_btaudio
+}
+
 # iOS 10's GPU libraries on iOS 6; so far for the A8 only.
 build_gpu() {
     bare_program gpu n0ir_chroot

@@ -13,6 +13,8 @@ BT_DIR = "private/etc/bluetool"
 BLUETOOL = "usr/sbin/BlueTool"
 BLUETOOL_JOB = "System/Library/LaunchDaemons/com.apple.BlueTool.plist"
 CALIBRATION_LIB = "usr/lib/n0ir_btcal.dylib"
+BTSERVER_JOB = "System/Library/LaunchDaemons/com.apple.BTServer.plist"
+AUDIO_LIB = "usr/lib/n0ir_btaudio.dylib"
 _BT_SLEEP = "bcm -s 0x01,0x00,0x00,0x01,0x01,0x00,0x01,0x00,0x00,0x00,0x00,0x01"
 
 
@@ -68,3 +70,13 @@ class Bluetooth(Part):
             job.setdefault("EnvironmentVariables", {})["DYLD_INSERT_LIBRARIES"] = "/" + CALIBRATION_LIB
             done += [b.program(CALIBRATION_LIB), b.plist(BLUETOOL_JOB, job)]
         return done
+
+
+@dataclass(frozen=True)
+class BluetoothAudio(Part):
+    """Sound after a gap, and a hands-free connection that stays (see tools/device/system/n0ir_btaudio.c)."""
+
+    def add(self, b: Build) -> list[str]:
+        job = plistlib.loads(b.stock(BTSERVER_JOB))
+        job.setdefault("EnvironmentVariables", {})["DYLD_INSERT_LIBRARIES"] = "/" + AUDIO_LIB
+        return [b.program(AUDIO_LIB), b.plist(BTSERVER_JOB, job)]

@@ -366,6 +366,15 @@ class TestBuildTree(Tmp):
         self.assertIn(f"bcm -w /etc/bluetool/{part.hcd}\n".encode(), self.read("out/" + boot))
         self.assertEqual(self.read(f"out/{bluetooth.BT_DIR}/{part.hcd}"), want)
 
+    def test_bluetooth_audio_library_goes_into_btserver_only(self):
+        self.file("root/" + bluetooth.BTSERVER_JOB, plistlib.dumps({"UserName": "mobile"}))
+        self.file("programs/n0ir_btaudio.dylib", b"lib")
+        b = Build(os.path.join(self.dir, "root"), os.path.join(self.dir, "out"), programs=os.path.join(self.dir, "programs"))
+        self.assertEqual(bluetooth.BluetoothAudio().add(b), [bluetooth.AUDIO_LIB, bluetooth.BTSERVER_JOB])
+        self.assertEqual(plistlib.loads(self.read("out/" + bluetooth.BTSERVER_JOB)),
+                         {"UserName": "mobile", "EnvironmentVariables": {"DYLD_INSERT_LIBRARIES": "/usr/lib/n0ir_btaudio.dylib"}})
+        self.assertFalse(any(isinstance(p, bluetooth.BluetoothAudio) for p in IPOD7_1.parts))
+
 
 class TestLauncher(Tmp):
     """tools/device/system/n0ir_ui.c picks software drawing whenever the GPU cannot be proven to work."""

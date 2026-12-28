@@ -6,7 +6,7 @@
 A part is a small class whose fields hold what differs between devices, and whose `add` writes files into the adapted tree.
 """
 from .base import Build, Part
-from .bluetooth import Bluetooth
+from .bluetooth import Bluetooth, BluetoothAudio
 from .camera import Camera, Video
 from .gpu import Gpu
 from .motion import Motion
@@ -14,5 +14,5 @@ from .power import CpuSpeed, Thermal
 from .system import Capabilities, Touch, Usb
 from .wifi import Wifi
 
-__all__ = ["Bluetooth", "Build", "Camera", "Capabilities", "CpuSpeed", "Gpu", "Motion", "Part", "Thermal", "Touch", "Usb",
-           "Video", "Wifi"]
+__all__ = ["Bluetooth", "BluetoothAudio", "Build", "Camera", "Capabilities", "CpuSpeed", "Gpu", "Motion", "Part", "Thermal", "Touch",
+           "Usb", "Video", "Wifi"]
