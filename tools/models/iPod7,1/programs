@@ -3,4 +3,6 @@ wifi
 gpu
 camera
 thermal
+bluetooth_calibration
+bluetooth_audio
 tweaks

@@ -231,9 +231,10 @@ class TestBuildTree(Tmp):
         self.file(root + ios6.SPRINGBOARD_PLIST, plistlib.dumps({"Label": "sb", "ThrottleInterval": 5}))
         self.file(root + system.USB_PLIST, plistlib.dumps({"configurations": {"standardMuxOnly": {"x": 1}}}))
         self.file(root + ios6.FTP_PROXY_JOB, plistlib.dumps({"Sockets": {"Listeners": {"SockNodeName": "localhost"}}}))
+        self.file(root + bluetooth.BTSERVER_JOB, plistlib.dumps({"UserName": "mobile"}))
         for rel in ios6.realign_list():
             self.file(root + rel, macho32(0x3000))
-        for name in ("n0ir_ui", "n0ir_gltest", "n0ir_passcoded", "n0ir_passcode.dylib", "n0ir_thermal"):
+        for name in ("n0ir_ui", "n0ir_gltest", "n0ir_passcoded", "n0ir_passcode.dylib", "n0ir_thermal", "n0ir_btaudio.dylib"):
             self.file("helpers/" + name, b"program")
         self.helpers = os.path.join(self.dir, "helpers")
         patcher = mock.patch.object(ios6, "load_edits", return_value={})
@@ -367,7 +368,12 @@ class TestBuildTree(Tmp):
             bluetooth.bluetooth_firmware(tool.replace(b"Bacchus USI", b"Bacchus MUR"), b"Bacchus USI")
         self.file(bluetooth.BLUETOOL, tool)
         part = next(p for p in IPOD7_1.parts if isinstance(p, bluetooth.Bluetooth))
-        done = part.add(Build("", os.path.join(self.dir, "out"), ios10=self.dir))
+        self.file("root/" + bluetooth.BLUETOOL_JOB, plistlib.dumps({"Label": "bt"}))
+        self.file("programs/n0ir_btcal.dylib", b"lib")
+        done = part.add(Build(os.path.join(self.dir, "root"), os.path.join(self.dir, "out"), ios10=self.dir,
+                              programs=os.path.join(self.dir, "programs")))
+        self.assertEqual(plistlib.loads(self.read("out/" + bluetooth.BLUETOOL_JOB)),
+                         {"Label": "bt", "EnvironmentVariables": {"DYLD_INSERT_LIBRARIES": "/usr/lib/n0ir_btcal.dylib"}})
         boot = f"{bluetooth.BT_DIR}/{part.product_id}.boot.script"
         self.assertIn(boot, done)
         self.assertIn(f"bcm -w /etc/bluetool/{part.hcd}\n".encode(), self.read("out/" + boot))
@@ -380,7 +386,6 @@ class TestBuildTree(Tmp):
         self.assertEqual(bluetooth.BluetoothAudio().add(b), [bluetooth.AUDIO_LIB, bluetooth.BTSERVER_JOB])
         self.assertEqual(plistlib.loads(self.read("out/" + bluetooth.BTSERVER_JOB)),
                          {"UserName": "mobile", "EnvironmentVariables": {"DYLD_INSERT_LIBRARIES": "/usr/lib/n0ir_btaudio.dylib"}})
-        self.assertFalse(any(isinstance(p, bluetooth.BluetoothAudio) for p in IPOD7_1.parts))
 
 
 class TestLauncher(Tmp):

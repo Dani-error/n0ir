@@ -13,7 +13,7 @@ iPod touch (6th generation), 2015
 ## What works
 
 - Interface drawn by the GPU, touch, buttons, rotation, boot logo
-- Wi-Fi, Bluetooth, speaker, microphone, headphones
+- Wi-Fi, Bluetooth with AirPods and their microphone, speaker, microphone, headphones
 - Both cameras, flash, torch, video recording (720p, 30 fps) and playback
 - Passcode lock, Setup
 - Location over Wi-Fi, with a tweak that adds newer encryption, such as TLS Fix
@@ -23,6 +23,7 @@ iPod touch (6th generation), 2015
 
 - An exact battery percentage. The device has no battery gauge, so iOS works the level out from the voltage. With a worn battery it jumps
   under load and on the charger, and the device can switch off above 0%.
+- Voice Memos records with the device's own microphone, also with AirPods connected. Only apps that ask for a Bluetooth microphone get it.
 - HDR photos and video stabilisation. The camera plug-in does not have them.
 - What does not work [on any device](../../README.md#what-to-expect).
 

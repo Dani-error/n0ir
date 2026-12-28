@@ -97,7 +97,9 @@ IPOD7_1 = Profile(
         parts.Touch("usr/share/firmware/multitouch/N102.mtprops"),
         parts.Wifi("usr/share/firmware/wifi/C-4345__s-B1"),
         # Same module maker as the Wi-Fi firmware (vendor u = USI).
-        parts.Bluetooth("610d7a6bff211f3c5d3abc39ffb51c930cd0d874", b"Bacchus USI", "BCM4345B1_Bacchus_USI.hcd"),
+        parts.Bluetooth("610d7a6bff211f3c5d3abc39ffb51c930cd0d874", b"Bacchus USI", "BCM4345B1_Bacchus_USI.hcd",
+                        calibrated=True),
+        parts.BluetoothAudio(),
         parts.Camera("N102", "System/Library/PrivateFrameworks/H6ISPServices.framework/adc-athena.bin.gz", CAMERA_SETFILES),
         # The file this device's driver asks for, despite its name.
         parts.Motion("usr/standalone/firmware/oscar/coremotion-oscar2-iphone7.image"),

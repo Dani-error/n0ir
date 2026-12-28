@@ -188,7 +188,8 @@
   "usr/sbin/BTServer": {
    "size": 1520384,
    "edits": [
-    { "off": "0x157db0", "new": "05", "old": [ "1f18d650d205d71d" ], "note": "a model it does not know counts as iPhone5,1, not as one without hands-free and call sound", "only": "iPhone6,1" }
+    { "off": "0x157db0", "new": "05", "old": [ "1f18d650d205d71d" ], "note": "a model it does not know counts as iPhone5,1, not as one without hands-free and call sound", "only": "iPhone6,1" },
+    { "off": "0x157db0", "new": "09", "old": [ "1f18d650d205d71d" ], "note": "the same, as iPod5,1", "only": "iPod7,1" }
    ]
   },
   "Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin/VirtualAudio": {

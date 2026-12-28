@@ -139,7 +139,7 @@ The [device pages](docs/devices/README.md) say what differs. On every device:
   the base of the GPU, camera, Wi-Fi and video code come from there.
 - [RosemGuy](https://github.com/RosemGuy)'s ports to iPhone6,1, ios6-iphone5s and [Sundance](https://github.com/RosemGuy/Sundance), for
   findings about that model
-- Dane Bentley (ios6-airpods-fix), for the causes behind Bluetooth sound on iPhone6,1
+- Dane Bentley (ios6-airpods-fix), for the causes behind Bluetooth sound
 - checkm8 by axi0mX, and [gaster](https://github.com/verygenericname/gaster) by verygenericname (a fork of 0x7ff's, with the A7 payload)
 - [Legacy iOS Kit](https://github.com/LukeZGD/Legacy-iOS-Kit) by LukeZGD, for the boot tickets
 - [PongoOS](https://github.com/checkra1n/PongoOS), for the look of the install screen

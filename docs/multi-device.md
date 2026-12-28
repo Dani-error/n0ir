@@ -268,8 +268,11 @@ AirPods: two songs in a row, a pause, staying connected.
 
 **Bluetooth microphone, 2026-12-28.** BTServer picks the services it offers, and the code for call sound, by a model number that it looks up
 from the device tree's product-id. Models it does not know get neither hands-free nor call sound, so the AirPods' own microphone was never
-used. One byte (the number to start from, 29) makes them count as iPhone5,1 (5). Confirmed: a recording through AirPods, played back. The
-edit is for iPhone6,1 only; iPod7,1 is not in the list either.
+used. One byte (the number to start from, 29) makes them count as iPhone5,1 (5). Confirmed: a recording through AirPods, played back.
+iPod7,1 is not in the list either and counts as iPod5,1 (9). Confirmed there, too.
+
+**Both models, 2026-12-28.** iPod7,1 now has `n0ir_btaudio` and `n0ir_btcal` as well: iOS 10's start script for its chip also runs `bcm -Q`,
+and the chip accepts both parts of the calibration.
 
 **Cameras, 2026-12-27.** The driver reports IMX164 (rear, module 0x18) and OV9762 (front, module 0x20) on the test unit. Modes and calibration
 are in `tools/models/iPhone6,1/camera.h`. Units with IMX149 or OV9760 need theirs added.

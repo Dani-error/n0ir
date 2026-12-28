@@ -188,6 +188,8 @@ class TestPrograms(unittest.TestCase):
             for part, program in (("CpuSpeed", "cpu_speed"), ("Wifi", "wifi"), ("Gpu", "gpu"), ("Camera", "camera"), ("Thermal", "thermal"),
                                   ("BluetoothAudio", "bluetooth_audio")):
                 self.assertEqual(part in kinds, program in programs, f"{device.product_type}: {program}")
+            calibrated = any(getattr(p, "calibrated", False) for p in device.parts)
+            self.assertEqual(calibrated, "bluetooth_calibration" in programs, device.product_type)
         self.assertEqual(len(names), 1, "every model.h defines the same names")
 
     def test_the_linker_is_not_downloaded_without_asking(self):
