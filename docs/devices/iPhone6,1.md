@@ -18,7 +18,8 @@ iPhone 5s, 2013
 - Wi-Fi, Bluetooth with AirPods and their microphone, speaker, earpiece, microphone, headphones with a cable
 - Front camera, video recording (720p) and playback, torch
 - Compass, proximity sensor, automatic brightness
-- Location over Wi-Fi, tested with the tweaks MapsX and tlsfix
+- Location over Wi-Fi, tested with the tweak tlsfix
+- Finder shows the device and its details
 - Battery level, read from the battery's own gauge, and charging
 - Deep sleep, waking with the Home button
 - The passcode lock, Setup
@@ -32,6 +33,7 @@ iPhone 5s, 2013
 - The rear camera, and with it rear photos, rear video, panoramas and the flash: on the tested unit it gives no picture most of the time.
   The cause is not known.
 - Voice Memos records with the phone's own microphone, also with AirPods connected. Only apps that ask for a Bluetooth microphone get it.
+- Adding music with Finder. The sync stops before the first song.
 - HDR photos, video stabilisation, and video above 720p.
 - USB accessories that use the phone as their host, such as a camera adapter. Their controller is the modem's.
 - Falling asleep takes at least 30 seconds longer than it should.
@@ -42,7 +44,7 @@ iPhone 5s, 2013
 
 - The microphone and buttons of headphones with a cable, AirPlay
 - Bluetooth with anything other than AirPods
-- Syncing with Finder or iTunes
+- Syncing anything other than music, and iTunes on Windows
 - Location without a tweak
 - How long the battery lasts with the screen off, and what happens when it reaches 0%
 

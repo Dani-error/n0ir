@@ -274,6 +274,10 @@ iPod7,1 is not in the list either and counts as iPod5,1 (9). Confirmed there, to
 **Both models, 2026-12-28.** iPod7,1 now has `n0ir_btaudio` and `n0ir_btcal` as well: iOS 10's start script for its chip also runs `bcm -Q`,
 and the chip accepts both parts of the calibration.
 
+**Music from Finder, open, both models.** The device does not send Finder its `GrappaSupportInfo` (the handshake of Apple's copy protection), so
+the Mac logs "Failed to initialize grappa, err=-42551" and atc answers `SyncFailed`, error 4. A likely cause: `fairplayd` never starts,
+because its launchd job, com.apple.fairplayd.N41, is limited to iPhone5,1 (`LimitLoadToHardware`).
+
 **Cameras, 2026-12-27.** The driver reports IMX164 (rear, module 0x18) and OV9762 (front, module 0x20) on the test unit. Modes and calibration
 are in `tools/models/iPhone6,1/camera.h`. Units with IMX149 or OV9760 need theirs added.
 On the test unit the rear sensor's data link is unreliable: the ISP reports "MIPI error" for a while, then none, with the same settings.
