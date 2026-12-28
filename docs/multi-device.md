@@ -313,12 +313,12 @@ In a failing phase the sensor still answers with its ID, but all 6 sensor modes,
 front camera gives 30 to 48 in 2 s before and after. The start order matches Apple's plug-in. The cause is open.
 Also without effect in that phase: shaking the phone, Apple's frame-rate limits (0x208, 0x20a), its choice of link frequency (method 25), 3 s
 without sensor power, both sensors powered at once. The driver's log (flags 0xa40) shows the same clock and power steps for both sensors.
-After one more restart the rear camera gave 0 frames in 16 starts from the first one on, with Camera never opened; the front gave 16.
+After one more restart the rear camera gave 0 frames in 16 starts from the first one on, with Camera never opened; the front gave 16. On
+2026-12-28, with the modem hidden, it is still the same: 0 frames in 10 starts, and 14 in each of the 20 starts of the front camera. The
+rear camera of Sundance works on iPhone6,1 with the same firmware and calibration files, so either this unit or the way n0ir starts it
+differs.
 The front camera works: live picture, photos and their direction, checked by the owner on 2026-12-28. It needs no turning, unlike the one
 of iPod7,1. To check, once the rear camera gives pictures: its photos and the flash.
-Open: on 2026-12-28 mediaserverd crashed once in the plug-in's thread `isp_runloop_thread_fn`, on a device object whose memory was in use
-for something else. The device's end waits for that thread, so how it outlived the device is not known.
-A Camera app left open while its settings are replaced keeps asking for HDR, and mediaserverd crashes in a loop: close it first.
 
 **Video, 2026-12-27.** Software, the same two plug-ins as on iPod7,1, and recordings are 720p. The A7's encoder driver has the name that iOS 6's
 own `H264H4.videoencoder` looks for, so an edit keeps that one from registering ([more](research/system.md#video)). Recording with the front camera and playback
