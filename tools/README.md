@@ -83,3 +83,4 @@ To add a model:
 | `n0ir_frametrace` | frame counts and saved frames, loaded into backboardd |
 | `n0ir_crashlog` | registers and stack on a crash, loaded into SpringBoard |
 | `n0ir_battery` | charge, voltage and busiest programs once a minute |
+| `n0ir_proximity` | switches the proximity sensor on and prints near and far |

@@ -30,7 +30,7 @@ link_library n0ir_tweaks
 "$TOOLS/scripts/build_installer.sh" "$OUT"
 
 # ---- debug tools
-for name in n0ir_poke n0ir_stackshot n0ir_prof n0ir_catest n0ir_ioreg n0ir_battery; do
+for name in n0ir_poke n0ir_stackshot n0ir_prof n0ir_catest n0ir_ioreg n0ir_battery n0ir_proximity; do
     bare_program debug $name
 done
 for name in n0ir_frametrace n0ir_crashlog; do

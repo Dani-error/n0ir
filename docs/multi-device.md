@@ -43,7 +43,7 @@ The test phone is an A1533, iPhone6,1. It may be erased.
 | Camera | `adc-athena`, IMX229 and IMX190 | `adc-athena`, IMX164 or IMX149 and OV9760 or OV9762 | same plug-in, other sensor tables |
 | Motion | M8 | M7 | not tested in the iPhone6,1 port |
 | Video | software | the A7's own decoder works | software first, hardware later |
-| Only on iPhone6,1 | | modem, Touch ID, earpiece, vibration, proximity sensor | last, see below |
+| Only on iPhone6,1 | | modem, Touch ID, earpiece, vibration, proximity sensor (works) | last, see below |
 
 ### Pages
 
@@ -289,7 +289,11 @@ work, checked by the owner on 2026-12-28.
 **Battery temperature, 2026-12-27.** The charger driver has no `Temperature`, so `n0ir_thermal` reads the sensor "PMU tbat" through backboardd.
 The torch works, checked by the owner on 2026-12-28.
 
-Next, each with its own test: location, proximity sensor.
+**Proximity sensor, 2026-12-28.** Works without any change. `n0ir_proximity` switched it on as a call does: the screen went dark at every
+cover, and the recording has four near/far pairs. Uncovered, it stayed quiet for 65 s.
+The first try showed "near" for 0.1 s, cause not known. A real call is not possible yet.
+
+Next, with its own test: location.
 
 ### 7. Jailbreak
 
