@@ -366,8 +366,10 @@ class Live:
             self._tunnel.wait()
 
     def _login(self) -> list[str]:
+        # Cydia's OpenSSH only has the older kind of host key, which a current ssh refuses by itself.
         return ["-i", self.key, "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=no",
-                "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR", "-p", str(self.port), "root@127.0.0.1"]
+                "-o", "UserKnownHostsFile=/dev/null", "-o", "HostKeyAlgorithms=+ssh-rsa", "-o", "LogLevel=ERROR",
+                "-p", str(self.port), "root@127.0.0.1"]
 
     def _ssh(self, command: str, stdin: bytes = b"") -> tuple[int, bytes]:
         proc = subprocess.run(
