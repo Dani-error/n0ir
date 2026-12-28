@@ -278,8 +278,8 @@ and the chip accepts both parts of the calibration.
 an object through slot 0x10 of its class table (`FigBaseObjectFinalize`); slot 0x0c, invalidate, is called only for the camera that
 `FigDisposeVideoCaptureDevice` has registered. The plug-in had its cleanup in 0x0c and nothing in 0x10, so a camera that was only released
 left its thread running on freed memory. A test program that releases a camera and reuses the memory crashed at once with the old plug-in
-and passed six rounds with the new one on iPhone6,1. The plug-in is the same for every model. Both cameras, video and the torch work with
-it there, checked by the owner.
+and passed six rounds with the new one on iPhone6,1. The plug-in is the same for every model. The owner checked it on
+both: cameras, video and the torch work with it, without a new crash report. The rear camera of iPhone6,1 stays open, see above.
 
 **Music from Finder, 2026-12-28.** Before Finder adds a song, it shakes hands with `fairplayd`, Apple's copy protection. iOS 6 starts that
 service on iPhone5,1 only (`LimitLoadToHardware`), so the Mac logged "Failed to initialize grappa, err=-42551" and atc answered
