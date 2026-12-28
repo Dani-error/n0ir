@@ -118,7 +118,8 @@ int main(int argc, char **argv) {
     const char *wanted = argv[3];
     int count = (int)strlen(wanted) / 2;
     if (count > 64) {
-        count = 64;
+        close(file);
+        FAIL(2, "at most 64 bytes at once\n");
     }
     unsigned char new[64], old[64];
     for (int i = 0; i < count; i++) {
