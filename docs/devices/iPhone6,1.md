@@ -21,6 +21,7 @@ iPhone 5s, 2013
 - Location over Wi-Fi, tested with the tweaks MapsX and tlsfix
 - Battery level, read from the battery's own gauge, and charging
 - Deep sleep, waking with the Home button
+- The passcode lock
 - Cydia and tweaks, and removing them again
 
 ## What does not
@@ -40,7 +41,7 @@ iPhone 5s, 2013
 ## Not confirmed yet
 
 - Sound: headphones with a cable and their microphone and buttons, AirPlay
-- The passcode lock and Setup
+- Setup
 - Bluetooth with anything other than AirPods
 - Syncing with Finder or iTunes
 - Location without a tweak
