@@ -274,9 +274,14 @@ iPod7,1 is not in the list either and counts as iPod5,1 (9). Confirmed there, to
 **Both models, 2026-12-28.** iPod7,1 now has `n0ir_btaudio` and `n0ir_btcal` as well: iOS 10's start script for its chip also runs `bcm -Q`,
 and the chip accepts both parts of the calibration.
 
-**Music from Finder, open, both models.** The device does not send Finder its `GrappaSupportInfo` (the handshake of Apple's copy protection), so
-the Mac logs "Failed to initialize grappa, err=-42551" and atc answers `SyncFailed`, error 4. A likely cause: `fairplayd` never starts,
-because its launchd job, com.apple.fairplayd.N41, is limited to iPhone5,1 (`LimitLoadToHardware`).
+**Music from Finder, 2026-12-28.** Before Finder adds a song, it shakes hands with `fairplayd`, Apple's copy protection. iOS 6 starts that
+service on iPhone5,1 only (`LimitLoadToHardware`), so the Mac logged "Failed to initialize grappa, err=-42551" and atc answered
+`SyncFailed`, error 4. n0ir now takes the limit out of the job on every model. Confirmed on iPhone6,1; not tried on iPod7,1 yet.
+
+**Music crashed when Cover Flow closed, 2026-12-28.** For a song without a cover, iOS 6 turns a file into a picture buffer with
+`IOSurfaceWrapClientImage`. That is request 8 in iOS 6 and 6 in iOS 10, and `IOSurfaceWrapClientMemory` is 9 and 7. These two were missing
+among the renumbered requests, so the placeholder cover was empty and UIKit crashed on it (`CFGetTypeID` of nothing). With both edits
+Apple's own code loads all four placeholders on iPhone6,1. The edits are for every model and take effect with the next start.
 
 **Cameras, 2026-12-27.** The driver reports IMX164 (rear, module 0x18) and OV9762 (front, module 0x20) on the test unit. Modes and calibration
 are in `tools/models/iPhone6,1/camera.h`. Units with IMX149 or OV9760 need theirs added.

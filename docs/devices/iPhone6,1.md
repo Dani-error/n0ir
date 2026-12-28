@@ -19,7 +19,7 @@ iPhone 5s, 2013
 - Front camera, video recording (720p) and playback, torch
 - Compass, proximity sensor, automatic brightness
 - Location over Wi-Fi, tested with the tweak tlsfix
-- Finder shows the device and its details
+- Finder: the device and its details, adding music
 - Battery level, read from the battery's own gauge, and charging
 - Deep sleep, waking with the Home button
 - The passcode lock, Setup
@@ -32,7 +32,6 @@ iPhone 5s, 2013
 - Touch ID. It needs firmware signed for that one phone, too, and its driver is left out for deep sleep as well.
 - The rear camera, and with it rear photos, rear video, panoramas and the flash: on the tested unit it gives no picture most of the time.
   The cause is not known.
-- Adding music with Finder. The sync stops before the first song.
 - HDR photos, video stabilisation, and video above 720p.
 - USB accessories that use the phone as their host, such as a camera adapter. Their controller is the modem's.
 - Falling asleep takes at least 30 seconds longer than it should.
