@@ -12,7 +12,7 @@ from __future__ import annotations
 import os
 import re
 
-from . import apticket, console, firmware, toolchain
+from . import apticket, console, devicetree, firmware, toolchain
 from .boot import BootImages
 from .devices import Profile
 from .errors import N0irError
@@ -69,6 +69,17 @@ class Preparer:
         toolchain.run("iBoot64Patcher", args + (["-b", boot_args] if boot_args else []), timeout=60)
         return self._stitch(patched, f"{component}.img4", kind)
 
+    def _devicetree(self) -> str:
+        """The device's own tree, without drivers for the entries its profile hides."""
+        path = self.payload(firmware.DEVICETREE, "devicetree.raw")
+        if self.target.hidden:
+            with open(path, "rb") as f:
+                tree = devicetree.hide(f.read(), self.target.hidden)
+            path = self._path("devicetree.patched")
+            with open(path, "wb") as f:
+                f.write(tree)
+        return self._stitch(path, "devicetree.img4", "rdtr")
+
     def _kernel(self, max_stage: int) -> str:
         """The patched kernel in Apple's exact complzss layout.
 
@@ -102,7 +113,7 @@ class Preparer:
         images = BootImages(
             ibss=self._iboot(firmware.IBSS, "ibss", None),
             ibec=self._iboot(firmware.IBEC, "ibec", boot_args),
-            devicetree=self._stitch(self.payload(firmware.DEVICETREE, "devicetree.raw"), "devicetree.img4", "rdtr"),
+            devicetree=self._devicetree(),
             kernelcache=self._kernel(max_stage))
         images.validate()
         return images

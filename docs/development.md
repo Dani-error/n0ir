@@ -27,7 +27,7 @@
 | `ios6_programs` | `devicetools.py` | those that depend on the model, built with `tools/models/<model>/` |
 | `ios6_gpu` | `tools/python/gpu/` | iOS 10's OpenGL ES, changed to load in iOS 6 |
 | `ios6_adapted` | `ios6.py`, `parts/` | every file that differs from stock iOS 6 |
-| `boot`, `installer` | `images.py`, `kernel/` | the two patched boot chains |
+| `boot`, `installer` | `images.py`, `devicetree.py`, `kernel/` | the two patched boot chains |
 | `jailbreak/debs` | `jailbreak.py` | Cydia's packages |
 
 `prepared.json` holds a fingerprint of each step's inputs, so only what changed is built again. You can delete anything in `work/`

@@ -40,6 +40,7 @@ class Profile:
     parts: tuple[Part, ...]
     extra_args: str = ""        # boot-args this device needs on top of the common ones
     without: tuple[str, ...] = ()       # stock iOS 6 files that do harm on this model, besides ios6.REMOVED
+    hidden: tuple[str, ...] = ()        # device tree entries that get no driver, by path
     replug: bool = False        # its DFU mode is unreliable: check every step, send again, ask for the cable (A7)
 
     @property

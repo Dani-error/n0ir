@@ -60,6 +60,9 @@ IPHONE6_1 = Profile(
     # For another compass chip. It unloads itself, but the sensors' drivers keep pointing into it, and backboardd crashes.
     # Found by the iPhone6,1 port (docs/multi-device.md).
     without=("System/Library/HIDPlugins/CompassPlugIn.plugin",),
+    # For deep sleep (docs/multi-device.md). The Touch ID sensor: its driver needs the Secure Enclave, which does not run,
+    # and the kernel hangs on the way to sleep. The modem and its USB controller: without firmware it ends every sleep.
+    hidden=("arm-io/spi2/mesa", "baseband", "arm-io/usb-complex/usb-ehci0"),
     ios10=IOS10, ios10_root="058-67191-028.dmg", ticket=TICKET, keys=KEYS,
     # Its names for sound, location and motion are in data/ios6_10B350.json.
     parts=(
