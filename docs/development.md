@@ -16,7 +16,8 @@
 
 `n0ir install` is `prepare()` and `install()` in `n0ir/install.py`.
 
-`prepare()` runs on the computer only. It fills `work/`:
+`prepare()` runs on the computer only. It fills `work/`. What depends on the model (`ios6_programs`, `ios6_gpu`, `ios6_adapted`, `boot`,
+`installer` and `choices.json`) is in a folder named after it, `work/<model>/`; the rest is shared.
 
 | Folder | Made by | Contents |
 |---|---|---|
@@ -70,8 +71,8 @@ Both use `sign.py` to sign the GPU libraries and `hfs.py` to put the installer i
 Mac, except for the device's programs if Xcode is there. Everything but those programs, and the images and files that contain them, should
 be identical to the normal build.
 
-`tools/python/checksums.py list.txt`, after `n0ir prepare --jailbreak`, prints checksums of all of it. To compare a Mac with Linux, run the
-`linux` workflow on GitHub by hand, or put `[full build]` in a commit message. Use the same `--keychain` and `--ssh` choices on both sides.
+`tools/python/checksums.py <model> list.txt`, after `n0ir prepare --jailbreak`, prints checksums of all of it. To compare a Mac with
+Linux, run the `linux` workflow on GitHub by hand, or put `[full build]` in a commit message. Use the same `--keychain` and `--ssh` choices on both sides.
 
 Linux's usbmuxd hides a device that does not say what it is, so the installer answers its question on port 62078.
 
@@ -98,7 +99,7 @@ python -m unittest
 This needs a device installed with `--ssh`.
 
 ```bash
-n0ir prepare            # rebuild after a change
+n0ir prepare            # rebuild after a change; --device before the command names another model
 n0ir ios6 check         # compare the device with work/; read-only
 n0ir ios6 update        # install what differs
 n0ir ios6 debug         # write logs from the next start; --off stops it

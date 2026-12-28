@@ -5,12 +5,12 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "n0ir"
 dynamic = ["version"]
-description = "Genuine iOS 6 on iPod7,1, installed with one command"
+description = "iOS 6 on 64-bit iOS devices"
 readme = "README.md"
 requires-python = ">=3.9"
 license = "GPL-2.0-or-later"
 authors = [{ name = "n0ir contributors" }]
-keywords = ["ios6", "ipod", "checkm8", "dfu", "a8"]
+keywords = ["ios", "ios6", "checkm8", "dfu", "jailbreak"]
 classifiers = [
     "Environment :: Console",
     "Operating System :: MacOS",

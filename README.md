@@ -1,21 +1,54 @@
-# n0ir
+<h1 align="center">n0ir</h1>
 
-iOS 6 on the iPod touch 6G (`iPod7,1`).
+<p align="center">
+  <b>iOS 6 on 64-bit devices that Apple never released it for.</b><br>
+  From macOS or Linux.
+</p>
 
 <p align="center">
   <img src="docs/ipod7_1.jpg" height="420" alt="iPod7,1 running iOS 6">
-  <img src="docs/installing.jpg" height="420" alt="n0ir installing iOS 6 from a Mac">
+  <img src="docs/installing.jpg" height="420" alt="n0ir installing iOS 6 on iPod7,1 from a Mac">
 </p>
 
-Apple shipped this device (`iPod7,1`, A8) with iOS 8.4. n0ir puts iOS 6.1.4 on it: Apple's own system from iPhone5,1
-firmware, running on the device's iOS 10.2.1 kernel, which is patched in memory at every start.
+<p align="center">
+  <a href="#supported-devices">Devices</a> ·
+  <a href="#install">Install</a> ·
+  <a href="#before-you-install">Before you install</a> ·
+  <a href="#documentation">Documentation</a> ·
+  <a href="CONTRIBUTING.md">Add a device</a>
+</p>
 
-It is **tethered**. Whenever the device has been off, it needs a computer to start again.
+n0ir installs iOS 6.1.4 on devices with a 64-bit chip. It is Apple's own system, running on the device's own iOS 10.2.1 kernel, which n0ir
+patches in memory at every start. Wi-Fi, sound, cameras and the GPU get the drivers and plug-ins they need.
+
+- The original iOS 6 apps, drawn by the device's GPU
+- A profile for each model: n0ir stops when another one is connected than the one you chose
+- Cydia and tweaks, optional
+- Apple's latest iOS can be put back with Finder or iTunes
+- No Apple code included: n0ir downloads the firmware from Apple and checks every file
+
+## Supported devices
+
+| Device | Chip | Status |
+|---|---|---|
+| [iPod touch (6th generation)](docs/devices/iPod7,1.md), `iPod7,1` | A8 | Stable |
+| [iPhone 5s](docs/devices/iPhone6,1.md), `iPhone6,1` | A7 | Experimental |
+
+**Read your device's page before you install.** It says what works, what does not, and what to watch out for.
+[Which model do I have, and what do the statuses mean?](docs/devices/README.md)
+
+## Before you install
+
+On every device:
+
+- **It erases the device.** n0ir names the model and asks first.
+- **It is tethered.** Whenever the device was off, it needs the computer and DFU mode to start again.
+- **It is an old system with less protection.** Code signing is not enforced, nothing is encrypted, and the passcode is only a screen lock.
+  Keep nothing important on it.
 
 ## Install
 
-n0ir runs on macOS and Linux. You need an iPod touch 6G (`iPod7,1`) on any iOS version, a USB-A cable (a USB-C hub or adapter is fine) and Python 3.9
-or later.
+You need a [supported device](#supported-devices) on any iOS version, a USB-A cable (a USB-C hub or adapter is fine) and Python 3.9 or later.
 
 **macOS**, with Xcode and [Homebrew](https://brew.sh):
 
@@ -38,61 +71,76 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install --upgrade pip
 pip install -e .
 n0ir doctor      # lists the tools that are still missing
-n0ir install
+n0ir
 ```
 
-**This erases the device.** n0ir asks before it does. Installing takes two trips through DFU mode, and n0ir shows which buttons to hold.
+`n0ir` finds the connected device, or lets you choose one:
 
-To start iOS 6 later, open a terminal in the `n0ir` folder and run this. It tells you when to enter DFU mode.
+```
+==> iPod7,1  iPod touch (6th generation)
+      status  Stable
+         USB  connected
+       iOS 6  not prepared on this computer yet; the device runs iOS 12.4.8 now
+
+    1  Start iOS 6                  install or prepare first
+  › 2  Install iOS 6                erases the device
+    3  Add the jailbreak            Cydia and tweaks; erases nothing
+    4  Clear a forgotten passcode   erases nothing
+    5  Test the install screen      changes nothing
+    6  Prepare the files only       no device needed
+    d  Choose another device
+    q  Quit
+```
+
+The menu follows the cable: connect a device, unplug it or enter DFU mode, and it updates by itself. With several devices connected, each
+command only talks to the one you chose.
+
+Installing takes two trips through DFU mode, and n0ir shows which buttons to hold.
+
+### Commands
+
+Every entry is also a command:
 
 ```bash
-source .venv/bin/activate
-n0ir boot
+n0ir install             # install iOS 6
+n0ir boot                # start it, whenever the device was off
+n0ir devices             # the supported devices
 ```
 
-`n0ir` without a command opens a menu. The details, common problems and the way back to iOS 12 are in
-[docs/install.md](docs/install.md).
+n0ir uses the connected device. To name one, put it first: `n0ir --device <model> boot`. The rest is in [docs/install.md](docs/install.md).
 
-## What works
+## What to expect
 
-- GPU-drawn interface, touch, buttons, rotation, boot logo
-- Wi-Fi, Bluetooth, speaker, microphone, headphones
-- Both cameras, flash, torch, video recording (720p, 30 fps) and playback
-- Passcode lock, Setup
-- Location, with a tweak that adds newer encryption, such as TLS Fix
-- Cydia and tweaks, if you want them ([jailbreak](docs/install.md#jailbreak))
+The [device pages](docs/devices/README.md) say what differs. On every device:
 
-What does not:
-
-- **Starting without a computer.**
-- **HDR photos and video stabilisation.** The camera plug-in does not have them.
 - **Wi-Fi login pages** do not open by themselves.
-- **Erase All Content and Software Update** are switched off. The first would delete files n0ir needs, the second would download iOS 12.
-- **Signing in with an Apple ID**, also in FaceTime and iMessage. It fails, because iOS 6 is too old for it. It takes the jailbreak and a
+- **Erase All Content and Software Update** are switched off. The first would delete files n0ir needs, the second would download Apple's
+  latest iOS.
+- **Signing in with an Apple ID** fails, also in FaceTime and iMessage, because iOS 6 is too old for it. It takes the jailbreak and a
   tweak that brings it back; n0ir does not include one.
-- **Other Apple services that no longer answer iOS 6.** n0ir does not imitate them.
-
-## Security
-
-This is an old system with its protections reduced. Do not keep anything important on it.
-
-- Code signing is not enforced, and nothing on the device is encrypted.
-- The passcode is only a screen lock.
-- Saved passwords are optional. Their key is a file on the device.
+- **Location** takes a tweak that adds newer encryption, such as TLS Fix.
+- **Other Apple services that no longer answer iOS 6** stay that way. n0ir does not imitate them.
 
 ## Documentation
 
-- [Installing and using it](docs/install.md)
-- [Working on n0ir](docs/development.md)
-- Research notes: [kernel](docs/research/kernel.md), [system](docs/research/system.md), [GPU](docs/research/gpu.md),
-  [jailbreak](docs/research/jailbreak.md)
+| | |
+|---|---|
+| [Devices](docs/devices/README.md) | a page for each, the statuses, and which model you have |
+| [Installing and using it](docs/install.md) | options, starting, jailbreak, SSH, going back, common problems |
+| [Contributing](CONTRIBUTING.md) | how to add a device |
+| [Working on n0ir](docs/development.md) | layout, building, tests |
+| [Porting notes](docs/multi-device.md) | how devices are kept apart, and what was found while porting |
+| Research | [kernel](docs/research/kernel.md), [system](docs/research/system.md), [GPU](docs/research/gpu.md), [jailbreak](docs/research/jailbreak.md) |
 
 ## Credits
 
 - [Skeuse](https://github.com/KiwiOnGit/Skeuse) by KiwiOnGit did this first, on iPhone8,4. The method, most kernel patches, and
   the base of the GPU, camera, Wi-Fi and video code come from there.
+- [RosemGuy](https://github.com/RosemGuy)'s ports to iPhone6,1, ios6-iphone5s and [Sundance](https://github.com/RosemGuy/Sundance), for
+  findings about that model
+- Dane Bentley (ios6-airpods-fix), for the causes behind Bluetooth sound on iPhone6,1
 - checkm8 by axi0mX, and [gaster](https://github.com/verygenericname/gaster) by verygenericname (a fork of 0x7ff's, with the A7 payload)
-- [Legacy iOS Kit](https://github.com/LukeZGD/Legacy-iOS-Kit) by LukeZGD, for the boot ticket
+- [Legacy iOS Kit](https://github.com/LukeZGD/Legacy-iOS-Kit) by LukeZGD, for the boot tickets
 - [PongoOS](https://github.com/checkra1n/PongoOS), for the look of the install screen
 - [img4lib](https://github.com/xerub/img4lib) by xerub, and iBoot64Patcher by tihmstar, Cryptiiiic and
   [LukeZGD](https://github.com/LukeZGD/iBoot64Patcher), for the boot images

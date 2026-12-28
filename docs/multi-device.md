@@ -1,7 +1,7 @@
-# Plan: more than one device
+# Porting notes
 
-Steps 1 to 3 are done. This is a plan for changing n0ir from "iOS 6 on iPod7,1" into a tool where a device, a kernel
-and a system are separate parts. The first new device is iPhone6,1.
+How n0ir went from "iOS 6 on iPod7,1" to a tool where a device, a kernel and a system are separate parts, and what was found on
+iPhone6,1, the first new device. For what works today, see its [page](devices/iPhone6,1.md); to add a device, [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 Facts marked **iPhone6,1 port** come from reading [RosemGuy/ios6-iphone5s](https://github.com/RosemGuy/ios6-iphone5s) at its state of
 2026-12-25. Nobody has checked them with n0ir yet.
@@ -99,7 +99,7 @@ nothing about an iPhone6,2.
 | constants and `_add_*` in `ios6.py` | parts, with values from the profile: done |
 | `IPHONE_ONLY` and `ipod_capabilities` in `ios6.py` | device profile. iPhone6,1 keeps the phone features: done |
 | `ALL_PATCHES` in `kernel/patches.py` | a list per kernel in `kernel/known.py`: done |
-| `work/` | `work/<product type>/` for built files. Firmware stays shared, and iPod7,1's existing `work/` keeps working |
+| `work/` | `work/<product type>/` for built files. Firmware stays shared, and iPod7,1's older files are moved there: done |
 | `ios6_helpers` | shared programs once, plus `ios6_programs` per device: done |
 | `gpt`, `hfs`, `agent`, `usbmux`, `dfu`, `checkm8`, `sign`, `jailbreak` | stay; only texts and checks change |
 
@@ -163,7 +163,7 @@ It passes when the installer answers over USB, draws its screen and reads the st
 are in `work/iPhone6,1/installer_full_kernel/`; everything except the kernel is the same as in the first test. Passed on the A1533 on
 2026-12-27: connected, screen 640x1136, storage read.
 
-Run it with `n0ir --device iPhone6,1 install --test`. Without `--device` it is iPod7,1. iPhone6,1 has its own folder,
+Run it with `n0ir --device iPhone6,1 install --test`. iPhone6,1 has its own folder,
 `work/iPhone6,1/`. The kernel is started without `-restore` and `nand-enable-reformat`, so the storage is read but never written.
 n0ir stops when the model in DFU is not the chosen one. The published keys open iPhone6,1's iBSS and iBEC, iBoot64Patcher patches
 both, all 29 kernel patches apply, and the ramdisk holds n0ir's installer.
@@ -210,7 +210,7 @@ which these give 32-bit programs on the A7. iPod7,1 adds none, and its build sta
 
 Status `install`. **Erases the phone.** Software drawing, as it needs no driver.
 
-Ready since 2026-12-27, but not run on the phone yet. `n0ir --device iPhone6,1 prepare` builds the files. The status stays `ram` until an install is proven, so the
+Done on 2026-12-27. `n0ir --device iPhone6,1 prepare` builds the files. The status stays `ram` until an install is proven, so the
 first one needs `--untested`, which asks before it erases, also with `--erase`:
 
 ```bash
@@ -229,7 +229,7 @@ With SSH, `n0ir --device iPhone6,1 ssh` can look into a start that does not reac
 | Wi-Fi | firmware `43342a0`, sent by `n0ir_wifiloader`: the older driver has the same methods, with 64-bit file sizes |
 | CPU speed | `n0ir_clpc` sets the same property on `AppleS5L8960XCLPC` |
 | Compass | iOS 6's `CompassPlugIn` is left out: it is for another chip and makes backboardd crash (**iPhone6,1 port**) |
-| Battery | it has a gauge, so the kernel patch `battery_boot_voltage` stays off |
+| Battery | `n0ir_gauge` reads its gauge, see [below](#battery-gauge); the kernel patch `battery_boot_voltage` stays off |
 
 The request sizes of the Wi-Fi loader were read from Apple's own loader and agree with the driver's method table (0x30 bytes in, 0x58 out).
 To check: whether the phone asks for an address after it first joins a network. It did not in the iPhone6,1 port.
@@ -257,7 +257,7 @@ cannot: `n0ir_btcal` sends it, and the chip accepts both parts. Confirmed with t
 that maker's firmware; `ModuleInfo` of AppleBCMWLANCore says which it is (`V=m` is Murata).
 
 **Motion, 2026-12-27.** The M7 starts with `CoreMotionOscarFirmware.image` out of its own iOS 10; the driver names no file, so `n0ir_oscar`
-sends the default one. To check: rotation.
+sends the default one. Rotation works, checked by the owner on 2026-12-28.
 
 **Compass, 2026-12-27.** locationd, CoreLocation and CoreMotion hold one feature mask per board. The iPod5,1 entry (0xa3d2) has no compass:
 bit 5 is the compass, bit 6 the gyroscope, bit 3 the GPS. The three edits set bit 5 only, so nothing asks the modem. Confirmed: the Compass app.
@@ -312,11 +312,27 @@ Both kernels have the same code for memory, apart from the 16 KB patches. All ke
 
 While the status is below `install`, `n0ir jailbreak` works only over SSH: the prepared installer cannot write.
 
+### Battery gauge
+
+2026-12-28. The gauge (TI bq27541 family) hangs on HDQ, and its driver `AppleHDQGasGaugeControl` only answers questions. On iOS 10 a
+plug-in of backboardd asks and passes the level to `AppleARMPMUCharger`. iOS 6's plug-in for it does not do that here, so the level stayed
+at the 100% the charger driver assumed at start (`CapacityEstimated`). `n0ir_gauge` does it now, every 20 seconds.
+
+- Selector 8 of the gauge driver reads one register. It needs the entitlement `com.apple.gasgauge.user-access-device`.
+- The charger driver takes the values as properties. With `CurrentCapacity` but without `TimeRemaining` it ignores them all and still
+  returns success.
+- Once it got a level, it no longer guesses: without the service the last one stays.
+- `n0ir_gauge` without `-s` prints the values. The tested battery: 1289 of 1550 mAh after 1643 cycles.
+- Not checked: the level while the battery empties, and what happens at 0%. `AtCriticalLevel` is not passed on.
+
 ### Later, or never
 
 - **Calls and mobile data.** The modem needs firmware that Apple signs for that one phone, which sends its identifiers to Apple. iPhone6,1
   port has it registered on a network; calls, SMS and data are untested there.
-- **Touch ID.** Needs Secure Enclave firmware signed for that one phone. A refused one makes it panic.
+- **Touch ID.** Needs Secure Enclave firmware signed for that one phone. A refused one makes it panic. [Sundance][sundance] has it working
+  on iPhone6,1 ("few tries so far"): Apple still signs iOS 10.3.3 (14G60) for it. The request holds the phone's ECID and the SEP nonce of
+  that start, so the firmware has to be fetched and restored within one start. After that `seputil` loads it at every start, once the home
+  screen is up. It also needs a way through our AppleKeyStore stub, iOS 10's `biometrickitd`, and tweaks for unlocking and Settings.
 
 Neither starts without the owner's explicit yes. Until then iPhone6,1 behaves like iPod7,1 with an earpiece, and says so before
 installing.
@@ -349,3 +365,5 @@ might start on it, because the chip's own drivers are the same. What stands in t
 - The A10 checks in hardware that kernel code does not change after the start. n0ir changes it before, so this should not matter.
 
 A first check would only compare the two device trees, and needs no device.
+
+[sundance]: https://github.com/RosemGuy/Sundance

@@ -1,7 +1,7 @@
 # n0ir - iOS 6 on 64-bit iOS devices.
 # Copyright (C) 2026  n0ir contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Kernel patch finders for the iPod7,1 iOS 10.2.1 (14D27) kernelcache.
+"""Kernel patch finders for iOS 10.2.1 (14D27) kernelcaches.
 
 Each patch locates its site by cross-referencing a stable C-string (see
 arm64.py), never a fixed offset, so it survives rebuilds and fails loudly on
