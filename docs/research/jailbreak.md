@@ -28,6 +28,22 @@ The variable is removed from services without tweaks, because the 64-bit shader 
 Icons are drawn once by `lsd` and kept in `Library/Caches/com.apple.IconsCache`. When tweaks were on at the last start and are off now, or the
 other way round, `n0ir_tweaks` deletes them so that they are drawn again.
 
+## Crashes that did not end SpringBoard
+
+Substrate's handler in SpringBoard notes the crash for safe mode and raises the signal again. It relies on `SA_RESETHAND` (flags `0x44`) to
+have removed the handler. The kernel ignores that flag for `SIGILL` and `SIGTRAP`, so the handler ran forever and opened its marker file each
+time without closing it. All 256 files SpringBoard may open were used up: Activator could not save, icons were missing, and a screenshot ended
+in an exception. `n0ir_tweaks` now removes the handler before it runs.
+
+| Test program with Substrate's flags, iPhone6,1 | Before | Now |
+|---|---|---|
+| `SIGSEGV` | ends | ends |
+| `SIGILL` | handler runs again and again | ends |
+| `SIGTRAP` | handler runs again and again | ends |
+
+Open: the fault behind it, seen once on 2026-12-28, 4 s after SpringBoard started, in libxpc while it kept a connection for an incoming
+message (`0x393a0624`). No crash log was saved: iOS 6 stops at a fixed number of them, and that was reached.
+
 ## Apps that start through a script
 
 Some apps are a bash script that ends in `exec` of the real program. backboardd holds each app's task name and takes its death for the app's end. On iOS 6

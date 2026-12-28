@@ -16,6 +16,7 @@
 #include <mach-o/loader.h>
 #include <mach-o/nlist.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -347,6 +348,30 @@ static kern_return_t info_of(task_name_t name, task_flavor_t flavor, task_info_t
     return kr;
 }
 
+/* Substrate notes a crash of SpringBoard for safe mode and raises the signal again, counting on SA_RESETHAND to have
+ * removed its handler. The kernel ignores that flag for SIGILL and SIGTRAP, with which libxpc and libdispatch stop a
+ * program: the handler ran forever and used up all 256 files SpringBoard may open, so icons and settings went
+ * missing. */
+static struct sigaction noted[2];
+
+static void once(int signal, siginfo_t *info, void *context) {
+    struct sigaction standard = {0};
+    sigaction(signal, &standard, 0);
+    noted[signal == SIGTRAP].sa_sigaction(signal, info, context);
+}
+
+static void end_after_crash(void) {
+    static const int signals[] = {SIGILL, SIGTRAP};
+    for (int i = 0; i < 2; i++) {
+        if (sigaction(signals[i], 0, &noted[i]) || (uintptr_t)noted[i].sa_sigaction <= 1) {
+            continue; /* the default action, or ignored */
+        }
+        struct sigaction action = noted[i];
+        action.sa_sigaction = once;
+        sigaction(signals[i], &action, 0);
+    }
+}
+
 __attribute__((used, section("__DATA,__interpose"))) static const struct {
     const void *ours, *theirs;
 } swaps[] = {{(const void *)name_for_pid, (const void *)task_name_for_pid},
@@ -382,4 +407,7 @@ __attribute__((constructor)) static void start(void) {
     }
     _dyld_register_func_for_add_image(loaded);
     dlopen(substrate, RTLD_LAZY);
+    if (!strcmp(program, "SpringBoard")) {
+        end_after_crash();
+    }
 }

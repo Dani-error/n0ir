@@ -270,7 +270,8 @@ One at a time, each with its own test: camera and flash, location, video, vibrat
 
 ### 7. Jailbreak
 
-Installed over SSH on 2026-12-28: Cydia opens, a tweak works, no service crashed. To check: a restart, removing it.
+Installed over SSH on 2026-12-28: Cydia opens, a tweak works, no service crashed. Tweaks load after a restart too. Activator failed
+once after one: `docs/research/jailbreak.md`, "Crashes that did not end SpringBoard". To check: removing it.
 `n0ir_tweakfix` is now built per model, with `PROGRAM_PAGE_SIZE` from `model.h`.
 
 | | iPod7,1 | iPhone6,1 |

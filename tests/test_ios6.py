@@ -598,6 +598,14 @@ class TestMisc(unittest.TestCase):
         self.assertIn("DISPATCH_SOURCE_TYPE_PROC, pid, DISPATCH_PROC_EXIT", src)
         self.assertLess(src.index('in_backboardd = !strcmp(program, "backboardd")'), src.index("wanted(program))) {"))
 
+    def test_a_trap_in_springboard_ends_it(self):
+        """The kernel never removes a handler for SIGILL and SIGTRAP, so Substrate's ran forever."""
+        with open(os.path.join(os.path.dirname(images.__file__), "../tools/device/tweaks/n0ir_tweaks.c")) as f:
+            src = f.read()
+        self.assertIn("signals[] = {SIGILL, SIGTRAP}", src)
+        self.assertLess(src.index("sigaction(signal, &standard, 0);"), src.index(".sa_sigaction(signal, info, context);"))
+        self.assertLess(src.index("dlopen(substrate, RTLD_LAZY);"), src.index("        end_after_crash();"))
+
     def test_booting_without_tweaks_only_adds_a_word(self):
         with open(os.path.join(os.path.dirname(images.__file__), "../tools/device/tweaks/n0ir_tweaks.c")) as f:
             self.assertIn(f'#define NO_TWEAKS "{images.NO_TWEAKS}"', f.read())
