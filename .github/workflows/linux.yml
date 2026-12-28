@@ -17,16 +17,16 @@ jobs:
       - run: python3 -m venv .venv && .venv/bin/pip install -e .
       - run: tools/scripts/build_host.sh work/tools
       - run: .venv/bin/n0ir doctor
-      - name: the device's programs
+      - name: the programs of every model
         run: |
-          .venv/bin/n0ir --device iPod7,1 tools --yes
-          ls -l work/ios6_helpers work/iPod7,1/ios6_programs
+          for model in $(ls tools/models); do .venv/bin/n0ir --device "$model" tools --yes || exit 1; done
+          ls -l work/ios6_helpers work/*/ios6_programs
       - uses: actions/upload-artifact@v4
         with:
           name: device-programs
           path: |
             work/ios6_helpers
-            work/iPod7,1/ios6_programs
+            work/*/ios6_programs
       - name: tests
         run: |
           .venv/bin/python -m unittest 2>&1 | tee tests.log && exit

@@ -281,6 +281,7 @@ struct sigaction {
 };
 
 #define sa_sigaction __sigaction_u.sa_sigaction
+int sigaction(int, const struct sigaction *restrict, struct sigaction *restrict);
 
 int atexit(void (*)(void));
 const char *getprogname(void);
