@@ -323,7 +323,47 @@ at the 100% the charger driver assumed at start (`CapacityEstimated`). `n0ir_gau
   returns success.
 - Once it got a level, it no longer guesses: without the service the last one stays.
 - `n0ir_gauge` without `-s` prints the values. The tested battery: 1289 of 1550 mAh after 1643 cycles.
-- Not checked: the level while the battery empties, and what happens at 0%. `AtCriticalLevel` is not passed on.
+- Seen on 2026-12-28 with sleep switched off: 98% to 91% in the first hour at about 63 mA, 1% after 17.5 hours, then rising on the charger.
+- Not checked: what happens at 0%. `AtCriticalLevel` is not passed on.
+
+### Deep sleep
+
+The Touch ID sensor's driver hangs the kernel on the way to sleep, most likely because it waits for the Secure Enclave, which does not
+run. The modem, which has no firmware, ends every sleep after less than a second. `hidden` in `n0ir/devices/iphone6_1.py` keeps the
+drivers of both from loading.
+
+How it was found, on 2026-12-28. Unplugged and locked, iPhone6,1 hung twice, was not on USB afterwards and needed a forced restart. The
+log of the second time ends seconds after nothing prevented system sleep any more. With `SleepDisabled` set on `IOPMrootDomain` it wakes,
+but never sleeps.
+
+Read in the code and ruled out. The tested phone's LLB is iBoot-4513.270.14, the version in iOS 12.5.8:
+
+- The hand-over to that LLB. Marker, wake signal, memory regions and locks are the same as in iOS 10.2.1's iBSS.
+- ApplePMGR's wait for the Secure Enclave. N51AP's device tree has no `function-sep_sleep_prep`.
+
+Started once without `debug=0x2014e`, so that a panic restarts the phone: it stayed black, and went to recovery mode when the cable was
+plugged in. The storage controller then reported that no panic log was ever written (`PANICLOG not yet written`; the area is `disk3`, and
+reading it needs the entitlement `com.apple.private.security.disk-device-access`).
+
+After a normal start the phone hung within about 3 minutes of being locked and unplugged. Holding Power alone for 5 seconds did not
+start it, so it had not switched off.
+
+It hangs before it sleeps. A kernel without the "SUSP" mark (the copy at `0xfffffff007184df4`) cannot be resumed by the LLB, so Home should
+start the phone from scratch. It stayed black. The first try, without `swd_panic=0`, ended in recovery mode by itself: the kernel's
+sleep/wake watchdog panics when a change takes longer than 180 seconds (`swd_timeout`).
+
+With entries hidden in the device tree, so that their drivers do not load:
+
+| Hidden | Result |
+|---|---|
+| Modem and `usb-ehci0` | Hangs |
+| Also Wi-Fi and `usb-ehci1` | Hangs |
+| Also the Touch ID sensor, battery gauge, light sensor, video encoder and modem audio | Slept for 4 minutes and woke with Home |
+| Only the Touch ID sensor | Slept 9 times in 6 minutes, 0.8 seconds each; the kernel gives `baseband` as the reason |
+| The Touch ID sensor, modem and `usb-ehci0`: `n0ir boot` | Slept for 2 minutes 39 seconds and woke with Home |
+
+Open: how much battery a night takes. Each sleep also comes at least 30 seconds late, because `UserEventAgent` does not
+answer in time (`PM notification timeout`).
 
 ### Later, or never
 

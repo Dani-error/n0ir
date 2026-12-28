@@ -19,7 +19,8 @@ iPhone 5s, 2013
 - Front camera, video recording (720p) and playback, torch
 - Compass, proximity sensor, automatic brightness
 - Location over Wi-Fi, tested with the tweaks MapsX and tlsfix
-- Battery level, read from the battery's own gauge
+- Battery level, read from the battery's own gauge, and charging
+- Deep sleep, waking with the Home button
 - Cydia and tweaks
 
 ## What does not
@@ -27,13 +28,12 @@ iPhone 5s, 2013
 - Calls, SMS, mobile data and GPS. The modem needs firmware that Apple signs for each single phone.
 - Touch ID. It needs firmware signed for that one phone, too.
 - The rear camera, and with it rear photos and the flash: on the tested unit it gives no picture most of the time. The cause is not known.
-- Waking up, at least once: left unplugged with the screen off, the phone did not turn on again and had to be restarted (2026-12-28). The
-  cause is not known yet.
 - What does not work [on any device](../../README.md#what-to-expect).
 
 ## Not confirmed yet
 
-- The battery percentage below 97%, and what happens at 0%
+- How long the battery lasts with the screen off
+- What happens when the battery reaches 0%
 - The earpiece, the AirPods microphone
 - Removing the jailbreak
 - Units with other parts: a TDK or USI radio module has no Bluetooth yet, and an IMX149 or OV9760 camera is not known to n0ir
