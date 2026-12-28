@@ -24,7 +24,6 @@ compile system n0ir_passcode
 link_library n0ir_passcode "$COREFOUNDATION"
 
 # ---- jailbreak
-program tweaks n0ir_tweakfix
 compile tweaks n0ir_tweaks
 link_library n0ir_tweaks
 

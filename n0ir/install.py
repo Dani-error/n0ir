@@ -20,7 +20,7 @@ from dataclasses import dataclass
 
 from . import agent, boot, bootlogo, console, devicetools, dfu, firmware, flash, gpt, hfs, images, ios6, sources, toolchain
 from . import jailbreak as jb
-from .devices import IPOD7_1, Profile
+from .devices import ALL, IPOD7_1, Profile
 from .errors import DeviceError, N0irError
 from .devicetools import fingerprint, script, tool
 from .parts import Gpu
@@ -90,11 +90,6 @@ def _need_space(size: int) -> None:
         raise N0irError(f"{sources.human(size)} of free space needed in {sources.home()}, {sources.human(free)} left")
 
 
-def need_jailbreaks() -> None:
-    if not DEVICE.jailbreaks:
-        raise N0irError(f"there is no jailbreak for {DEVICE.product_type} yet: tweaks are only converted for 16 KB pages")
-
-
 def build_tools(opt: Options) -> None:
     """`n0ir tools`: only build the device's programs, without Apple's firmware."""
     check_computer()
@@ -111,8 +106,6 @@ def prepare(opt: Options, *, system: bool = True) -> dict[str, str]:
 
     Returns where the inputs are, by name. `system` False: only the installer, not iOS 6's files.
     """
-    if opt.jailbreak:
-        need_jailbreaks()
     # Until the first install, the installer's kernel must not be able to write.
     writing = (DEVICE.reached("install") or opt.untested) and not opt.full_kernel
     check_computer()
@@ -133,7 +126,8 @@ def prepare(opt: Options, *, system: bool = True) -> dict[str, str]:
 
     console.step("Building the device's files (only what changed)")
     ours = [os.path.join(sources.VENDOR, m) for m in sources.MODULES if "/" not in m and m != "x264"]
-    if new := todo("tools", toolchain.BUILT, *tool("scripts/build_host.sh", "device/tweaks/n0ir_tweakfix.c"), *ours):
+    pages = [f"{d.product_type} {d.page_size:#x}" for d in ALL]         # one tweak converter for each
+    if new := todo("tools", toolchain.BUILT, *tool("scripts/build_host.sh", "device/tweaks/n0ir_tweakfix.c"), *pages, *ours):
         script("gaster, img4 and iBoot64Patcher", *tool("scripts/build_host.sh"), path(toolchain.BUILT))
         memory.set("tools", new)
     devicetools.build(path(HELPERS), found[sources.FFMPEG.name], memory, model=DEVICE.product_type,
@@ -415,13 +409,18 @@ def _over(what: list[flash.Item], more: list[flash.Item]) -> list[flash.Item]:
     return [i for i in what if i.name not in names] + more
 
 
+def converter() -> str:
+    """The tweak converter for this computer; it depends on the page size, so every model has its own."""
+    return path(f"{toolchain.BUILT}/tweakfix_{DEVICE.product_type}")
+
+
 def jailbreak_files(image: str) -> jb.Tree:
     """Cydia and what comes with it, for the prepared iOS 6."""
     console.step("Preparing the jailbreak")
     debs = jb.fetch(path(DEBS))
     ours = [*ios6.Live(DEVICE, path(TREE), "").tree_files(), ios6.CACHE]
     with sources.mounted(image) as stock:
-        return jb.build(debs, stock, path(HELPERS), path(f"{toolchain.BUILT}/tweakfix_host"), ours)
+        return jb.build(debs, stock, path(HELPERS), path(PROGRAMS), converter(), ours)
 
 
 def jailbreak(live: ios6.Live | None, *, add: bool = True) -> None:
@@ -429,7 +428,6 @@ def jailbreak(live: ios6.Live | None, *, add: bool = True) -> None:
 
     `live`: iOS 6 running, over SSH. Without it the installer adds it, from DFU.
     """
-    need_jailbreaks()
     if not add:
         if live is None:
             raise N0irError("removing the jailbreak needs iOS 6 running, with SSH on it (docs/install.md); "
@@ -438,8 +436,11 @@ def jailbreak(live: ios6.Live | None, *, add: bool = True) -> None:
         jb.remove(live)
         console.ok("Cydia, its packages and the added certificates are gone")
         return
+    if live is None and not DEVICE.reached("install"):          # prepare() keeps its installer from writing
+        raise N0irError(f"{DEVICE.product_type} is at \"{DEVICE.status}\", so the jailbreak can only be added over SSH, with iOS 6 "
+                        "running, or together with iOS 6: `n0ir install --untested --jailbreak`, which erases the device")
     image = path("ios6_root.dmg")
-    if not (ready(INSTALLER) and os.path.isfile(image)):
+    if not (ready(INSTALLER) and os.path.isfile(image) and os.path.isfile(converter())):
         raise N0irError("the files are not built yet; run `n0ir prepare` first")
     tree = jailbreak_files(image)
     if live:

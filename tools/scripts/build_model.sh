@@ -34,6 +34,11 @@ build_bluetooth_audio() {
     link_library n0ir_btaudio
 }
 
+# The tweak converter for the device. build_host.sh makes the same one for the computer.
+build_tweaks() {
+    program tweaks n0ir_tweakfix
+}
+
 # iOS 10's GPU libraries on iOS 6; so far for the A8 only.
 build_gpu() {
     bare_program gpu n0ir_chroot

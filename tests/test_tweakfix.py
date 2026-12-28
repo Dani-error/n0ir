@@ -58,7 +58,19 @@ def fat(*slices: bytes) -> bytes:
     return b"".join([out.ljust(0x4000, b"\0")] + [s.ljust(0x4000, b"\0") for s in slices])
 
 
-class TestTweakfix(unittest.TestCase):
+def hooks() -> tuple[bytes, bytes]:
+    """Substrate's routine that puts a changed page in place, and ours."""
+    with open(os.path.join(HERE, "../tools/device/tweaks/n0ir_tweakfix.c")) as f:
+        source = f.read()
+    was, now = (bytes(int(x, 16) for x in re.findall(r"0x(..)", re.search(name + r"\[\] = \{(.*?)\}", source, re.S)[1]))
+                for name in ("by_file", "by_memory"))
+    return was, now
+
+
+class Converter(unittest.TestCase):
+    """The converter of one model."""
+    model = "iPod7,1"
+
     @classmethod
     def setUpClass(cls):
         cls.tools = tempfile.mkdtemp()
@@ -66,6 +78,7 @@ class TestTweakfix(unittest.TestCase):
         cls.exe = os.path.join(cls.tools, "tweakfix")
         linux = [] if sys.platform == "darwin" else ["-DN0IR_OPENSSL"]
         subprocess.run(["cc", *linux, "-Wno-deprecated-declarations", "-fsanitize=address,undefined", "-fno-sanitize-recover",
+                        "-I", os.path.join(HERE, "../tools/models", cls.model),
                         os.path.join(HERE, "../tools/device/tweaks/n0ir_tweakfix.c"), "-o", cls.exe, *(["-lcrypto"] if linux else [])], check=True, capture_output=True)
 
     def setUp(self):
@@ -83,15 +96,6 @@ class TestTweakfix(unittest.TestCase):
         self.assertEqual(os.stat(path).st_mode & 0o7777, 0o755)
         with open(path, "rb") as f:
             return f.read()
-
-    def test_an_old_library_is_converted_and_its_signature_fits(self):
-        got = self.convert("a.dylib", library(0x3000))
-        self.assertEqual(got, library(0x4000))
-        self.assertEqual(got[:0x3000], ios6.realign_linkedit_16k(library(0x3000))[:0x3000])
-
-    def test_a_good_library_and_other_files_are_not_touched(self):
-        for data in (library(0x4000), library(0x3000, filetype=2), library(0x3000, magic=0xFEEDFACF), b"#!/bin/sh\n" * 9, b""):
-            self.assertEqual(self.convert("a", data), data)
 
     def check_signature(self, code: bytes, was: bytes) -> None:
         """Every page hash and the lengths in the headers are right, and the program itself is the same."""
@@ -111,6 +115,17 @@ class TestTweakfix(unittest.TestCase):
         for i in range(pages):
             self.assertEqual(cd[hashes + 20 * i:hashes + 20 * i + 20], hashlib.sha1(code[i * 4096:min((i + 1) * 4096, limit)]).digest())
         self.assertEqual(cd[hashes - 40:hashes - 20], hashlib.sha1(code[at + req_at:at + total]).digest())
+
+
+class TestTweakfix(Converter):
+    def test_an_old_library_is_converted_and_its_signature_fits(self):
+        got = self.convert("a.dylib", library(0x3000))
+        self.assertEqual(got, library(0x4000))
+        self.assertEqual(got[:0x3000], ios6.realign_linkedit_16k(library(0x3000))[:0x3000])
+
+    def test_a_good_library_and_other_files_are_not_touched(self):
+        for data in (library(0x4000), library(0x3000, filetype=2), library(0x3000, magic=0xFEEDFACF), b"#!/bin/sh\n" * 9, b""):
+            self.assertEqual(self.convert("a", data), data)
 
     def test_a_program_without_a_signature_gets_one(self):
         got = self.convert("tool", unsigned_program())
@@ -188,10 +203,7 @@ class TestTweakfix(unittest.TestCase):
 
     def test_substrate_hooks_in_memory(self):
         """It wrote and loaded a library for every hook, which held up the disk for 10 to 15 s of every start."""
-        with open(os.path.join(HERE, "../tools/device/tweaks/n0ir_tweakfix.c")) as f:
-            source = f.read()
-        was, now = (bytes(int(x, 16) for x in re.findall(r"0x(..)", re.search(name + r"\[\] = \{(.*?)\}", source, re.S)[1]))
-                    for name in ("by_file", "by_memory"))
+        was, now = hooks()
         self.assertEqual(len(was), len(now))
         names, moved = b"\0TMPDIR\0%s/x\0/tmp\0", b"\0N0TDIR\0%s/x\0/n0t\0"
         got = self.convert("CydiaSubstrate", library(0x4000, names + was))
@@ -209,6 +221,37 @@ class TestTweakfix(unittest.TestCase):
     def test_an_unknown_substrate_is_left_alone(self):
         data = library(0x4000, b"something else")
         self.assertEqual(self.convert("SubstrateLoader.dylib", data, 1), data)
+
+
+class TestWith4KbPages(Converter):
+    """iOS 6's libraries fit as they are; what the kernel and iOS 6 need stays."""
+    model = "iPhone6,1"
+
+    def test_libraries_and_the_loaders_check_are_left_alone(self):
+        for data in (library(0x3000), library(0x4000), fat(library(0x3000), library(0x3000))):
+            self.assertEqual(self.convert("a.dylib", data), data)
+        os.remove(os.path.join(self.dir, "a.dylib"))
+        for text in (WAS, b"another version"):
+            self.assertEqual(self.convert("SubstrateLoader.dylib", library(0x3000, text)), library(0x3000, text))
+
+    def test_programs_still_get_a_signature(self):
+        got = self.convert("tool", fat(unsigned_program(), library(0x3000, filetype=2)))
+        parts = [struct.unpack_from(">5I", got, 8 + 20 * i) for i in range(2)]
+        self.assertEqual([(p[2] % 0x4000, p[4]) for p in parts], [(0, 14), (0, 14)])
+        code = got[parts[0][2]:parts[0][2] + parts[0][3]]
+        self.check_signature(code, unsigned_program())
+        link = 28 + struct.unpack_from("<I", unsigned_program(), 20)[0] - 56
+        self.assertEqual(struct.unpack_from("<I", code, link + 28)[0], 0x1000)
+
+    def test_substrates_hooks_and_64_bit_programs_are_still_changed(self):
+        names, moved = b"\0TMPDIR\0%s/x\0/tmp\0", b"\0N0TDIR\0%s/x\0/n0t\0"
+        was, now = hooks()
+        self.assertEqual(self.convert("CydiaSubstrate", library(0x3000, names + was)), library(0x3000, moved + now))
+        os.remove(os.path.join(self.dir, "CydiaSubstrate"))
+        both = bytearray(fat(library(0x3000, filetype=2), library(0x3000, magic=0xFEEDFACF, filetype=2)))
+        both[28:32] = struct.pack(">I", 0x0100000C)
+        got = self.convert("tool", bytes(both))
+        self.assertEqual((got[28:32], got[32:]), (struct.pack(">I", 0x7F00000C), bytes(both[32:])))
 
 
 if __name__ == "__main__":

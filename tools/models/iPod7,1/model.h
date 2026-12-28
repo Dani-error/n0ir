@@ -1,6 +1,9 @@
 /* iPod7,1: N102AP, A8 (T7000). The values our shared programs need; tools/README.md explains each one. */
 #pragma once
 
+/* its kernel's own */
+#define PROGRAM_PAGE_SIZE 0x4000u
+
 #define CPU_SPEED_CONTROLLER "AppleT7000CLPC"
 
 /* AppleBCMWLANCore, BCM4345 */

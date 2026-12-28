@@ -237,10 +237,10 @@ class TestBuildTree(Tmp):
         return ios6.build_tree(IPOD7_1, os.path.join(self.dir, "root"), os.path.join(self.dir, "out"), **{"helpers": self.helpers, **kw})
 
     def test_the_tweak_converter_is_left_to_the_jailbreak(self):
-        self.file("helpers/n0ir_tweakfix", b"program")
+        programs = os.path.dirname(self.file("programs/n0ir_tweakfix", b"program"))
         self.assertNotIn(ios6.TWEAKFIX_TOOL, self.build())
         self.assertFalse(os.path.exists(os.path.join(self.dir, "out", ios6.TWEAKFIX_JOB)))
-        ios6._add_tweakfix(os.path.join(self.dir, "out"), self.helpers)
+        ios6._add_tweakfix(os.path.join(self.dir, "out"), programs)
         with open(os.path.join(self.dir, "out", ios6.TWEAKFIX_JOB), "rb") as f:
             job = plistlib.load(f)
         self.assertEqual(job["ProgramArguments"], ["/" + ios6.TWEAKFIX_TOOL, "--watch"])

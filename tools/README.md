@@ -32,15 +32,16 @@ differs is a value in `model.h`, or in `camera.h` for the camera.
 
 | `model.h` | |
 |---|---|
+| `PROGRAM_PAGE_SIZE` | page size of 32-bit programs, as `page_size` in the profile: whether old tweaks have to be converted for 16 KB pages |
 | `CPU_SPEED_CONTROLLER` | class of the CPU speed driver in this chip's iOS 10 kernel |
 | `WIFI_FILE_SIZE`, `WIFI_REQUEST_SIZE` | how the Wi-Fi driver wants file sizes, and the bytes of the whole request |
 
-`programs` lists what to build with it, one name per line: `cpu_speed`, `wifi`, `gpu`, `camera`, `bluetooth_audio`.
+`programs` lists what to build with it, one name per line: `cpu_speed`, `wifi`, `gpu`, `camera`, `tweaks`, `bluetooth_audio`.
 Each is a function in `scripts/build_model.sh`. `camera` also needs a `camera.h` with the sensors. `gpu` is the same for the A7 and the A8.
 
 To add a model:
 
-1. Copy a folder in `models/`, change the values, and list only `cpu_speed` and `wifi` at first.
+1. Copy a folder in `models/`, change the values, and list only `cpu_speed`, `wifi` and `tweaks` at first.
 2. Add its profile to `n0ir/devices/`, with the matching parts. `tests/test_portable.py` checks that both agree.
 3. `n0ir --device <model> tools` builds its programs, into `work/<model>/ios6_programs/`.
 
@@ -51,7 +52,7 @@ To add a model:
 | `build_device.sh` | what is the same for every model; it runs `build_installer.sh` |
 | `build_model.sh` | what `models/<model>/programs` lists; for `gpu` it runs `build_gpu_compat.sh` and `build_gl_redirector.sh` |
 | `build_video_encoder.sh`, `build_video_decoder.sh` | the video plug-ins, with x264 and FFmpeg |
-| `build_host.sh` | gaster, img4, iBoot64Patcher and the tweak converter, for the computer |
+| `build_host.sh` | gaster, img4, iBoot64Patcher and a tweak converter per model, for the computer |
 | `build_linker.sh` | Apple's linker, for computers without Xcode |
 | `lib/toolchain.sh` | compiler, linker and signing: `xcode.sh` or `portable.sh` |
 | `lib/programs.sh` | how one 32-bit program or library is built |

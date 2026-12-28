@@ -1,4 +1,8 @@
-/* n0ir_tweakfix [--watch] [file or folder ...]: make what jailbreak packages install run on the A8 and this kernel.
+/* n0ir_tweakfix [--watch] [file or folder ...]: make what jailbreak packages install run on this model and this kernel.
+ *
+ * Built for each model, with the page size of its 32-bit programs from model.h. The next two paragraphs are for 16 KB
+ * pages; with 4 KB ones these libraries fit as they are and Substrate's own check lets them through. All the rest
+ * comes from the kernel and iOS 6, and is needed on every model.
  *
  * Libraries of iOS 6's time have 4 KB segments. __LINKEDIT then starts in the 16 KB page where __DATA ends, that page
  * becomes read-only and dyld dies writing to __DATA (SIGBUS). Moving only __LINKEDIT's address to the next 16 KB
@@ -33,7 +37,7 @@
  *
  * A file is replaced by rename, never written in place: the kernel keeps a signature per inode, and it may be in use.
  *
- * Build: tools/scripts/build_device.sh.  SPDX-License-Identifier: GPL-2.0-or-later */
+ * Build: tools/scripts/build_model.sh, and build_host.sh for the computer.  SPDX-License-Identifier: GPL-2.0-or-later */
 #ifdef N0IR_OPENSSL /* on a Linux computer, which only converts packages */
 #include <openssl/sha.h>
 #define CC_SHA1(data, size, out)   SHA1(data, size, out)
@@ -50,10 +54,17 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "model.h"
+
 typedef unsigned char u8;
 typedef unsigned int u32;
-#define PAGE   0x4000u
-#define SUFFIX ".n0irfix"
+#define PAGE     PROGRAM_PAGE_SIZE
+#define OLD_PAGE 0x1000u /* what the libraries of iOS 6's time are made for */
+#define SUFFIX   ".n0irfix"
+
+/* Where the parts of a universal file start, as a power of two: the most any model needs. */
+#define PART_SHIFT 14
+#define PART       (1u << PART_SHIFT)
 
 /* The first word of a 32-bit program, of its signature, and of the page hashes in there */
 #define MACH_O_32      0xfeedface
@@ -232,14 +243,14 @@ static int thin(u8 *s, u32 size, int which) {
     }
     if (link && (read_le(s + link + 24) & (PAGE - 1))) {
         u32 va = read_le(s + link + 24);
-        if (va > 0xffffc000u) {
+        if (va > 0u - PAGE) {
             return -1;
         }
         write_le(s + link + 24, (va + PAGE - 1) & ~(PAGE - 1));
         change[changes].at = link + 24;
         change[changes++].len = 4;
     }
-    if (which == LOADER) {
+    if (which == LOADER && PAGE > OLD_PAGE) {
         /* cmp r5,#0x38; blo fail; cmp r4,#0; beq next; ldr r0,[r4,#0x18]; ldr r1,[sp]   ("% getpagesize()" follows)
          * ->  ldrb r0,[r4,#10]; cmp r0,#'L'; bne next; nop    only "__LINKEDIT" has an L there */
         static const u8 was[] = {0x38, 0x2d, 0x0e, 0xd3, 0x00, 0x2c, 0x07, 0xd0, 0xa0, 0x69, 0x00, 0x99};
@@ -430,7 +441,7 @@ static u8 *sign_file(const u8 *d, u32 size, const char *name, u32 *newsize) {
         if ((part[i] = sign(d + from, len[i], name, &len[i]))) {
             any = 1;
         }
-        end = ((end ? end : 8 + n * 20) + PAGE - 1) & ~(PAGE - 1);
+        end = ((end ? end : 8 + n * 20) + PART - 1) & ~(PART - 1);
         end += len[i];
     }
     if (!any || !(out = calloc(1, end))) {
@@ -439,11 +450,11 @@ static u8 *sign_file(const u8 *d, u32 size, const char *name, u32 *newsize) {
     memcpy(out, d, 8 + n * 20);
     end = 8 + n * 20;
     for (u32 i = 0; i < n; i++) {
-        end = (end + PAGE - 1) & ~(PAGE - 1);
+        end = (end + PART - 1) & ~(PART - 1);
         memcpy(out + end, part[i] ? part[i] : d + read_be(d + 8 + 20 * i + 8), len[i]);
         write_be(out + 8 + 20 * i + 8, end);
         write_be(out + 8 + 20 * i + 12, len[i]);
-        write_be(out + 8 + 20 * i + 16, 14);
+        write_be(out + 8 + 20 * i + 16, PART_SHIFT);
         end += len[i];
     }
     *newsize = end;

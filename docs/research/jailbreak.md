@@ -42,6 +42,8 @@ does, so it starts again when reopened. This looks like iOS 6's own rule and was
 Tweaks from 2013 have 4 KB segments, which end in SIGBUS here. `n0ir_tweakfix` moves `__LINKEDIT` to a 16 KB boundary and recomputes the
 page hashes in the signature. It runs as a service and waits on the folders with `kqueue`.
 
+This step and the edit of Substrate's loader are only for 16 KB pages (iPod7,1). On iPhone6,1, with 4 KB pages, both are left out.
+
 It also changes:
 
 - **Substrate's loader**, which refuses such tweaks. It now checks only `__LINKEDIT`, so an unconverted tweak is skipped.

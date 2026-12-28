@@ -20,7 +20,7 @@
 
 | Folder | Made by | Contents |
 |---|---|---|
-| `tools` | `tools/scripts/build_host.sh` | gaster, img4, iBoot64Patcher and the tweak converter, for the computer |
+| `tools` | `tools/scripts/build_host.sh` | gaster, img4, iBoot64Patcher and a tweak converter per model, for the computer |
 | `ssh_root` | `jailbreak.py` | OpenSSH and bash, with `--ssh` |
 | `ios6_helpers` | `devicetools.py` | our programs and plug-ins for every device, built from `tools/device/` |
 | `ios6_programs` | `devicetools.py` | those that depend on the model, built with `tools/models/<model>/` |

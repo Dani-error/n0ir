@@ -27,8 +27,6 @@ def _options(args) -> install.Options:
         if not sys.stdin.isatty():
             console.warn("nobody to ask: passwords will not be saved (--keychain changes that)")
     jailbreak = args.jailbreak if args.jailbreak is not None else kept.get("jailbreak")
-    if args.jailbreak is None and not install.DEVICE.jailbreaks:
-        jailbreak = False
     if jailbreak is None:
         console.step("Jailbreak")
         console.info("Optional: Cydia, to install tweaks and other software Apple did not approve, and current certificates")

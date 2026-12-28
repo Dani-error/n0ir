@@ -287,8 +287,8 @@ def diversions(rels) -> bytes:
     return "".join(out).encode()
 
 
-def build(debs: list[str], rootfs: str, helpers: str, tool: str, protect: list[str] = ()) -> Tree:
-    """`rootfs` is stock iOS 6, `helpers` as for ios6.build_tree and `tool` the converter for this computer.
+def build(debs: list[str], rootfs: str, helpers: str, programs: str, tool: str, protect: list[str] = ()) -> Tree:
+    """`rootfs` is stock iOS 6, `helpers` and `programs` as for ios6.build_tree. `tool` is this model's converter for the computer.
 
     `protect`: the files n0ir made or changed in iOS 6, which no package may replace or delete."""
     tree = Tree()
@@ -321,7 +321,7 @@ def build(debs: list[str], rootfs: str, helpers: str, tool: str, protect: list[s
     packaged = set(tree.files) - {".cydia_no_stash"}
     tree.add(APPS_LIBRARY, ios6._helper(helpers, "n0ir_tweaks.dylib"), 0o755)
     with tempfile.TemporaryDirectory() as tmp:
-        for rel in ios6._add_tweakfix(tmp, helpers):
+        for rel in ios6._add_tweakfix(tmp, programs):
             tree.add(rel, _file(os.path.join(tmp, rel)), os.stat(os.path.join(tmp, rel)).st_mode & 0o7777)
     tree.add(LAUNCHD_CONF, LAUNCHD_CONF_TEXT)
     tree.add(ios6.SPRINGBOARD_PLIST, springboard_job(ios6._read(rootfs, ios6.SPRINGBOARD_PLIST)))

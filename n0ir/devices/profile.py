@@ -47,11 +47,6 @@ class Profile:
         """The files and folders needed from its iOS 10 system."""
         return tuple(rel for p in self.parts for rel in p.from_ios10 + p.for_tools)
 
-    @property
-    def jailbreaks(self) -> bool:
-        """n0ir_tweakfix rewrites tweaks for 16 KB pages, which would be wrong with 4 KB ones."""
-        return self.page_size == 0x4000
-
     def reached(self, status: str) -> bool:
         order = list(STATUSES)
         return order.index(self.status) >= order.index(status)

@@ -178,9 +178,12 @@ class TestPrograms(unittest.TestCase):
         for device in devices.ALL:
             folder = os.path.join(ROOT, "tools", "models", device.product_type)
             with open(os.path.join(folder, "model.h")) as f:
-                names.add(tuple(line.split()[1] for line in f if line.startswith("#define")))
+                values = dict(line.split()[1:3] for line in f if line.startswith("#define"))
+            names.add(tuple(values))
+            self.assertEqual(int(values["PROGRAM_PAGE_SIZE"].rstrip("u"), 16), device.page_size, device.product_type)
             with open(os.path.join(folder, "programs")) as f:
                 programs = set(f.read().split())
+            self.assertIn("tweaks", programs, "every model can have the jailbreak")
             kinds = {type(p).__name__ for p in device.parts}
             for part, program in (("CpuSpeed", "cpu_speed"), ("Wifi", "wifi"), ("Gpu", "gpu"), ("Camera", "camera"),
                                   ("BluetoothAudio", "bluetooth_audio")):

@@ -270,7 +270,18 @@ One at a time, each with its own test: camera and flash, location, video, vibrat
 
 ### 7. Jailbreak
 
-Mostly shared. `n0ir_tweakfix` changes old tweaks for 16 KB pages, which would be wrong on iPhone6,1, so it has to follow the page size.
+Installed over SSH on 2026-12-28: Cydia opens, a tweak works, no service crashed. To check: a restart, removing it.
+`n0ir_tweakfix` is now built per model, with `PROGRAM_PAGE_SIZE` from `model.h`.
+
+| | iPod7,1 | iPhone6,1 |
+|---|---|---|
+| Move `__LINKEDIT` to a 16 KB boundary | yes | no: iOS 6's libraries fit 4 KB pages |
+| Substrate's check of the segments | narrowed to `__LINKEDIT` | Substrate's own: it asks `getpagesize()`, which reads the page size of the running program |
+| Substrate's hooks in memory, `/n0t`, 64-bit parts, missing signatures, `__DATA_CONST` | yes | yes: they come from the kernel's code and iOS 6, not from the page size |
+
+Both kernels have the same code for memory, apart from the 16 KB patches. All kernel patches the jailbreak needs are among iPhone6,1's 29.
+
+While the status is below `install`, `n0ir jailbreak` works only over SSH: the prepared installer cannot write.
 
 ### Later, or never
 

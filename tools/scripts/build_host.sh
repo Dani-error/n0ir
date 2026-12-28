@@ -30,13 +30,27 @@ change() {
 }
 
 # ---- gaster, img4 and the tweak converter
-TWEAKFIX=$TOOLS/device/tweaks/n0ir_tweakfix.c
+# The converter depends on the model's page size, so there is one for each: tweakfix_iPod7,1 ...
+# usage: build_tweakfix <compiler and flags> [-- <libraries>]
+build_tweakfix() {
+    local folder compiler=() libraries=()
+    while [ $# -gt 0 ] && [ "$1" != -- ]; do
+        compiler+=("$1")
+        shift
+    done
+    [ $# -eq 0 ] || libraries=("${@:2}")
+    for folder in "$TOOLS"/models/*/; do
+        quiet "${compiler[@]}" -Os -Wall -Wno-deprecated-declarations -I"$folder" \
+            -o "tweakfix_$(basename "$folder")" "$TOOLS/device/tweaks/n0ir_tweakfix.c" ${libraries[@]+"${libraries[@]}"}
+    done
+}
+
 if [ "$(uname)" = Darwin ] && [ -z "${N0IR_PORTABLE:-}" ]; then
     CXX=(xcrun clang++ -mmacosx-version-min=11.0)
     quiet make -C gaster macos
     quiet make -C img4lib/lzfse
     quiet make -C img4lib COMMONCRYPTO=1 img4
-    quiet cc -Os -Wall -Wno-deprecated-declarations -o tweakfix_host "$TWEAKFIX"
+    build_tweakfix cc
 else
     CXX=(clang++ -pthread)
     quiet make -C gaster libusb CC=clang
@@ -44,7 +58,7 @@ else
     change '/ERR_remove_state(0);/d' img4lib/libvfs/vfs_img4.c
     quiet make -C img4lib/lzfse CC=clang
     quiet make -C img4lib CC=clang LD=clang img4
-    quiet clang -Os -Wall -Wno-deprecated-declarations -DN0IR_OPENSSL -o tweakfix_host "$TWEAKFIX" -lcrypto
+    build_tweakfix clang -DN0IR_OPENSSL -- -lcrypto
 fi
 
 # ---- iBoot64Patcher
@@ -110,5 +124,5 @@ build_patcher() {
 }
 quiet build_patcher
 
-install -m 755 gaster/gaster img4lib/img4 iBoot64Patcher/iBoot64Patcher tweakfix_host "$OUT/"
+install -m 755 gaster/gaster img4lib/img4 iBoot64Patcher/iBoot64Patcher tweakfix_* "$OUT/"
 ls -l "$OUT"

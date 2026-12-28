@@ -306,9 +306,9 @@ def _add_passcode(out: str, helpers: str | None) -> list[str]:
     return [PASSCODE_LIB, PASSCODE_TOOL, PASSCODE_JOB]
 
 
-def _add_tweakfix(out: str, helpers: str | None) -> list[str]:
+def _add_tweakfix(out: str, programs: str | None) -> list[str]:
     """Convert old tweaks at every start and whenever a package installs something."""
-    _write(out, TWEAKFIX_TOOL, _helper(helpers, os.path.basename(TWEAKFIX_TOOL)), 0o755)
+    _write(out, TWEAKFIX_TOOL, _helper(programs, os.path.basename(TWEAKFIX_TOOL)), 0o755)
     job = {"Label": "com.n0ir.tweakfix", "ProgramArguments": ["/" + TWEAKFIX_TOOL, "--watch"], "RunAtLoad": True,
            "KeepAlive": True}
     _write(out, TWEAKFIX_JOB, plistlib.dumps(job, fmt=plistlib.FMT_BINARY))

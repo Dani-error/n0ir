@@ -357,12 +357,34 @@ class TestInstall(Trees):
                 install.install(install.Options(untested=True))
         sent.assert_not_called()
 
-    def test_no_jailbreak_with_4_kb_pages(self):
+    def test_the_jailbreak_uses_the_models_own_converter(self):
         self.on_iphone6_1()
-        self.assertRaisesRegex(N0irError, "no jailbreak", install.prepare, install.Options(jailbreak=True))
-        self.assertRaisesRegex(N0irError, "no jailbreak", install.jailbreak, None)
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"N0IR_HOME": d}), \
+                mock.patch.object(jailbreak, "fetch", return_value=[]), mock.patch.object(jailbreak, "build") as build, \
+                mock.patch.object(install.ios6, "Live"), mock.patch.object(install.console, "step"), \
+                mock.patch.object(install.sources, "mounted", return_value=contextlib.nullcontext("stock")):
+            install.jailbreak_files("image")
+            self.assertEqual(build.call_args.args[2:5], (f"{d}/ios6_helpers", f"{d}/iPhone6,1/ios6_programs", f"{d}/tools/tweakfix_iPhone6,1"))
+
+    def test_the_trial_installer_does_not_add_the_jailbreak(self):
+        """Below "install" its kernel cannot write."""
+        self.on_iphone6_1()
+        with mock.patch.object(install, "start_installer") as start, \
+                self.assertRaisesRegex(N0irError, "only be added over SSH"):
+            install.jailbreak(None)
+        start.assert_not_called()
+
+    def test_a_missing_converter_is_noticed(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"N0IR_HOME": d}), \
+                mock.patch.object(install, "ready", return_value=True), mock.patch.object(install, "jailbreak_files") as files:
+            open(os.path.join(d, "ios6_root.dmg"), "w").close()
+            self.assertRaisesRegex(N0irError, "n0ir prepare", install.jailbreak, mock.Mock())
+        files.assert_not_called()
+
+    def test_every_device_has_its_own_choices(self):
+        self.on_iphone6_1()
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"N0IR_HOME": d}):
-            args = cli.build_parser().parse_args(["install", "--keychain", "--ssh"])
+            args = cli.build_parser().parse_args(["install", "--keychain", "--ssh", "--no-jailbreak"])
             self.assertFalse(cli._options(args).jailbreak)
             self.assertTrue(os.path.isfile(os.path.join(d, "iPhone6,1", "choices.json")))
             self.assertFalse(os.path.exists(os.path.join(d, "choices.json")))

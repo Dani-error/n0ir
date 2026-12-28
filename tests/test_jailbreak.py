@@ -92,10 +92,11 @@ class TestPackages(unittest.TestCase):
         paths = [self.write(f"{i}.deb", d) for i, d in enumerate((cydia, substrate, sbin))]
         self.write("root/" + ios6.SPRINGBOARD_PLIST, plistlib.dumps({"Label": "sb"}))
         os.makedirs(os.path.join(self.dir, "root/usr"))
-        self.write("helpers/n0ir_tweakfix", b"program")
+        self.write("programs/n0ir_tweakfix", b"program")
         self.write("helpers/n0ir_tweaks.dylib", b"loader")
         with mock.patch.object(jailbreak.console, "ok"):
-            tree = jailbreak.build(paths, os.path.join(self.dir, "root"), os.path.join(self.dir, "helpers"), "true",
+            tree = jailbreak.build(paths, os.path.join(self.dir, "root"), os.path.join(self.dir, "helpers"),
+                                   os.path.join(self.dir, "programs"), "true",
                                    ["usr/sbin/sshd", "bin/bash", "private/etc/ssh/sshd_config",
                                     "private/var/mobile/Library/Preferences/x.plist"])
         files = tree.files
