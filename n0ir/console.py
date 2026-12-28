@@ -10,7 +10,12 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
+import shutil
 import sys
+from dataclasses import dataclass
+from select import select as ready
+from typing import Callable
 
 try:
     from ._version import __version__
@@ -77,12 +82,16 @@ def banner() -> None:
     print()
     for line in logo_lines():
         print(f"   {CYAN}{line}{RESET}")
-    print(f"\n   iOS 6 on iPod7,1  {GREY}{VERSION}{RESET}\n")
+    print(f"\n   iOS 6 on 64-bit iOS devices  {GREY}{VERSION}{RESET}\n")
 
 
 # ---------------------------------------------------------------- status lines
+def title(msg: str) -> str:
+    return f"{BLUE}==>{RESET} {BOLD}{msg}{RESET}"
+
+
 def step(msg: str) -> None:
-    print(f"{BLUE}==>{RESET} {BOLD}{msg}{RESET}")
+    print(title(msg))
 
 
 def info(msg: str) -> None:
@@ -101,9 +110,13 @@ def error(msg: str) -> None:
     print(f"{RED}✗ {msg}{RESET}", file=sys.stderr)
 
 
-def field(name: str, value: str, width: int = 10) -> None:
+def row(name: str, value: str, width: int = 10) -> str:
     """A right-aligned label and its value, for device info tables."""
-    print(f"  {GREY}{name.rjust(width)}{RESET}  {value}")
+    return f"  {GREY}{name.rjust(width)}{RESET}  {value}"
+
+
+def field(name: str, value: str) -> None:
+    print(row(name, value))
 
 
 # ---------------------------------------------------------------- progress
@@ -165,3 +178,138 @@ def ask(prompt: str, default: bool = True) -> bool:
     if not reply:
         return default
     return reply[0] == "y"
+
+
+# ---------------------------------------------------------------- lists to choose from
+@dataclass(frozen=True)
+class Choice:
+    key: str            # what to press for it
+    label: str
+    note: str = ""
+    value: object = None
+
+
+@dataclass(frozen=True)
+class Screen:
+    """A list to choose from, and what stands above it."""
+    lines: list[str]
+    choices: list[Choice]
+    default: int = 0
+
+
+_KEYS = {"\x1b[A": "up", "\x1bOA": "up", "k": "up", "\x1b[B": "down", "\x1bOB": "down", "j": "down",
+         "\r": "enter", "\n": "enter", "\x1b": "leave", "\x03": "leave", "\x04": "leave", "": "leave"}
+_TICK = 0.2             # seconds between two looks at `changed`
+
+
+def _cut(line: str, columns: int) -> str:
+    """Cut to the width of the terminal, not counting colours: a wrapped line could not be redrawn."""
+    out, left = [], columns - 1
+    for part in re.split(r"(\033\[[0-9;]*m)", line):
+        if part.startswith("\033"):
+            out.append(part)
+        else:
+            out.append(part[:left])
+            left -= len(out[-1])
+    return "".join(out)
+
+
+def _rows(choices: list[Choice], at: int | None = None) -> list[str]:
+    wide = max(len(c.label) for c in choices)
+    rows = []
+    for i, c in enumerate(choices):
+        here = i == at
+        text = f"  {'›' if here else ' '} {c.key}  {c.label.ljust(wide) if c.note else c.label}"
+        rows.append(f"{CYAN + BOLD if here else ''}{text}{RESET if here else ''}" + (f"   {GREY}{c.note}{RESET}" if c.note else ""))
+    return rows
+
+
+def select(draw: Callable[[], Screen], changed: Callable[[], bool] = lambda: False) -> Choice | None:
+    """Let the user pick from a list, with the arrow keys or a choice's key. None: they left.
+
+    `draw` makes the screen and is asked again whenever `changed` says so. Without a real terminal the list is printed
+    once and the key is typed.
+    """
+    screen = draw()
+    if _can_draw(len(screen.lines) + len(screen.choices) + 2):
+        return _pick(draw, changed)
+    print("\n".join([*screen.lines, *_rows(screen.choices)]))
+    default = screen.choices[screen.default].key
+    while True:
+        try:
+            typed = input(f"  > [{default}] ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return None
+        found = next((c for c in screen.choices if c.key == (typed or default)), None)
+        if found:
+            return found
+        warn("Type one of: " + ", ".join(c.key for c in screen.choices))
+
+
+def _can_draw(lines: int) -> bool:
+    if not (sys.stdin.isatty() and sys.stdout.isatty()) or os.environ.get("TERM", "dumb") == "dumb":
+        return False
+    try:
+        import termios  # noqa: F401
+    except ImportError:
+        return False
+    return shutil.get_terminal_size().lines > lines
+
+
+def _key(fd: int) -> str:
+    """One key press. An arrow arrives as three bytes at once, the Escape key as one."""
+    text = os.read(fd, 1)
+    if text == b"\x1b":
+        while len(text) < 3 and ready([fd], [], [], 0.05)[0]:
+            text += os.read(fd, 1)
+    return text.decode(errors="replace")
+
+
+def _pick(draw: Callable[[], Screen], changed: Callable[[], bool]) -> Choice | None:
+    import termios
+    import tty
+    fd = sys.stdin.fileno()
+    before = termios.tcgetattr(fd)
+    hint = f"  {GREY}↑ ↓ to move, Return to choose{RESET}"
+    screen = draw()
+    at, moved, shown = screen.default, False, 0
+    sys.stdout.write("\033[?25l")
+
+    def clear() -> None:
+        if shown:
+            sys.stdout.write(f"\033[{shown}A\r\033[J")
+
+    try:
+        tty.setcbreak(fd)
+        while True:
+            columns = shutil.get_terminal_size().columns
+            text = [_cut(line, columns) for line in (*screen.lines, *_rows(screen.choices, at), "", hint)]
+            clear()
+            print("\n".join(text), flush=True)
+            shown = len(text)
+            while not ready([fd], [], [], _TICK)[0]:
+                if changed():
+                    new = draw()
+                    kept = next((i for i, c in enumerate(new.choices) if c.key == screen.choices[at].key), new.default)
+                    screen, at = new, kept if moved else new.default        # a list nobody touched may suggest something else
+                    break
+            else:
+                pressed = _key(fd)
+                action = _KEYS.get(pressed)
+                direct = next((i for i, c in enumerate(screen.choices) if c.key == pressed.lower()), None)
+                if direct is not None or action == "enter":
+                    clear()
+                    return screen.choices[at if direct is None else direct]
+                if action == "leave":
+                    clear()
+                    return None
+                if action:
+                    at, moved = (at + {"up": -1, "down": 1}[action]) % len(screen.choices), True
+    except KeyboardInterrupt:           # Ctrl-C arrives as a signal in this mode
+        clear()
+        return None
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, before)
+        sys.stdout.write("\033[?25h")
+        sys.stdout.flush()

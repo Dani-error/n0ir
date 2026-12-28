@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Checksums of what `n0ir prepare` made, to compare two computers. Run it after `n0ir prepare --jailbreak`.
 
-usage: checksums.py <file for the full list>      prints one line per group
+usage: checksums.py <model> <file for the full list>      prints one line per group; a model is iPod7,1, for example
 
 It covers the images for both starts, our programs, and everything an install writes to the device: names, contents,
 permissions, owners and dates. Left out are the root certificates, which each computer has its own list of, and the
@@ -20,7 +20,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-from n0ir import flash, install, roots, sources  # noqa: E402
+from n0ir import devices, flash, install, roots, sources  # noqa: E402
 from n0ir import jailbreak as jb  # noqa: E402
 
 LEFT_OUT = {"/" + roots.STORE, jb.STATE + "/old.tar"}
@@ -40,8 +40,10 @@ def content(source) -> str:
 
 
 def main() -> None:
-    if len(sys.argv) != 2:
+    device = devices.by_product_type(sys.argv[1]) if len(sys.argv) == 3 else None
+    if not device:
         sys.exit(__doc__)
+    install.use(device)
     groups: dict[str, list[str]] = {}
     for folder in (install.BOOT, install.INSTALLER):
         for name in sorted(os.listdir(install.path(folder))):
@@ -68,7 +70,7 @@ def main() -> None:
                         line = f"{name} {i.mode:o} {i.owner[0]}:{i.owner[1]} {date} {content(i.source)}"
                         groups.setdefault(group, []).append(line)
 
-    with open(sys.argv[1], "w", encoding="utf-8") as f:
+    with open(sys.argv[2], "w", encoding="utf-8") as f:
         for group, lines in groups.items():
             f.writelines(f"{group}\t{line}\n" for line in lines)
     total = hashlib.sha256()

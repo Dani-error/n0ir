@@ -7,14 +7,15 @@ from __future__ import annotations
 import time
 
 from . import console
-from .device import Device, Mode, detect
+from .device import Device, Mode, detect, only
+from .devices import Profile
 from .errors import DeviceError
 
 _DFU = (Mode.DFU, Mode.PWNED_DFU)
 
 
-def guide(timeout: float = 600) -> Device:
-    """Explain the buttons and wait for DFU, however many tries it takes."""
+def guide(timeout: float = 600, *, model: Profile | None = None) -> Device:
+    """Explain the buttons and wait for DFU, however many tries it takes. With `model`, stop if another one enters it."""
     console.step("Put the device in DFU mode")
     b, r = console.BOLD, console.RESET
     console.info("Plug it into this computer with a USB-A cable. A USB-C hub or adapter is fine.")
@@ -26,6 +27,8 @@ def guide(timeout: float = 600) -> Device:
     while time.time() < end:
         dev = detect()
         if dev.mode in _DFU:
+            if model:
+                only(model)
             console.ok("DFU mode")
             return dev
         if dev.mode is Mode.RECOVERY and not told:
@@ -37,6 +40,8 @@ def guide(timeout: float = 600) -> Device:
     raise DeviceError("the device did not enter DFU mode; unplug and replug the cable and try again")
 
 
-def require_dfu() -> Device:
+def require_dfu(model: Profile | None = None) -> Device:
+    if model:
+        only(model)
     dev = detect()
-    return dev if dev.mode in _DFU else guide()
+    return dev if dev.mode in _DFU else guide(model=model)

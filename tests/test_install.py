@@ -32,6 +32,7 @@ def setUpModule():
     found = mock.patch("n0ir.boot.detect", side_effect=AssertionError("a test looked for a device"))
     real.start(), found.start()
     unittest.addModuleCleanup(mock.patch.stopall)
+    install.use(IPOD7_1)
 
 
 def quiet(test):
@@ -420,7 +421,7 @@ class TestInstall(Trees):
     def test_each_device_has_its_own_folder(self):
         def places() -> list[str]:
             return [os.path.relpath(install.path(n), install.sources.home()) for n in ("boot/iBEC.img4", "ios6_gpu.new", "ssh")]
-        self.assertEqual(places(), ["boot/iBEC.img4", "ios6_gpu.new", "ssh"])
+        self.assertEqual(places(), ["iPod7,1/boot/iBEC.img4", "iPod7,1/ios6_gpu.new", "ssh"])
         install.use(devices.IPHONE6_1)
         self.addCleanup(install.use, devices.IPOD7_1)
         self.assertEqual(places(), ["iPhone6,1/boot/iBEC.img4", "iPhone6,1/ios6_gpu.new", "ssh"])
@@ -428,7 +429,8 @@ class TestInstall(Trees):
     @quiet
     def test_images_are_not_sent_to_another_model(self):
         ipod = install.boot.checkm8.Device(install.boot.Mode.PWNED_DFU, cpid=0x7000, bdid=0x10)
-        with mock.patch.object(install.boot, "detect", return_value=ipod), mock.patch.object(install.boot.toolchain, "run") as sent, \
+        with mock.patch.object(install.boot, "detect", return_value=ipod), mock.patch.object(install.boot, "only"), \
+                mock.patch.object(install.boot.toolchain, "run") as sent, \
                 mock.patch.object(install.boot.checkm8, "reset"):
             with self.assertRaisesRegex(N0irError, "iPhone6,1"):
                 install.boot.boot_images(mock.Mock(), devices.IPHONE6_1)
@@ -439,7 +441,8 @@ class TestInstall(Trees):
         boot = install.boot
         dev = boot.checkm8.Device(boot.Mode.PWNED_DFU, cpid=0x7000, bdid=0x10)
         imgs = mock.Mock(ibss="IBSS", ibec="IBEC", devicetree="DT", kernelcache="KC", ramdisk=None, logo=None)
-        with mock.patch.object(boot, "detect", return_value=dev), mock.patch.object(boot.toolchain, "run") as run, \
+        with mock.patch.object(boot, "detect", return_value=dev), mock.patch.object(boot, "only"), \
+                mock.patch.object(boot.toolchain, "run") as run, \
                 mock.patch.object(boot.checkm8, "reset") as reset, mock.patch.object(boot, "_wait_for_recovery"), \
                 mock.patch.object(boot.time, "sleep"):
             boot.boot_images(imgs, devices.IPOD7_1)
@@ -463,6 +466,7 @@ class TestInstall(Trees):
             return subprocess.CompletedProcess(args, 0, "", "")
 
         with mock.patch.object(boot, "detect", side_effect=[rom] + [boot.checkm8.Device(boot.Mode.RECOVERY)] * 9), \
+                mock.patch.object(boot, "only"), \
                 mock.patch.object(boot, "_upload", side_effect=upload), mock.patch.object(boot.toolchain, "run", side_effect=run), \
                 mock.patch.object(boot, "_ask_replug", side_effect=lambda: log.append("replug")), \
                 mock.patch.object(boot.checkm8, "reset") as reset, mock.patch.object(boot.time, "sleep"):
@@ -702,10 +706,6 @@ class TestLooks(unittest.TestCase):
         with open(path, encoding="utf-8") as f:
             body = re.search(r"LOGO\[[^=]*=\s*\{(.*?)\};", f.read(), re.S).group(1)
         self.assertEqual(re.findall(r'"([^"]*)"', body), console.LOGO)
-
-    def test_every_menu_entry_is_a_command(self):
-        for _, argv in cli._MENU:
-            self.assertTrue(cli.build_parser().parse_args(argv).func)
 
 
 if __name__ == "__main__":

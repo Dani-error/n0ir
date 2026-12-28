@@ -8,12 +8,13 @@ device in PongoOS must be identified (not reported as 'unknown'). This serial
 format is the one a real iPod7,1 returned in PongoOS.
 """
 import subprocess
+import time
 import unittest
 from unittest import mock
 
 from n0ir import checkm8, device, devices
 from n0ir.device import Device, _identify, _parse_serial, Mode
-from n0ir.errors import ExploitError
+from n0ir.errors import DeviceError, ExploitError, USBError
 
 # From a real iPod7,1 in pwned DFU after `gaster pwn` (ECID redacted to zeros).
 PWNED_DFU_SERIAL = ("CPID:7000 CPRV:11 CPFM:03 SCEP:01 BDID:10 "
@@ -68,13 +69,11 @@ class TestPwndParsing(unittest.TestCase):
 
 
 class TestNormalModeIdentification(unittest.TestCase):
-    @mock.patch.object(device.usb, "enumerate_apple", return_value=[(0x1234, "usb-serial")])
+    @mock.patch.object(device.usb, "enumerate_apple", return_value=[(0x12A8, "a" * 40)])
     @mock.patch.object(device.toolchain, "find", return_value="/usr/bin/ideviceinfo")
     @mock.patch.object(device.subprocess, "run")
     def test_detect_reads_product_type(self, run, _find, _enumerate):
-        run.return_value = subprocess.CompletedProcess(
-            ["ideviceinfo"], 0, stdout="iPod7,1\n", stderr="",
-        )
+        run.side_effect = [subprocess.CompletedProcess([], 0, stdout=text, stderr="") for text in ("iPod7,1\n", "6.1.4\n")]
 
         d = device.detect()
 
@@ -82,12 +81,11 @@ class TestNormalModeIdentification(unittest.TestCase):
         self.assertEqual(d.product_type, "iPod7,1")
         self.assertIs(d.target, devices.IPOD7_1)
         self.assertEqual(d.describe(), "iPod7,1 in normal (booted iOS)")
-        run.assert_called_once_with(
-            ["/usr/bin/ideviceinfo", "-k", "ProductType"],
-            capture_output=True, text=True, timeout=5, check=False,
-        )
+        self.assertEqual(d.version, "6.1.4")
+        self.assertEqual([c.args[0] for c in run.call_args_list],
+                         [["/usr/bin/ideviceinfo", "-u", "a" * 40, "-k", key] for key in ("ProductType", "ProductVersion")])
 
-    @mock.patch.object(device.usb, "enumerate_apple", return_value=[(0x1234, "usb-serial")])
+    @mock.patch.object(device.usb, "enumerate_apple", return_value=[(0x12A8, "a" * 40)])
     @mock.patch.object(device.toolchain, "find", return_value=None)
     def test_missing_ideviceinfo_explains_how_to_enable_model_detection(self, _find, _enumerate):
         d = device.detect()
@@ -96,7 +94,7 @@ class TestNormalModeIdentification(unittest.TestCase):
         self.assertIsNone(d.target)
         self.assertIn("libimobiledevice", d.identity_warning)
 
-    @mock.patch.object(device.usb, "enumerate_apple", return_value=[(0x1234, "usb-serial")])
+    @mock.patch.object(device.usb, "enumerate_apple", return_value=[(0x12A8, "a" * 40)])
     @mock.patch.object(device.toolchain, "find", return_value="/usr/bin/ideviceinfo")
     @mock.patch.object(device.subprocess, "run")
     def test_unlisted_product_type_is_still_reported(self, run, _find, _enumerate):
@@ -110,6 +108,107 @@ class TestNormalModeIdentification(unittest.TestCase):
         self.assertIsNone(d.target)
         self.assertEqual(d.describe(), "iPhone99,1 in normal (booted iOS)")
 
+
+class TestSeveralDevices(unittest.TestCase):
+    PHONE = Device(Mode.NORMAL, target=devices.IPHONE6_1, product_type="iPhone6,1", version="6.1.4", raw="a" * 40)
+
+    def plug(self, *found):
+        for patch in (mock.patch.object(device.usb, "enumerate_apple", return_value=list(found)),
+                      mock.patch.object(device, "_identify_normal", return_value=self.PHONE)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_a_boot_mode_goes_first_and_accessories_are_left_out(self):
+        self.plug((0x12A8, "a" * 40), (0x024F, "keyboard"), (device.usb.PID_DFU, DFU_SERIAL))
+        self.assertEqual([d.mode for d in device.detect_all()], [Mode.DFU, Mode.NORMAL])
+        device._identify_normal.reset_mock()
+        self.assertIs(device.detect().target, devices.IPOD7_1)
+        device._identify_normal.assert_not_called()
+
+    def test_ssh_never_takes_another_device(self):
+        self.plug((0x12A8, "a" * 40), (device.usb.PID_DFU, DFU_SERIAL))
+        self.assertEqual(device.running(devices.IPHONE6_1).raw, "a" * 40)
+        with self.assertRaisesRegex(DeviceError, "iPod7,1 is not connected with iOS running; connected: iPhone6,1"):
+            device.running(devices.IPOD7_1)
+
+
+class TestOnlyTheChosenModel(unittest.TestCase):
+    IPOD = Device(Mode.NORMAL, target=devices.IPOD7_1, product_type="iPod7,1")
+    IPOD_DFU = Device(Mode.DFU, target=devices.IPOD7_1, cpid=0x7000, bdid=0x10)
+    PHONE = Device(Mode.NORMAL, target=devices.IPHONE6_1, product_type="iPhone6,1")
+    PHONE_DFU = Device(Mode.DFU, target=devices.IPHONE6_1, cpid=0x8960, bdid=0)
+
+    def only(self, *found):
+        with mock.patch.object(device, "detect_all", return_value=list(found)):
+            device.only(devices.IPHONE6_1)
+
+    def test_the_right_one_or_none_may_go_on(self):
+        for found in ((), (self.PHONE,), (self.PHONE_DFU,), (self.PHONE, self.IPOD), (self.PHONE_DFU, self.IPOD), (Device(Mode.NORMAL),)):
+            self.only(*found)
+
+    def test_another_one_stops(self):
+        for found in ((self.IPOD,), (self.IPOD_DFU,), (self.IPOD_DFU, self.PHONE)):
+            with self.assertRaisesRegex(DeviceError, "STOP: iPod7,1 is connected, not iPhone6,1"):
+                self.only(*found)
+        with self.assertRaisesRegex(DeviceError, "chip 0x8010"):
+            self.only(Device(Mode.DFU, cpid=0x8010, bdid=0))
+
+    def test_two_in_dfu_stop(self):
+        with self.assertRaisesRegex(DeviceError, "more than one"):
+            self.only(self.PHONE_DFU, self.IPOD_DFU)
+
+    def test_checkm8_never_runs_on_another_model(self):
+        with mock.patch.object(device, "detect_all", return_value=[self.IPOD_DFU]), \
+                mock.patch.object(checkm8.dfu, "detect", return_value=self.IPOD_DFU), \
+                mock.patch.object(checkm8.toolchain, "run") as run, mock.patch("builtins.print"):
+            self.assertRaises(DeviceError, checkm8.pwn, devices.IPHONE6_1)
+            self.assertRaises(DeviceError, checkm8.dfu.guide, model=devices.IPHONE6_1)
+        run.assert_not_called()
+
+
+class TestWatch(unittest.TestCase):
+    def setUp(self):
+        self.usb, self.found = [], []
+        for patch in (mock.patch.object(device.usb, "present", side_effect=lambda: list(self.usb)),
+                      mock.patch.object(device, "detect_all", side_effect=lambda: list(self.found)),
+                      mock.patch.object(device.Watch, "EVERY", 0.01)):
+            self.addCleanup(patch.stop)
+            patch.start()
+
+    def wait(self, watch):
+        end = time.monotonic() + 5
+        while time.monotonic() < end:
+            if watch.changed():
+                return True
+            time.sleep(0.005)
+        return False
+
+    def test_changes_are_told_once_and_devices_opened_only_then(self):
+        with device.Watch() as watch:
+            self.assertFalse(watch.changed())
+            self.found, self.usb = [Device(Mode.DFU)], [(1, 1, 1)]
+            self.assertTrue(self.wait(watch))
+            self.assertEqual(watch.devices, [Device(Mode.DFU)])
+            asked = device.detect_all.call_count
+            time.sleep(0.1)
+            self.assertFalse(watch.changed())
+            self.assertEqual(device.detect_all.call_count, asked)
+            self.found, self.usb = [], []
+            self.assertTrue(self.wait(watch))
+            self.assertEqual(watch.devices, [])
+
+    def test_a_device_without_a_model_is_asked_again(self):
+        self.found, self.usb = [Device(Mode.NORMAL)], [(1, 1, 1)]
+        with mock.patch.object(device.Watch, "AGAIN", 0.02), device.Watch() as watch:
+            self.found = [Device(Mode.NORMAL, product_type="iPhone6,1")]
+            self.assertTrue(self.wait(watch))
+            self.assertEqual(watch.devices[0].product_type, "iPhone6,1")
+
+    def test_a_usb_error_changes_nothing(self):
+        with device.Watch() as watch:
+            device.usb.present.side_effect = USBError("gone")
+            time.sleep(0.05)
+            self.assertFalse(watch.changed())
 
 
 class TestCheckm8(unittest.TestCase):

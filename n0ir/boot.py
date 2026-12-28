@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from enum import Enum
 
 from . import checkm8, console, toolchain
-from .device import Mode, detect
+from .device import Mode, detect, only
 from .devices import Profile
 from .errors import DeviceError, N0irError
 from .pongo import Pongo
@@ -93,14 +93,18 @@ def boot_images(images: BootImages, device: Profile | None = None) -> None:
     Mirrors the standard checkm8 tethered boot: pwn, send iBSS, send iBEC,
     hand over the DeviceTree, optional logo and ramdisk, then the kernel.
     The images are the same for every device; one with `replug` in its profile goes through _boot_replug().
-    With `device`, stop when another model is connected.
+    With `device`, stop when another model is connected: before checkm8, and again before anything is sent.
     """
     images.validate()
+    if device:
+        only(device)
     dev = detect()
     if dev.mode is not Mode.PWNED_DFU:
-        dev = checkm8.pwn()
+        dev = checkm8.pwn(device)
     if device and (dev.cpid, dev.bdid) != (device.cpid, device.bdid):
-        raise DeviceError(f"the connected device is not an {device.product_type}")
+        hint = f"; for this one, add --device {dev.target.product_type}" if dev.target else ""
+        raise DeviceError(f"the connected device is {dev.target.product_type if dev.target else 'another model'}, "
+                          f"not {device.product_type}{hint}")
     if device and device.replug:
         console.step("Tethered boot")
         return _boot_replug(images)
@@ -139,7 +143,7 @@ def boot_images(images: BootImages, device: Profile | None = None) -> None:
     console.ok("bootx sent — watch the device screen.")
 
 
-PACE = 3.0      # seconds before each image/command: the A7 needs a beat to be ready, or the next upload goes silent
+PACE = 3.0      # seconds before each image/command: the device needs a beat to be ready, or the next upload goes silent
 
 
 class Sent(Enum):
@@ -201,14 +205,14 @@ def _expect(path: str, *fine: Sent) -> Sent:
     console.info(f"  irecovery {got.value}")
     if got not in fine:
         raise DeviceError(f"{os.path.basename(path)}: irecovery {got.value}. Hold Home and Power until the logo shows, "
-                          "then put the phone in DFU mode and start again; nothing on it was changed")
+                          "then put the device in DFU mode and start again; nothing on it was changed")
     if got is not Sent.DONE:
         console.info("  That can happen here, going on.")
     return got
 
 
 def _boot_replug(images: BootImages) -> None:
-    """The A7's boot, in the order that worked by hand on an iPhone6,1.
+    """The boot of a device with `replug` in its profile, in the order that worked by hand on iPhone6,1.
 
     iBSS should go through at once, and then iBEC. When it does not:
       iBEC (gets stuck, is stopped), iBEC (prints nothing), iBSS (goes through), iBEC (cannot connect),
@@ -218,7 +222,7 @@ def _boot_replug(images: BootImages) -> None:
     deadline = time.monotonic() + 30
     while detect().mode is not Mode.RECOVERY:
         if time.monotonic() > deadline:
-            raise DeviceError("iBEC was sent but did not start; put the phone in DFU mode and start again")
+            raise DeviceError("iBEC was sent but did not start; put the device in DFU mode and start again")
         time.sleep(0.5)
     console.ok("iBEC is running.")
 
@@ -236,8 +240,8 @@ def _boot_replug(images: BootImages) -> None:
     try:
         toolchain.run("irecovery", ["-c", "bootx"], timeout=30, check=False)
     except subprocess.TimeoutExpired:
-        pass            # the phone leaves USB when the kernel starts, maybe before it answers
-    console.ok("bootx sent. Watch the phone's screen.")
+        pass            # the device leaves USB when the kernel starts, maybe before it answers
+    console.ok("bootx sent. Watch the device's screen.")
 
 
 def _start_iboot(images: BootImages) -> None:
@@ -258,13 +262,13 @@ def _start_iboot(images: BootImages) -> None:
 
 
 def _ask_replug(timeout: float = 60.0) -> None:
-    console.warn("Unplug the phone and plug it back in. If it is on a USB hub, unplug the hub instead.")
+    console.warn("Unplug the device and plug it back in. If it is on a USB hub, unplug the hub instead.")
     if sys.stdin.isatty():
         input("  Press Return when it is plugged in again. ")
     deadline = time.monotonic() + timeout
     while detect().mode not in (Mode.DFU, Mode.PWNED_DFU, Mode.RECOVERY):
         if time.monotonic() > deadline:
-            raise DeviceError("the phone did not come back on USB; put it in DFU mode and start again")
+            raise DeviceError("the device did not come back on USB; put it in DFU mode and start again")
         time.sleep(0.5)
 
 
@@ -277,7 +281,7 @@ def _command(command: str) -> None:
     except subprocess.TimeoutExpired:
         failed = True
     if failed:
-        raise DeviceError(f"the phone did not take the command {command!r}; put it in DFU mode and start again")
+        raise DeviceError(f"the device did not take the command {command!r}; put it in DFU mode and start again")
 
 
 def _wait_for_recovery(timeout: float = 30.0, poll: float = 1.0) -> None:

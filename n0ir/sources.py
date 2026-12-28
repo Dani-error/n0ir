@@ -88,6 +88,9 @@ class Memory:
 
     def set(self, key: str, value) -> None:
         self.data[key] = value
+        self.save()
+
+    def save(self) -> None:
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
         with open(self.path + ".new", "w", encoding="utf-8") as f:
             json.dump(self.data, f, indent=1, sort_keys=True)

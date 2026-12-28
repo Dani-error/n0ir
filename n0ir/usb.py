@@ -24,6 +24,7 @@ APPLE_VID = 0x05AC
 PID_DFU = 0x1227
 PID_RECOVERY = 0x1281
 PID_PONGO = 0x4141
+PIDS_IOS = range(0x1290, 0x12B0)      # an iPhone, iPod or iPad that runs iOS
 
 
 @functools.lru_cache(maxsize=1)
@@ -61,6 +62,10 @@ def _lib() -> C.CDLL:
     lib.libusb_get_device_list.restype = C.c_ssize_t
     lib.libusb_free_device_list.argtypes = [C.POINTER(p), C.c_int]
     lib.libusb_get_device_descriptor.argtypes = [p, C.c_void_p]
+    lib.libusb_get_bus_number.argtypes = [p]
+    lib.libusb_get_bus_number.restype = C.c_uint8
+    lib.libusb_get_device_address.argtypes = [p]
+    lib.libusb_get_device_address.restype = C.c_uint8
     lib.libusb_open.argtypes = [p, C.POINTER(p)]
     lib.libusb_close.argtypes = [p]
     lib.libusb_open_device_with_vid_pid.argtypes = [p, C.c_uint16, C.c_uint16]
@@ -103,6 +108,24 @@ def _context() -> C.c_void_p:
     if _lib().libusb_init(C.byref(ctx)):
         raise USBError("libusb failed to initialise")
     return ctx
+
+
+def present() -> list[tuple[int, int, int]]:
+    """(product id, bus, address) of every Apple device. Opens none, so it cannot disturb a program that talks to one."""
+    lib = _lib()
+    found = []
+    lst = C.POINTER(C.c_void_p)()
+    n = lib.libusb_get_device_list(_context(), C.byref(lst))
+    if n < 0:
+        raise USBError("libusb could not list devices")
+    try:
+        for i in range(n):
+            desc = _Descriptor()
+            if not lib.libusb_get_device_descriptor(lst[i], C.byref(desc)) and desc.idVendor == APPLE_VID:
+                found.append((desc.idProduct, lib.libusb_get_bus_number(lst[i]), lib.libusb_get_device_address(lst[i])))
+    finally:
+        lib.libusb_free_device_list(lst, 1)
+    return sorted(found)
 
 
 def enumerate_apple() -> list[tuple[int, str]]:

@@ -19,14 +19,14 @@ jobs:
       - run: .venv/bin/n0ir doctor
       - name: the device's programs
         run: |
-          .venv/bin/n0ir tools --yes
-          ls -l work/ios6_helpers work/ios6_programs
+          .venv/bin/n0ir --device iPod7,1 tools --yes
+          ls -l work/ios6_helpers work/iPod7,1/ios6_programs
       - uses: actions/upload-artifact@v4
         with:
           name: device-programs
           path: |
             work/ios6_helpers
-            work/ios6_programs
+            work/iPod7,1/ios6_programs
       - name: tests
         run: |
           .venv/bin/python -m unittest 2>&1 | tee tests.log && exit
@@ -47,9 +47,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang make cmake xxd libusb-1.0-0-dev libssl-dev usbmuxd irecovery libusbmuxd-tools libimobiledevice-utils openssh-client
       - run: python3 -m venv .venv && .venv/bin/pip install -e .
-      - run: .venv/bin/n0ir prepare --keychain --jailbreak --no-ssh --yes 2>&1 | tee prepare.log
+      - run: .venv/bin/n0ir --device iPod7,1 prepare --keychain --jailbreak --no-ssh --yes 2>&1 | tee prepare.log
         shell: bash
-      - run: .venv/bin/python tools/python/checksums.py checksums.txt | tee sums.txt
+      - run: .venv/bin/python tools/python/checksums.py iPod7,1 checksums.txt | tee sums.txt
         shell: bash
       - if: always()
         run: |

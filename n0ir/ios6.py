@@ -341,9 +341,9 @@ class Live:
     """Compare or install the adapted tree on a device booted into iOS 6."""
 
     def __init__(self, device: Profile, tree: str, key: str, helpers: str | None = None,
-                 port: int = 2223, programs: str | None = None, runner=None):
+                 port: int = 2223, programs: str | None = None, runner=None, udid: str = ""):
         self.device, self.tree, self.helpers, self.port = device, tree, helpers, port
-        self.programs = programs
+        self.programs, self.udid = programs, udid
         if not os.path.isdir(tree):
             raise N0irError(f"no adapted tree at {tree}; run `n0ir prepare` first")
         self._runner = runner or self._ssh
@@ -355,7 +355,7 @@ class Live:
             if not os.path.isfile(self.key):
                 raise N0irError(f"no SSH key at {self.key} (see docs/install.md, SSH)")
             self._tunnel = subprocess.Popen(
-                [toolchain.find("iproxy"), str(self.port), "22"],
+                [toolchain.find("iproxy"), *(["-u", self.udid] if self.udid else []), str(self.port), "22"],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             time.sleep(1.0)
         return self

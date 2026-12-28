@@ -20,13 +20,14 @@ from dataclasses import dataclass
 
 from . import agent, boot, bootlogo, console, devicetools, dfu, firmware, flash, gpt, hfs, images, ios6, sources, toolchain
 from . import jailbreak as jb
-from .devices import ALL, IPOD7_1, Profile
+from .device import only
+from .devices import ALL, Profile
 from .errors import DeviceError, N0irError
 from .devicetools import fingerprint, script, tool
 from .parts import Gpu
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DEVICE = IPOD7_1       # changed by use()
+DEVICE: Profile = None       # type: ignore[assignment]    # set by use(); there is no default device
 SPARE = 512 << 20           # free space iOS 6 keeps on its system partition
 
 
@@ -57,9 +58,32 @@ def use(device: Profile) -> None:
 
 
 def path(name: str) -> str:
-    """Where something is in work/. What belongs to one device is in a folder of its own, except for iPod7,1."""
-    own = DEVICE is not IPOD7_1 and name.split("/")[0].removesuffix(".new") in PER_DEVICE
+    """Where something is in work/. What belongs to one device is in a folder of its own."""
+    own = name.split("/")[0].removesuffix(".new") in PER_DEVICE
+    if own and DEVICE is None:
+        raise N0irError("no device was chosen (--device)")
     return os.path.join(sources.home(), *([DEVICE.product_type] if own else []), name)
+
+
+def separate() -> bool:
+    """Move iPod7,1's files into a folder of their own. n0ir had them directly in work/ while it was the only device.
+
+    Nothing is built again, and a folder that exists already is left alone.
+    """
+    old = sources.home()
+    new = os.path.join(old, "iPod7,1")
+    moved = [n for n in PER_DEVICE if os.path.exists(os.path.join(old, n)) and not os.path.exists(os.path.join(new, n))]
+    if not moved:
+        return False
+    os.makedirs(new, exist_ok=True)
+    memory = sources.Memory(os.path.join(old, "prepared.json"))
+    for name in moved:
+        os.rename(os.path.join(old, name), os.path.join(new, name))
+        step = {TREE: "tree", GPU: "gpu"}.get(name, name)
+        if memory.get(step) is not None:
+            memory.data[f"iPod7,1 {step}"] = memory.data.pop(step)
+            memory.save()
+    return True
 
 
 # ---------------------------------------------------------------- on the computer
@@ -116,8 +140,7 @@ def prepare(opt: Options, *, system: bool = True) -> dict[str, str]:
     found = sources.collect(memory, list(opt.folders), wanted, yes=opt.yes)
 
     def key(name: str) -> str:
-        """iPod7,1's results have plain names, the other devices' carry theirs."""
-        return name if name == "tools" or DEVICE is IPOD7_1 else f"{DEVICE.product_type} {name}"
+        return name if name == "tools" else f"{DEVICE.product_type} {name}"
 
     def todo(name: str, output: str, *inputs: object) -> str | None:
         """The new fingerprint when `output` has to be made, else None."""
@@ -234,7 +257,7 @@ def start_installer(*, trial: bool = False, name: str = INSTALLER, fresh: bool =
         link, hello = agent.find()
     if (hello.model, hello.board.upper()) != (DEVICE.product_type, DEVICE.board.upper()):
         link.close()
-        raise N0irError(f"this is a {hello.model} ({hello.board}), not an {DEVICE.product_type}; nothing was changed")
+        raise N0irError(f"this is a {hello.model} ({hello.board}), not {DEVICE.product_type}; nothing was changed")
     console.ok(f"Connected (screen: {hello.display})")
     return link, hello
 
@@ -342,14 +365,19 @@ def fill(link: agent.Installer, system: list[flash.Item], data: list[flash.Item]
     console.ok("Both volumes check out")
 
 
+def page(device: Profile) -> str:
+    """The one place that says what works on a device."""
+    return f"docs/devices/{device.product_type}.md"
+
+
 def confirm(erase: bool) -> None:
     console.info("")
-    console.warn(f"{console.BOLD}This erases the device: every photo, app, account and setting on it.{console.RESET}")
+    console.warn(f"{console.BOLD}This erases the {DEVICE.product_type}: every photo, app, account and setting on it.{console.RESET}")
     console.info("Going back to iOS 12 later is possible: enter DFU and restore with Finder on a Mac or iTunes on Windows.")
-    console.info("iOS 6 needs this computer to start: every time the device was off, enter DFU and run `n0ir boot`.")
+    console.info("That restore asks for the Apple ID if Find My is on: turn it off first.")
     if untested := not DEVICE.reached("install"):
-        console.warn(f"Nobody has installed iOS 6 on {DEVICE.product_type} with n0ir yet. It may not start. Then only the way back to")
-        console.info("Apple's latest iOS is left, and that restore asks for the Apple ID if Find My is on: turn it off first.")
+        console.warn(f"iOS 6 on the {DEVICE.product_type} is experimental and may not start.")
+    console.info(f"What works on it, and what does not: {page(DEVICE)}")
     if erase and not untested:
         return
     if not sys.stdin.isatty():
@@ -360,6 +388,7 @@ def confirm(erase: bool) -> None:
 
 def install(opt: Options, *, erase: bool = False) -> None:
     DEVICE.need("ram" if opt.untested else "install")
+    only(DEVICE)                # before the long downloads, and long before anything is erased
     image = sources.ios6_image(prepare(opt)[sources.IOS6.name])
     extra = jailbreak_files(image) if opt.jailbreak else None
     confirm(erase)
@@ -371,7 +400,7 @@ def install(opt: Options, *, erase: bool = False) -> None:
             link.screen(-1, "One more DFU", "Follow your computer", "Hold Home and Power")
             console.warn("The new partitions only show after another start. Nothing went wrong.")
             link.close()
-            dfu.guide()
+            dfu.guide(model=DEVICE)
             link, _ = start_installer()
             if not partition(link):
                 raise N0irError("the device does not show its new partitions; run `n0ir install` again")
@@ -393,7 +422,7 @@ def install(opt: Options, *, erase: bool = False) -> None:
     console.step("iOS 6 is installed")
     console.info("Enter DFU once more to start it. From now on, starting the device is always: DFU, then `n0ir boot`.")
     console.info("The first start opens iOS 6's Setup. Choose to set the device up as new there, not to restore a backup.")
-    dfu.guide()
+    dfu.guide(model=DEVICE)
     boot_ios6()
 
 
@@ -473,7 +502,7 @@ def jailbreak(live: ios6.Live | None, *, add: bool = True) -> None:
     finally:
         link.close()
     console.ok("Cydia is on the device. Enter DFU once more to start iOS 6.")
-    dfu.guide()
+    dfu.guide(model=DEVICE)
     boot_ios6()
 
 
@@ -536,7 +565,7 @@ def try_installer(opt: Options) -> None:
     elif not ready(INSTALLER):
         prepare(opt)
     if not DEVICE.reached("ram"):
-        console.warn(f"Nobody has started this on an {DEVICE.product_type} yet.")
+        console.warn(f"Nobody has started this on {DEVICE.product_type} yet.")
         console.info("It runs from memory and n0ir writes nothing on the device. Afterwards, hold Home and Power until")
         console.info("the logo shows: the device should start its own iOS again.")
         if not console.ask("Try it?", default=False):
