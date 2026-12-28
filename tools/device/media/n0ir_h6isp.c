@@ -40,6 +40,22 @@ static void preset_set(H6ISPPreset *p, uint32_t cfg, uint32_t x, uint32_t y, uin
 
 #include "camera.h" /* the model's sensors */
 
+/* The formats iOS 6 is offered. Every model so far has a rear sensor of CAMERA_PHOTO_WIDTH x HEIGHT and a front one of
+ * 1280x960. */
+typedef struct {
+    uint32_t w, h, pf;
+    int32_t min_fps, max_fps;
+} FmtSpec;
+
+static const FmtSpec kBackFormats[5] = {
+    {640, 480, PIXFMT_420V, 1, 30},   {960, 540, PIXFMT_420V, 1, 30},    {1280, 720, PIXFMT_420V, 1, 30},
+    {1920, 1080, PIXFMT_420V, 1, 30}, {CAMERA_PHOTO_WIDTH, CAMERA_PHOTO_HEIGHT, PIXFMT_420F, 15, 20}, /* AVCaptureSessionPresetPhoto */
+};
+static const FmtSpec kFrontFormats[5] = {
+    {640, 480, PIXFMT_420V, 1, 30},  {352, 288, PIXFMT_420V, 1, 30},   {960, 540, PIXFMT_420V, 1, 30},
+    {1280, 720, PIXFMT_420V, 1, 30}, {1280, 960, PIXFMT_420F, 15, 30}, /* AVCaptureSessionPresetPhoto */
+};
+
 /* -------------------------------------------------------------------------- */
 /* CoreFoundation Helper Utilities                                            */
 /* -------------------------------------------------------------------------- */
@@ -604,7 +620,7 @@ static int isp_ensure_powered_locked(H6Device *dev) {
 
         s_in[0] = (uint64_t)(uintptr_t)fw_buf;
         s_in[1] = (uint64_t)fw_len;
-        s_in[2] = 0;
+        s_in[2] = CAMERA_SENSOR_TYPE;
         kr = p_IOConnectCallScalarMethod(dev->conn, 6, s_in, 3, NULL, NULL);
         h6log("[h6isp] sel 6 (ISP_LoadFirmware %u B): kr=0x%08x\n", (unsigned)fw_len, (uint32_t)kr);
         free(fw_buf);
@@ -629,6 +645,11 @@ static int isp_ensure_powered_locked(H6Device *dev) {
         usleep(100000);
     }
     h6log("[h6isp] sel 4 (IsPowered after boot): kr=0x%08x powered=%llu\n", (uint32_t)kr, (unsigned long long)s_out[0]);
+    if (CAMERA_FAST_CLOCK) {
+        s_in[0] = 1;
+        kr = p_IOConnectCallScalarMethod(dev->conn, 34, s_in, 1, NULL, NULL);
+        h6log("[h6isp] sel 34 (EnableFastISPClock): kr=0x%08x\n", (uint32_t)kr);
+    }
     dev->isp_powered = 1;
     return 0;
 }

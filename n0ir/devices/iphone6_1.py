@@ -34,6 +34,16 @@ KEYS = {
                    "c7e5e7326f75e92106fdd25877023c7916cbffc4ec6b371142c7abed313649ec"),
 }
 
+# Camera calibration files inside iOS 10's H6ISP plug-in: name, offset, size, SHA-256 (truncated). Which one is used
+# depends on the maker of the module (tools/models/iPhone6,1/camera.h).
+CAMERA_SETFILES = (
+    ("IMX164_setfile_8121_01XX.bin", 0x6e000, 0x3438, "2c6b68c31f325065"),
+    ("IMX164_setfile_8122_01XX.bin", 0x72000, 0x3438, "bf588024ee8df4af"),
+    ("OV9762_setfile_7151_01XX.bin", 0xef000, 0xa7f4, "50b41f31f462f2a4"),
+    ("OV9762_setfile_7152_01XX.bin", 0xfa000, 0xa7f4, "969fdd8a4ba2299d"),
+    ("OV9762_setfile_7153_01XX.bin", 0x105000, 0xa7f4, "6780aef57872b735"),
+)
+
 
 def capabilities(iphone5: bytes) -> bytes:
     """iPhone5,1's list (N41AP) under this phone's name: same screen, same phone features."""
@@ -61,6 +71,7 @@ IPHONE6_1 = Profile(
         parts.Bluetooth("dcd1fcb1ee141995ffe4c593b7fdce9a30b5ab01", b"Chardonnay Murata", "BCM43342A1_Chardonnay_Murata.hcd",
                         calibrated=True),
         parts.BluetoothAudio(),
+        parts.Camera("N51", "System/Library/PrivateFrameworks/H6ISPServices.framework/adc-athena.bin.gz", CAMERA_SETFILES),
         # The driver names no file, so the loader sends the default one.
         parts.Motion("usr/standalone/firmware/oscar/CoreMotionOscarFirmware.image"),
         parts.Gpu(),

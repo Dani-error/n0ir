@@ -4,6 +4,9 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #pragma once
 
+/* the device tree says 0x25; the cameras work with 0 */
+#define CAMERA_SENSOR_TYPE   0
+#define CAMERA_FAST_CLOCK    0
 #define CAMERA_FIRMWARE      "adc-athena.bin"
 #define CAMERA_PHOTO_WIDTH   3264
 #define CAMERA_PHOTO_HEIGHT  2448
@@ -14,20 +17,6 @@
 #define CAMERA_FRONT_FNUMBER 2.4
 #define CAMERA_REAR_FOCAL    4.15
 #define CAMERA_FRONT_FOCAL   2.15
-
-typedef struct {
-    uint32_t w, h, pf;
-    int32_t min_fps, max_fps;
-} FmtSpec;
-
-static const FmtSpec kBackFormats[5] = {
-    {640, 480, PIXFMT_420V, 1, 30},   {960, 540, PIXFMT_420V, 1, 30},    {1280, 720, PIXFMT_420V, 1, 30},
-    {1920, 1080, PIXFMT_420V, 1, 30}, {3264, 2448, PIXFMT_420F, 15, 20}, /* AVCaptureSessionPresetPhoto */
-};
-static const FmtSpec kFrontFormats[5] = {
-    {640, 480, PIXFMT_420V, 1, 30},  {352, 288, PIXFMT_420V, 1, 30},   {960, 540, PIXFMT_420V, 1, 30},
-    {1280, 720, PIXFMT_420V, 1, 30}, {1280, 960, PIXFMT_420F, 15, 30}, /* AVCaptureSessionPresetPhoto */
-};
 
 /* Calibration files, by the module maker (mod_id >> 4); any other maker uses the first one,
  * as Apple's H6ISPSetfileSelector does. The sizes are the ones it passes on. */

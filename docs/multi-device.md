@@ -217,7 +217,7 @@ first one needs `--untested`, which asks before it erases, also with `--erase`:
 n0ir --device iPhone6,1 install --untested --keychain --ssh
 ```
 
-With SSH, `n0ir --device iPhone6,1 ssh` can look into a start that does not reach the home screen. There is no jailbreak yet (step 7).
+With SSH, `n0ir --device iPhone6,1 ssh` can look into a start that does not reach the home screen. The jailbreak is step 7.
 
 | Part | On iPhone6,1 |
 |---|---|
@@ -266,7 +266,23 @@ bit 5 is the compass, bit 6 the gyroscope, bit 3 the GPS. The three edits set bi
 return character. Causes found by Dane Bentley (ios6-airpods-fix) and [Skeuse](https://github.com/KiwiOnGit/Skeuse). Confirmed with
 AirPods: two songs in a row, a pause, staying connected. To check: the microphone.
 
-One at a time, each with its own test: camera and flash, location, video, vibration, proximity sensor.
+**Cameras, 2026-12-27.** The driver reports IMX164 (rear, module 0x18) and OV9762 (front, module 0x20) on the test unit. Modes and calibration
+are in `tools/models/iPhone6,1/camera.h`. Units with IMX149 or OV9760 need theirs added.
+On the test unit the rear sensor's data link is unreliable: the ISP reports "MIPI error" for a while, then none, with the same settings.
+Without errors every start gave 30 frames in 2 s; with errors 0 to 30, and a stop can time out, after which the sensor may be missing for a
+while. Ruled out: sensor mode, pixel format, link frequency, CPU load, screen brightness. The owner reports that the
+camera works on iOS 12. The device tree's `sensor-type` (0x11, as in Sundance) made no difference.
+Neither did the ISP's fast clock (method 34 of AppleH6CamIn), which Apple's plug-in always switches on for the A7; ours now does so, too.
+In a failing phase the sensor still answers with its ID, but all 6 sensor modes, 4 link frequencies and both raw formats give 0 frames, while the
+front camera gives 30 to 48 in 2 s before and after. The start order matches Apple's plug-in. The cause is open.
+Also without effect in that phase: shaking the phone, Apple's frame-rate limits (0x208, 0x20a), its choice of link frequency (method 25), 3 s
+without sensor power, both sensors powered at once. The driver's log (flags 0xa40) shows the same clock and power steps for both sensors.
+After one more restart the rear camera gave 0 frames in 16 starts from the first one on, with Camera never opened; the front gave 16.
+The front camera works: live picture, photos and their direction, checked by the owner on 2026-12-28. It needs no turning, unlike the one
+of iPod7,1. To check, once the rear camera gives pictures: its photos and the flash.
+A Camera app left open while its settings are replaced keeps asking for HDR, and mediaserverd crashes in a loop: close it first.
+
+Next, each with its own test: video, battery temperature and torch, location, proximity sensor.
 
 ### 7. Jailbreak
 
