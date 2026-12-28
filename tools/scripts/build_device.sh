@@ -15,7 +15,6 @@ make_tmp
 # ---- services
 bare_program system n0ir_oscar
 program system n0ir_ui
-program system n0ir_thermal
 program system n0ir_passcoded
 
 compile_bare system n0ir_keywrap

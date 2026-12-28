@@ -34,10 +34,12 @@ differs is a value in `model.h`, or in `camera.h` for the camera.
 |---|---|
 | `PROGRAM_PAGE_SIZE` | page size of 32-bit programs, as `page_size` in the profile: whether old tweaks have to be converted for 16 KB pages |
 | `CPU_SPEED_CONTROLLER` | class of the CPU speed driver in this chip's iOS 10 kernel |
+| `BATTERY_TEMPERATURE` | where the battery's temperature comes from: `battery_charger.h` or `battery_sensor.h` in `device/system/` |
 | `WIFI_FILE_SIZE`, `WIFI_REQUEST_SIZE` | how the Wi-Fi driver wants file sizes, and the bytes of the whole request |
 
-`programs` lists what to build with it, one name per line: `cpu_speed`, `wifi`, `gpu`, `camera`, `tweaks`, `bluetooth_audio`.
-Each is a function in `scripts/build_model.sh`. `camera` also needs a `camera.h` with the sensors. `gpu` is the same for the A7 and the A8.
+`programs` lists what to build with it, one name per line: `cpu_speed`, `wifi`, `gpu`, `camera`, `thermal`,
+`tweaks`, `bluetooth_audio`. Each is a function in `scripts/build_model.sh`. `camera` also needs a `camera.h` with the sensors.
+`gpu` is the same for the A7 and the A8.
 
 To add a model:
 

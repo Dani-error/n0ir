@@ -9,3 +9,6 @@
 /* AppleBCMWLANCore, BCM4345 */
 #define WIFI_FILE_SIZE    uint32_t
 #define WIFI_REQUEST_SIZE 0x1c
+
+/* the charger driver reports it */
+#define BATTERY_TEMPERATURE "battery_charger.h"

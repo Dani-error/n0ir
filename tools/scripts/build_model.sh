@@ -34,6 +34,10 @@ build_bluetooth_audio() {
     link_library n0ir_btaudio
 }
 
+build_thermal() {
+    program system n0ir_thermal
+}
+
 # The tweak converter for the device. build_host.sh makes the same one for the computer.
 build_tweaks() {
     program tweaks n0ir_tweakfix

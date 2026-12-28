@@ -185,7 +185,7 @@ class TestPrograms(unittest.TestCase):
                 programs = set(f.read().split())
             self.assertIn("tweaks", programs, "every model can have the jailbreak")
             kinds = {type(p).__name__ for p in device.parts}
-            for part, program in (("CpuSpeed", "cpu_speed"), ("Wifi", "wifi"), ("Gpu", "gpu"), ("Camera", "camera"),
+            for part, program in (("CpuSpeed", "cpu_speed"), ("Wifi", "wifi"), ("Gpu", "gpu"), ("Camera", "camera"), ("Thermal", "thermal"),
                                   ("BluetoothAudio", "bluetooth_audio")):
                 self.assertEqual(part in kinds, program in programs, f"{device.product_type}: {program}")
         self.assertEqual(len(names), 1, "every model.h defines the same names")

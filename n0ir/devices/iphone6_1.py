@@ -75,6 +75,7 @@ IPHONE6_1 = Profile(
         # The driver names no file, so the loader sends the default one.
         parts.Motion("usr/standalone/firmware/oscar/CoreMotionOscarFirmware.image"),
         parts.Video(),
+        parts.Thermal(),
         parts.Gpu(),
         parts.CpuSpeed(),
     ))

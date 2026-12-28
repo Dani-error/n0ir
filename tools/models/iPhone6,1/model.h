@@ -9,3 +9,6 @@
 /* AppleBCMWLANCoreLegacy, BCM43342 */
 #define WIFI_FILE_SIZE    uint64_t
 #define WIFI_REQUEST_SIZE 0x30
+
+/* the charger driver does not report it */
+#define BATTERY_TEMPERATURE "battery_sensor.h"

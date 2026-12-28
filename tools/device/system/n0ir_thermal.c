@@ -3,11 +3,12 @@
  * iOS 6 keeps the camera light off (while saying it is on) until something publishes a thermal level: stock, that
  * is OSThermalNotificationCurrentLevel() == -1. Nothing in 6.1.4 does so on this hardware, so this job reads the
  * battery's temperature every 30 seconds: level 0 is normal, and from 10 on iOS 6 forbids the light.
- * No reading means no new level.
+ * No reading means no new level. Where the reading comes from depends on the model: BATTERY_TEMPERATURE in its model.h
+ * names battery_charger.h or battery_sensor.h.
  *
  * iOS 6 trusts the levels only while the "ready" state is 11. After one boot every state but the first read 16, and the
  * light was off again. So the states are read back; if they are wrong the job ends, and launchd starts it afresh.
- * Build: tools/scripts/build_device.sh */
+ * Build: tools/scripts/build_model.sh */
 #include <dlfcn.h>
 #include <stdint.h>
 #include <unistd.h>
@@ -28,24 +29,19 @@
     }                                                                                                                  \
     _Static_assert(1, "") /* takes the semicolon */
 
+#include "model.h"
+#include BATTERY_TEMPERATURE
+
 int main(void) {
     dlopen("/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit", RTLD_NOW);
     dlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", RTLD_NOW);
-    FIND(void *, IOServiceMatching, (const char *));
-    FIND(uint32_t, IOServiceGetMatchingService, (uint32_t, void *));
-    FIND(void *, IORegistryEntryCreateCFProperty, (uint32_t, void *, void *, uint32_t));
-    FIND(void *, CFStringCreateWithCString, (void *, const char *, uint32_t));
-    FIND(unsigned char, CFNumberGetValue, (void *, int, void *));
-    FIND(void, CFRelease, (void *));
     FIND(void, _OSThermalNotificationSetLevelForBehavior, (int, int));
     FIND(int, _OSThermalNotificationLevelForBehavior, (int));
     FIND(uint32_t, notify_post, (const char *));
 
-    uint32_t battery = IOServiceGetMatchingService(0, IOServiceMatching("AppleARMPMUCharger"));
-    if (!battery) {
+    if (battery_open()) {
         return 1;
     }
-    void *key = CFStringCreateWithCString(0, "Temperature", 0x08000100);
     int checks = 0; /* every 2 s in the first minute, while the other services start */
     for (int level = -1;; sleep(checks++ < 30 ? 2 : 30)) {
         int temp = 0, now;
@@ -54,13 +50,11 @@ int main(void) {
                            _OSThermalNotificationLevelForBehavior(5) != NO_LIGHT)) {
             return 1;
         }
-        void *n = IORegistryEntryCreateCFProperty(battery, key, 0, 0);
-        if (!n) {
-            continue;
+        int failed = battery_read(&temp);
+        if (failed < 0) {
+            return 1; /* launchd starts the job afresh */
         }
-        unsigned char ok = CFNumberGetValue(n, 9 /* kCFNumberIntType */, &temp);
-        CFRelease(n);
-        if (!ok) {
+        if (failed) {
             continue;
         }
         now = temp >= HOT ? NO_LIGHT : temp < COOL || level < 0 ? 0 : level;

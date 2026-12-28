@@ -286,7 +286,10 @@ A Camera app left open while its settings are replaced keeps asking for HDR, and
 own `H264H4.videoencoder` looks for, so an edit keeps that one from registering ([more](research/system.md#video)). Recording with the front camera and playback
 work, checked by the owner on 2026-12-28.
 
-Next, each with its own test: battery temperature and torch, location, proximity sensor.
+**Battery temperature, 2026-12-27.** The charger driver has no `Temperature`, so `n0ir_thermal` reads the sensor "PMU tbat" through backboardd.
+The torch works, checked by the owner on 2026-12-28.
+
+Next, each with its own test: location, proximity sensor.
 
 ### 7. Jailbreak
 
