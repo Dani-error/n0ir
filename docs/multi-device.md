@@ -319,6 +319,14 @@ rear camera of Sundance works on iPhone6,1 with the same firmware and calibratio
 10's own 64-bit `H6ISP.mediacapture`, run on the phone in the chroot of the shader compiler, gives the same. Rear: 0 frames in 12 starts
 over 4 formats, all error counters 0, "Frame done timeout" from the ISP. Front: 61 to 90 frames in 3 s in between. So the plug-in is not
 the cause. With the same kernel the camera gave pictures at times, so the unit's camera is the likely one; not proven.
+
+**The rear camera fails under iOS 12 too, 2026-12-29.** The unit was erased and restored to iOS 12.5.8. The rear camera stayed black at
+first, then worked: 12 photos without a fault, and shaking the phone hard changed nothing. Later the live picture was real in about a
+fifth of the frame and even purple in the rest, which is how the ISP draws missing sensor data. Five seconds after that screenshot the
+driver's `ISP_deInit` ended with a timeout (`0xE00002D6`) and the camera was switched on again. `Frame done timeout! frameCount = -1`, the
+message known from iOS 10's kernel, was logged once as well. n0ir was not on the phone, so the fault is most likely in the camera, its
+connector or its supply. Which one was not tested; another camera module would show it.
+
 The front camera works: live picture, photos and their direction, checked by the owner on 2026-12-28. It needs no turning, unlike the one
 of iPod7,1. To check, once the rear camera gives pictures: its photos and the flash.
 

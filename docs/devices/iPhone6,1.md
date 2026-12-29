@@ -30,8 +30,6 @@ iPhone 5s, 2013
 - Calls, SMS, mobile data, GPS and Personal Hotspot. The modem needs firmware that Apple signs for each single phone. Its driver is left
   out, because it kept the phone from staying asleep.
 - Touch ID. It needs firmware signed for that one phone, too, and its driver is left out for deep sleep as well.
-- The rear camera, and with it rear photos, rear video, panoramas and the flash: on the tested unit it gives no picture most of the time.
-  The cause is not known.
 - HDR photos, video stabilisation, and video above 720p.
 - USB accessories that use the phone as their host, such as a camera adapter. Their controller is the modem's.
 - Units with other parts: a TDK or USI radio module has no Bluetooth yet, and an IMX149 or OV9760 camera is not known to n0ir.
@@ -39,6 +37,7 @@ iPhone 5s, 2013
 
 ## Not confirmed yet
 
+- The rear camera: photos, video, panoramas and the flash. The tested unit's camera also fails under iOS 12
 - The microphone and buttons of headphones with a cable, AirPlay
 - Bluetooth with anything other than AirPods
 - Syncing anything other than music, and iTunes on Windows
