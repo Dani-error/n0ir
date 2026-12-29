@@ -37,7 +37,7 @@ iPhone 5s, 2013
 
 ## Not confirmed yet
 
-- The rear camera: photos, video, panoramas and the flash. The tested unit's camera also fails under iOS 12
+- The rear camera: video, panoramas and the flash. Photos work, but the tested unit's camera fails at times, under iOS 12 too
 - Units whose camera is an IMX149 (rear) or OV9760 (front)
 - The microphone and buttons of headphones with a cable, AirPlay
 - Bluetooth with anything other than AirPods
