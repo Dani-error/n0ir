@@ -39,7 +39,8 @@ iPhone 5s, 2013
 
 - The rear camera: video, panoramas and the flash. Photos work, but the tested unit's camera fails at times, under iOS 12 too
 - Units whose camera is an IMX149 (rear) or OV9760 (front)
-- The microphone and buttons of headphones with a cable, AirPlay
+- The microphone and buttons of headphones with a cable
+- AirPlay to receivers of iOS 6's time. A current Mac and an Apple TV with software 8.4.4 refuse the pairing of iOS 6
 - Bluetooth with anything other than AirPods
 - Syncing anything other than music, and iTunes on Windows
 - Location without a tweak
