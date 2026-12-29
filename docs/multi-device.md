@@ -415,10 +415,10 @@ an answer (`PM notification timeout`):
 - `UserEventAgent`. Its plug-in `AppleHDQGasGauge` asks for sleep messages, cannot open the gauge and ends without taking the request
   back. The plug-in's thread no longer starts; `n0ir_gauge` reads the gauge.
 - `powerd`. iOS 10's kernel sends it a last call (`0xe0024410`) before an idle sleep, which iOS 6 does not know. `powerd` now answers
-  every sleep message. iPod7,1 has the same kernel, but was not timed.
+  every sleep message. iPod7,1 had this timeout too.
 
-Afterwards iPhone6,1, locked at 10:53:40, slept from 10:54:42 to 10:58:44 without a timeout and woke with Home. What the remaining minute
-is made of was not looked at.
+Afterwards both slept without a timeout and woke with Home: iPhone6,1 62 seconds after it was locked, iPod7,1 after 75 seconds. What the
+remaining minute is made of was not looked at.
 
 ### Later, or never
 
