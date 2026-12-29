@@ -568,7 +568,7 @@ static int isp_ensure_runloop(H6Device *dev) {
 }
 
 /* Caller must hold dev->isp_lock */
-static int isp_ensure_powered_locked(H6Device *dev) {
+static int isp_power_up_locked(H6Device *dev, bool last_try) {
     if (isp_ensure_runloop(dev) != 0) {
         return -1;
     }
@@ -659,7 +659,7 @@ static int isp_ensure_powered_locked(H6Device *dev) {
         }
     }
 
-    for (int i = 0; i < 30; i++) {
+    for (int i = 0; i < (last_try ? 30 : 10); i++) {
         s_out_cnt = 1;
         s_out[0] = 0;
         kr = p_IOConnectCallScalarMethod(dev->conn, 4, NULL, 0, s_out, &s_out_cnt);
@@ -669,13 +669,28 @@ static int isp_ensure_powered_locked(H6Device *dev) {
         usleep(100000);
     }
     h6log("[h6isp] sel 4 (IsPowered after boot): kr=0x%08x powered=%llu\n", (uint32_t)kr, (unsigned long long)s_out[0]);
+    dev->isp_powered = 1; /* also when it did not come up, so that closing it powers it off */
+    if (s_out[0] == 0) {
+        return -1;
+    }
     if (CAMERA_FAST_CLOCK) {
         s_in[0] = 1;
         kr = p_IOConnectCallScalarMethod(dev->conn, 34, s_in, 1, NULL, NULL);
         h6log("[h6isp] sel 34 (EnableFastISPClock): kr=0x%08x\n", (uint32_t)kr);
     }
-    dev->isp_powered = 1;
     return 0;
+}
+
+/* After a stop that the ISP did not answer, the kernel accepts the first power-on, but the ISP stays off. It comes up
+ * once the driver has been closed and opened again. */
+static int isp_ensure_powered_locked(H6Device *dev) {
+    for (int attempt = 0; attempt < 3; attempt++) {
+        if (isp_power_up_locked(dev, attempt == 2) == 0) {
+            return 0;
+        }
+        isp_close_locked(dev);
+    }
+    return -1;
 }
 
 /* Caller must hold dev->isp_lock */
