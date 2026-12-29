@@ -34,7 +34,6 @@ iPhone 5s, 2013
   The cause is not known.
 - HDR photos, video stabilisation, and video above 720p.
 - USB accessories that use the phone as their host, such as a camera adapter. Their controller is the modem's.
-- Falling asleep takes at least 30 seconds longer than it should.
 - Units with other parts: a TDK or USI radio module has no Bluetooth yet, and an IMX149 or OV9760 camera is not known to n0ir.
 - What does not work [on any device](../../README.md#what-to-expect).
 

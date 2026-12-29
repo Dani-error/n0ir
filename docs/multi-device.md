@@ -409,8 +409,16 @@ which stops in sleep, ran for 22 minutes of those 10 hours (`gIOLastWakeAbsTime`
 idle sleep, so it was on battery for all but those 22 minutes at most. The gauge's raw level was 97 before, while charging, and 97 after,
 at 4237 mV and -24 mA. It could have reached 100 before it was unplugged, so the night took 3 points at most.
 
-Open: each sleep comes at least 30 seconds late, because `UserEventAgent` does not
-answer in time (`PM notification timeout`).
+**Late sleep, fixed 2026-12-29.** Two programs left a kernel message unanswered at each sleep, and the kernel waits up to 30 seconds for
+an answer (`PM notification timeout`):
+
+- `UserEventAgent`. Its plug-in `AppleHDQGasGauge` asks for sleep messages, cannot open the gauge and ends without taking the request
+  back. The plug-in's thread no longer starts; `n0ir_gauge` reads the gauge.
+- `powerd`. iOS 10's kernel sends it a last call (`0xe0024410`) before an idle sleep, which iOS 6 does not know. `powerd` now answers
+  every sleep message. iPod7,1 has the same kernel, but was not timed.
+
+Afterwards iPhone6,1, locked at 10:53:40, slept from 10:54:42 to 10:58:44 without a timeout and woke with Home. What the remaining minute
+is made of was not looked at.
 
 ### Later, or never
 

@@ -102,6 +102,7 @@
     { "off": "0x554b34c", "new": "042302f020be", "old": [ "49022fd09656ee11" ], "note": "MKBKeyBagCopySytemSecretBlob: n0ir_passcode.dylib" },
     { "off": "0x554df90", "new": "00231fb51d4c15a001217c44a04760b103990ff28c0202ebc101194c7c44a04718b18446bde81f406047bde81f400bb1144870470321016000207047000000000000000000000000000000000000000000000000000000000123d2e72f7573722f6c69622f6e3069725f70617373636f64652e64796c69620000bf007bb9d403e1b9d403bc0200e000000000000000000000000000000000000000000223b0e76e306972530000006e3069724c0000006e306972550000006e306972430000006e30697242000000", "old": [ "05255b256ddfac34" ], "note": "MobileKeyBag lock state, lock and unlock: n0ir_passcode.dylib" },
     { "off": "0x55dd7f2", "new": "00bf", "old": [ "015e4a471e2724ab" ], "note": "MultitouchSupport: switch the touch chip off at the screen lock and on again after it. The lock commands of iOS 6 leave this chip dead", "only": "iPhone6,1" },
+    { "off": "0x814775e", "new": "20e0", "old": [ "dc2c7a7769a112d3" ], "note": "AppleHDQGasGauge: no reader thread, n0ir_gauge reads the gauge; the thread gave up but left its sleep notification behind, which held up each sleep" },
     { "off": "0x8158b64", "new": "7047", "old": [ "d71ae1ddae3c5efd" ], "note": "H264H4.videoencoder: do not register. It finds the A7's video encoder by name, but speaks iOS 6's protocol, which the iOS 10 driver refuses; H264H2.videoencoder is ours", "only": "iPhone6,1" },
     { "off": "0x8e73cbe", "new": "8044", "old": [ "e069efe8a1d2e398" ], "note": "libobjc block trampolines: data and code on separate 16 KB pages", "only": "pages-16k" },
     { "off": "0x8e73e24", "new": "8044", "old": [ "e069efe8a1d2e398" ], "note": "libobjc block trampolines: data and code on separate 16 KB pages", "only": "pages-16k" },
@@ -194,6 +195,12 @@
    "edits": [
     { "off": "0x157db0", "new": "05", "old": [ "1f18d650d205d71d" ], "note": "a model it does not know counts as iPhone5,1, not as one without hands-free and call sound", "only": "iPhone6,1" },
     { "off": "0x157db0", "new": "09", "old": [ "1f18d650d205d71d" ], "note": "the same, as iPod5,1", "only": "iPod7,1" }
+   ]
+  },
+  "System/Library/CoreServices/powerd.bundle/powerd": {
+   "size": 111648,
+   "edits": [
+    { "off": "0xe0dc", "new": "aff30080", "old": [ "ea777eb7527f6b7a" ], "note": "answer every sleep message: iOS 10's kernel sends a last call (0xe0024410) iOS 6 does not know, and waited 30 seconds for its answer at each sleep" }
    ]
   },
   "Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin/VirtualAudio": {
