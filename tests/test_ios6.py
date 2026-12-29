@@ -720,6 +720,21 @@ class TestMisc(unittest.TestCase):
             ("__PLK_DATA_CONST", 0xFFFFFFF007800000, b"".join(struct.pack("<6Q", *r) for r in rows))]))
         return kc, text + user, text + xfer, text + filt
 
+    def test_camera_calibration_files_match_the_plugin(self):
+        """Every file a model's camera.h may ask for is installed, with the size it passes to the ISP."""
+        for model, module in (("iPhone6,1", iphone6_1), ("iPod7,1", ipod7_1)):
+            path = os.path.join(os.path.dirname(__file__), "..", "tools", "models", model, "camera.h")
+            with open(path) as f:
+                text = f.read()
+            asked, size = {}, None
+            for found in re.finditer(r'out_exact_len = (0x[0-9a-f]+)|"(\w+_setfile_\w+\.bin)"', text):
+                if found[1]:
+                    size = int(found[1], 16)
+                else:
+                    asked[found[2]] = size
+            self.assertTrue(asked)
+            self.assertEqual(asked, {name: size for name, _off, size, _sha in module.CAMERA_SETFILES}, model)
+
     def test_camera_scaler_patch_branches_land_where_they_should(self):
         kc, user, xfer, filt = self._camera()
         r = patches.iosurface_scaler(kc)

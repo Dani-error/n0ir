@@ -224,6 +224,12 @@ typedef struct H6Stream {
     uint32_t out_pixfmt;
     uint32_t pool_id;
 
+    pthread_mutex_t control; /* held while starting, stopping or restarting; taken before `lock` */
+    int started;             /* by iOS 6; `running` is also 0 while the camera restarts */
+    uint32_t stride_y, stride_uv;
+    uint32_t good_frames, seen_frames; /* pictures received, and how many the watch thread knows of */
+    unsigned quiet_ms;                 /* time without one */
+
     volatile int running;
     volatile int still_pending;
     int flash_mode;      /* 0 off, 1 on, 2 auto */
@@ -256,8 +262,8 @@ typedef struct H6Device {
 
     IONotificationPortRef notif_port;
     mach_port_t wake_port;
-    pthread_t rl_thread;
-    int rl_thread_started;
+    pthread_t rl_thread, watch_thread;
+    int rl_thread_started, watch_thread_started;
     volatile int rl_ready;
     volatile int rl_stop;
     CFRunLoopRef rl;
@@ -314,6 +320,10 @@ static kern_return_t isp_send_cmd_ex(io_connect_t conn, const void *cmd, size_t 
 static kern_return_t isp_send_cmd(io_connect_t conn, const void *cmd, size_t len, const char *name) {
     return isp_send_cmd_ex(conn, cmd, len, 0xffffffffULL, name);
 }
+
+/* A camera without a picture for H6_QUIET_MS is restarted; checked every H6_WATCH_MS. */
+#define H6_WATCH_MS 100
+#define H6_QUIET_MS 3000
 
 /* Frames between lighting the LED and the photo, so exposure and white balance settle. */
 #define H6_FLASH_FRAMES    12
@@ -461,6 +471,12 @@ static bool nv12_blank(const uint8_t *uv, size_t stride, uint32_t w, uint32_t h)
 
 static void on_frame_done(void *refcon, kern_return_t result, void **args, uint32_t numArgs);
 
+/* A buffer that neither the ISP nor iOS 6 is using. */
+static bool slot_free(H6Stream *st, H6BufferSlot *s) {
+    CVPixelBufferRef shown = st->out_w != CAMERA_PHOTO_WIDTH && s->bgra_pb ? s->bgra_pb : s->pb;
+    return !s->in_isp && s->pb && s->surf && p_CFGetRetainCount(shown) == 1;
+}
+
 static void recycle_free_slots_locked(H6Stream *st) {
     H6Device *dev = st->dev;
     if (!dev || !dev->conn || !st->running) {
@@ -469,8 +485,7 @@ static void recycle_free_slots_locked(H6Stream *st) {
     uint64_t async_ref[8];
     for (int i = 0; i < H6_NUM_SLOTS; i++) {
         H6BufferSlot *s = &st->slots[i];
-        CVPixelBufferRef chk_pb = st->out_w != CAMERA_PHOTO_WIDTH && s->bgra_pb ? s->bgra_pb : s->pb;
-        if (!s->in_isp && s->pb && s->surf && chk_pb && p_CFGetRetainCount(chk_pb) == 1) {
+        if (slot_free(st, s)) {
             struct H6ISPSendBufferArgs arg;
             memset(&arg, 0, sizeof(arg));
             arg.callback = (uint64_t)(uintptr_t)on_frame_done;
@@ -528,6 +543,8 @@ static void *isp_runloop_thread_fn(void *arg) {
     return NULL;
 }
 
+static void *watch_thread_fn(void *arg);
+
 static int isp_ensure_runloop(H6Device *dev) {
     if (dev->rl_thread_started) {
         return 0;
@@ -546,6 +563,7 @@ static int isp_ensure_runloop(H6Device *dev) {
         h6log("[h6isp] FAIL: ISP runloop thread did not become ready\n");
         return -1;
     }
+    dev->watch_thread_started = !pthread_create(&dev->watch_thread, NULL, watch_thread_fn, dev);
     return 0;
 }
 
@@ -684,7 +702,7 @@ static int isp_ensure_setfile_locked(H6Stream *st) {
     }
 
     size_t exact_len = 0;
-    const char *sf_name = pick_setfile(st->channel, mod_id, sf_var, &exact_len);
+    const char *sf_name = pick_setfile(st->channel, st->hw_sensor_id, st->hw_mod_id, &exact_len);
     char path[256];
     snprintf(path, sizeof(path), "%s/%s", H6_ASSET_DIR, sf_name);
     size_t sf_len = 0;
@@ -1051,6 +1069,9 @@ static void on_frame_done(void *refcon, kern_return_t result, void **args, uint3
             h6log("[h6isp] ch=%u frame #%u came back empty, not shown\n", st->channel, st->frame_count);
         }
     }
+    if (result == 0 && !blank) {
+        st->good_frames++;
+    }
     if (result == 0 && slot->pb && st->active_fmt_desc && !blank) {
         if (st->channel == 0 && !st->flash_wait && st->frame_count % 5 == 0 && slot->surf &&
             !p_IOSurfaceLock(slot->surf, 1, NULL)) {
@@ -1207,178 +1228,16 @@ static void on_frame_done(void *refcon, kern_return_t result, void **args, uint3
 /* -------------------------------------------------------------------------- */
 /* Stream Start / Stop                                                        */
 /* -------------------------------------------------------------------------- */
-static OSStatus h6_stream_start(FigCaptureStreamRef streamRef) {
-    H6Stream *st = (H6Stream *)p_CMBaseObjectGetDerivedStorage(streamRef);
-    if (!st || !st->dev) {
-        return kFigBaseObjectError_InvalidParameter;
-    }
-
-    h6log("[h6isp] === StreamStart ch=%u fmtIdx=%d alt=%ux%u ===\n", st->channel, st->format_index, st->alt_w,
-          st->alt_h);
-
-    pthread_mutex_lock(&st->lock);
-    if (st->running) {
-        pthread_mutex_unlock(&st->lock);
-        h6log("[h6isp] StreamStart ch=%u already running\n", st->channel);
-        return 0;
-    }
+/* Power the ISP, set the camera up for st->out_w x out_h and start it. The caller holds st->control and st->lock. */
+static int stream_open_locked(H6Stream *st) {
     H6Device *dev = st->dev;
-    if (!dev) {
-        pthread_mutex_unlock(&st->lock);
-        return kFigBaseObjectError_InvalidParameter;
-    }
+    uint32_t out_w = st->out_w, out_h = st->out_h, out_pf = st->out_pixfmt;
+    bool photo = out_w == CAMERA_PHOTO_WIDTH;
 
-    int idx = st->format_index;
-    if (idx < 0 || idx >= st->num_formats) {
-        idx = 0;
-    }
-    H6FormatDesc *fmt = &st->formats[idx];
-
-    uint32_t out_w = (st->alt_w > 0 && st->alt_h > 0) ? ((st->alt_w + 1u) & ~1u) : fmt->width;
-    uint32_t out_h = (st->alt_w > 0 && st->alt_h > 0) ? ((st->alt_h + 1u) & ~1u) : fmt->height;
-    /* Cap rear 4:3 high-res still format (3264x2448) to 1024x768 (native FES output) so
-     * 8x NV12+BGRA ring slots stay within 32-bit mediaserverd memory & avoid SIF overflow. */
-    if (st->channel == 0 && out_w > 1920) {
-        h6log("[h6isp] clamping ch=0 out %ux%u -> 1024x768 (binned mode)\n", out_w, out_h);
-        out_w = 1024;
-        out_h = 768;
-    }
-    uint32_t out_pf = st->color_range_set ? (st->color_range_full ? PIXFMT_420F : PIXFMT_420V) : fmt->pixfmt;
-
-    st->rear_target = 0;
-    st->ae_locked = 0;
-    st->preview_w = out_w;
-    st->preview_h = out_h;
-    bool photo = st->channel == 0 && out_w == 640 && out_h == 480;
-    int slots = photo ? 4 : H6_NUM_SLOTS;
-    if (photo) {
-        out_w = CAMERA_PHOTO_WIDTH;
-        out_h = CAMERA_PHOTO_HEIGHT;
-    }
-    st->out_w = out_w;
-    st->out_h = out_h;
-    st->out_pixfmt = out_pf;
-    st->focus_frames = 0;
-    st->focus_position = -1;
-    st->settle_frames = 0;
-    st->frame_count = 0;
-    st->focus_window_changed = false;
-    st->still_pending = 0;
-    st->flash_wait = 0;
-    st->last_luma = 255; /* not measured yet: assume there is light */
-
-    if (st->active_fmt_desc) {
-        p_CFRelease(st->active_fmt_desc);
-        st->active_fmt_desc = NULL;
-    }
-
-    /* Allocate CVPixelBuffer (IOSurface NV12) ring slots BEFORE SetOutputFormat so
-     * we can read the exact CoreVideo/IOSurface plane strides and match them in 0x0b01. */
-    CFMutableDictionaryRef pb_attrs = dict_create();
-    CFMutableDictionaryRef io_props = dict_create();
-    dict_set_i32(pb_attrs, *p_kCVPixelBufferWidthKey, (int32_t)out_w);
-    dict_set_i32(pb_attrs, *p_kCVPixelBufferHeightKey, (int32_t)out_h);
-    dict_set_i32(pb_attrs, *p_kCVPixelBufferPixelFormatTypeKey, (int32_t)out_pf);
-    dict_set_i32(pb_attrs, *p_kCVPixelBufferBytesPerRowAlignmentKey, 64);
-    p_CFDictionarySetValue(pb_attrs, *p_kCVPixelBufferIOSurfacePropertiesKey, io_props);
-
-    uint32_t stride_y = (out_w + 63u) & ~63u;
-    uint32_t stride_uv = stride_y;
-
-    for (int i = 0; i < slots; i++) {
-        CVPixelBufferRef pb = NULL;
-        OSStatus perr = p_CVPixelBufferCreate(NULL, out_w, out_h, out_pf, pb_attrs, &pb);
-        if (perr != 0 || !pb) {
-            h6log("[h6isp] FAIL: CVPixelBufferCreate[%d] %ux%u err=%d\n", i, out_w, out_h, (int)perr);
-            p_CFRelease(io_props);
-            p_CFRelease(pb_attrs);
-            for (int j = 0; j < i; j++) {
-                if (st->slots[j].pb) {
-                    p_CFRelease(st->slots[j].pb);
-                    st->slots[j].pb = NULL;
-                }
-                st->slots[j].surf = NULL;
-                st->slots[j].sid = 0;
-            }
-            pthread_mutex_unlock(&st->lock);
-            return perr ? perr : kFigBaseObjectError_AllocationFailed;
-        }
-        /* Attach colorimetry */
-        if (p_kCVImageBufferYCbCrMatrixKey) {
-            CFStringRef *mat = (out_h >= 720 && p_kCVImageBufferYCbCrMatrix_ITU_R_709_2)
-                                   ? p_kCVImageBufferYCbCrMatrix_ITU_R_709_2
-                                   : p_kCVImageBufferYCbCrMatrix_ITU_R_601_4;
-            if (mat && *mat) {
-                p_CVBufferSetAttachment(pb, *p_kCVImageBufferYCbCrMatrixKey, *mat, kCVAttachmentMode_ShouldPropagate);
-            }
-        }
-        if (p_kCVImageBufferColorPrimariesKey && p_kCVImageBufferColorPrimaries_ITU_R_709_2) {
-            p_CVBufferSetAttachment(pb, *p_kCVImageBufferColorPrimariesKey, *p_kCVImageBufferColorPrimaries_ITU_R_709_2,
-                                    kCVAttachmentMode_ShouldPropagate);
-        }
-        if (p_kCVImageBufferTransferFunctionKey && p_kCVImageBufferTransferFunction_ITU_R_709_2) {
-            p_CVBufferSetAttachment(pb, *p_kCVImageBufferTransferFunctionKey,
-                                    *p_kCVImageBufferTransferFunction_ITU_R_709_2, kCVAttachmentMode_ShouldPropagate);
-        }
-
-        IOSurfaceRef surf = p_CVPixelBufferGetIOSurface(pb);
-        uint32_t sid = surf ? p_IOSurfaceGetID(surf) : 0;
-        st->slots[i].stream = st;
-        st->slots[i].index = (uint32_t)i;
-        st->slots[i].pb = pb;
-        st->slots[i].surf = surf;
-        st->slots[i].sid = sid;
-        st->slots[i].bgra_pb = NULL;
-        st->slots[i].bgra_surf = NULL;
-        st->slots[i].in_isp = 0;
-
-        if (i == 0 && surf) {
-            size_t b0 = nv12_stride(surf, out_w, out_h, 0);
-            size_t b1 = nv12_stride(surf, out_w, out_h, 1);
-            if (b0 > 0) {
-                stride_y = (uint32_t)b0;
-            }
-            if (b1 > 0) {
-                stride_uv = (uint32_t)b1;
-            }
-            h6log("[h6isp] ch=%u slot[0] sid=%u %ux%u pf=0x%08x p0=%ux%u(bpr=%u) p1=%ux%u(bpr=%u)\n", st->channel, sid,
-                  out_w, out_h, out_pf, (unsigned)p_IOSurfaceGetWidthOfPlane(surf, 0),
-                  (unsigned)p_IOSurfaceGetHeightOfPlane(surf, 0), stride_y,
-                  (unsigned)p_IOSurfaceGetWidthOfPlane(surf, 1), (unsigned)p_IOSurfaceGetHeightOfPlane(surf, 1),
-                  stride_uv);
-        }
-    }
-    for (int i = 0; i < H6_NUM_SLOTS; i++) {
-        /* Allocate an independent BGRA preview buffer */
-        CFMutableDictionaryRef bgra_attrs = dict_create();
-        dict_set_i32(bgra_attrs, *p_kCVPixelBufferWidthKey, (int32_t)st->preview_w);
-        dict_set_i32(bgra_attrs, *p_kCVPixelBufferHeightKey, (int32_t)st->preview_h);
-        dict_set_i32(bgra_attrs, *p_kCVPixelBufferPixelFormatTypeKey, 0x42475241 /* 'BGRA' */);
-        dict_set_i32(bgra_attrs, *p_kCVPixelBufferBytesPerRowAlignmentKey, 64);
-        p_CFDictionarySetValue(bgra_attrs, *p_kCVPixelBufferIOSurfacePropertiesKey, io_props);
-        CVPixelBufferRef bpb = NULL;
-        if (p_CVPixelBufferCreate(NULL, st->preview_w, st->preview_h, 0x42475241, bgra_attrs, &bpb) == 0 && bpb) {
-            st->slots[i].bgra_pb = bpb;
-            st->slots[i].bgra_surf = p_CVPixelBufferGetIOSurface(bpb);
-        }
-        p_CFRelease(bgra_attrs);
-    }
-    p_CFRelease(io_props);
-    p_CFRelease(pb_attrs);
-
-    CVPixelBufferRef fd_pb = st->slots[0].bgra_pb ? st->slots[0].bgra_pb : st->slots[0].pb;
-    OSStatus err = p_CMVideoFormatDescriptionCreateForImageBuffer(NULL, fd_pb, &st->active_fmt_desc);
-    if (err != 0 || !st->active_fmt_desc) {
-        h6log("[h6isp] FAIL: CMVideoFormatDescriptionCreateForImageBuffer err=%d\n", (int)err);
-        pthread_mutex_unlock(&st->lock);
-        return err ? err : -1;
-    }
-
-    /* Hardware init under dev->isp_lock */
     pthread_mutex_lock(&dev->isp_lock);
     if (isp_ensure_powered_locked(dev) != 0 || isp_ensure_setfile_locked(st) != 0) {
         pthread_mutex_unlock(&dev->isp_lock);
-        goto fail_release_slots;
+        return -1;
     }
 
     /* Enable sensor power (sel 21) */
@@ -1387,14 +1246,14 @@ static OSStatus h6_stream_start(FigCaptureStreamRef streamRef) {
     h6log("[h6isp] sel 21 (EnableSensorPower ch=%u on): kr=0x%08x\n", st->channel, (uint32_t)kr);
     if (kr != 0) {
         pthread_mutex_unlock(&dev->isp_lock);
-        goto fail_release_slots;
+        return -1;
     }
 
     /* SetCameraConfig */
     H6ISPPreset preset;
-    choose_isp_preset(st->channel, out_w, out_h, &preset);
+    choose_isp_preset(st->channel, st->hw_sensor_id, out_w, out_h, &preset);
     h6log("[h6isp] ch=%u preset: cfgIdx=%u fes=%d scCrop=%ux%u out=%ux%u stride=%u/%u cr=%u\n", st->channel,
-          preset.cfg_idx, preset.use_fes, preset.sc_crop_w, preset.sc_crop_h, out_w, out_h, stride_y, stride_uv,
+          preset.cfg_idx, preset.use_fes, preset.sc_crop_w, preset.sc_crop_h, out_w, out_h, st->stride_y, st->stride_uv,
           (out_pf == PIXFMT_420F) ? 1u : 0u);
 
     {
@@ -1448,7 +1307,7 @@ static OSStatus h6_stream_start(FigCaptureStreamRef streamRef) {
             uint32_t r;
             uint16_t op, pad;
             uint32_t ch, w, h, colorRange, outFmt, s0, s1, r2, arg7;
-        } cb01 = {0, 0x0b01, 0, st->channel, out_w, out_h, cr_flag, 0, stride_y, stride_uv, 0, 0};
+        } cb01 = {0, 0x0b01, 0, st->channel, out_w, out_h, cr_flag, 0, st->stride_y, st->stride_uv, 0, 0};
 
         if (isp_send_cmd(dev->conn, &cb01, sizeof(cb01), "SetOutputFormat") != 0) {
             goto fail_sensor_off;
@@ -1491,20 +1350,25 @@ static OSStatus h6_stream_start(FigCaptureStreamRef streamRef) {
               (uint32_t)kr, st->pool_id);
     }
 
-    /* Submit all 8 buffers via async sel 5 */
+    /* Submit the buffers via async sel 5 */
     {
         struct H6ISPSendBufferArgs bufs[H6_NUM_SLOTS];
         memset(bufs, 0, sizeof(bufs));
-        for (int i = 0; i < slots; i++) {
-            bufs[i].callback = (uint64_t)(uintptr_t)on_frame_done;
-            bufs[i].refcon = (uint64_t)(uintptr_t)&st->slots[i];
-            bufs[i].surfaceID = st->slots[i].sid;
-            bufs[i].width = out_w;
-            bufs[i].height = out_h;
-            bufs[i].format = 0;
-            bufs[i].channel = st->pool_id;
-            bufs[i].pad = 0;
-            st->slots[i].in_isp = 1;
+        int slots = 0;
+        for (int i = 0; i < H6_NUM_SLOTS; i++) {
+            H6BufferSlot *s = &st->slots[i];
+            s->in_isp = 0;
+            if (!slot_free(st, s)) {
+                continue; /* still shown, after a restart: recycle_free_slots_locked sends it later */
+            }
+            bufs[slots].callback = (uint64_t)(uintptr_t)on_frame_done;
+            bufs[slots].refcon = (uint64_t)(uintptr_t)s;
+            bufs[slots].surfaceID = s->sid;
+            bufs[slots].width = out_w;
+            bufs[slots].height = out_h;
+            bufs[slots].channel = st->pool_id;
+            s->in_isp = 1;
+            slots++;
         }
         uint64_t async_ref[8];
         memset(async_ref, 0, sizeof(async_ref));
@@ -1581,14 +1445,6 @@ static OSStatus h6_stream_start(FigCaptureStreamRef streamRef) {
     }
 
     pthread_mutex_unlock(&dev->isp_lock);
-    pthread_mutex_unlock(&st->lock);
-
-    /* Post kFigCaptureStreamNotification_StreamStarted */
-    if (p_kFigCaptureStreamNotification_StreamStarted) {
-        p_CMNotificationCenterPostNotification(p_FigCaptureDeviceGetNotificationCenter(),
-                                               *p_kFigCaptureStreamNotification_StreamStarted, st->self_ref, NULL);
-        h6log("[h6isp] posted StreamStarted for ch=%u\n", st->channel);
-    }
     return 0;
 
 fail_sensor_off:
@@ -1600,40 +1456,12 @@ fail_sensor_off:
         p_IOConnectCallScalarMethod(dev->conn, 21, off_in, 3, NULL, NULL);
     }
     pthread_mutex_unlock(&dev->isp_lock);
-fail_release_slots:
-    for (int i = 0; i < H6_NUM_SLOTS; i++) {
-        if (st->slots[i].pb) {
-            p_CFRelease(st->slots[i].pb);
-            st->slots[i].pb = NULL;
-        }
-        st->slots[i].surf = NULL;
-        st->slots[i].sid = 0;
-        st->slots[i].in_isp = 0;
-    }
-    pthread_mutex_unlock(&st->lock);
     return -1;
 }
 
-static OSStatus h6_stream_stop(FigCaptureStreamRef streamRef) {
-    H6Stream *st = (H6Stream *)p_CMBaseObjectGetDerivedStorage(streamRef);
-    if (!st || !st->dev) {
-        return kFigBaseObjectError_InvalidParameter;
-    }
+/* Stop the camera and get its buffers back. The caller holds st->control and has cleared st->running. */
+static void stream_close(H6Stream *st, bool led) {
     H6Device *dev = st->dev;
-
-    h6log("[h6isp] === StreamStop ch=%u (frames=%u stills=%u) ===\n", st->channel, st->frame_count, st->still_count);
-
-    pthread_mutex_lock(&st->lock);
-    if (!st->running) {
-        pthread_mutex_unlock(&st->lock);
-        return 0;
-    }
-    st->running = 0;
-    st->still_pending = 0;
-    bool led = st->flash_wait || st->torch_level > 0.0f;
-    st->flash_wait = 0;
-    pthread_mutex_unlock(&st->lock);
-
     /* StopCamera + SensorPower off outside st->lock to avoid callback deadlock */
     pthread_mutex_lock(&dev->isp_lock);
     if (dev->isp_opened && dev->conn) {
@@ -1661,6 +1489,294 @@ static OSStatus h6_stream_stop(FigCaptureStreamRef streamRef) {
         dev->active_stream_count--;
     }
     pthread_mutex_unlock(&dev->isp_lock);
+}
+
+/* Turn the whole ISP off and on again, as iOS does when the camera sends nothing. The caller holds st->control. */
+static void stream_restart(H6Stream *st) {
+    H6Device *dev = st->dev;
+    h6log("[h6isp] ch=%u no picture for %u ms, restarting the camera\n", st->channel, st->quiet_ms);
+    pthread_mutex_lock(&st->lock);
+    bool was_running = st->running;
+    st->running = 0;
+    pthread_mutex_unlock(&st->lock);
+    if (was_running) {
+        stream_close(st, false);
+    }
+    pthread_mutex_lock(&dev->isp_lock);
+    if (dev->active_stream_count == 0) {
+        isp_close_locked(dev);
+    }
+    pthread_mutex_unlock(&dev->isp_lock);
+
+    pthread_mutex_lock(&st->lock);
+    int err = stream_open_locked(st);
+    if (!err && st->flash_wait) {
+        pthread_mutex_lock(&dev->isp_lock);
+        led_set_locked(st, 1.0f);
+        pthread_mutex_unlock(&dev->isp_lock);
+    }
+    st->quiet_ms = 0;
+    pthread_mutex_unlock(&st->lock);
+    h6log("[h6isp] ch=%u restart: %d\n", st->channel, err);
+}
+
+/* Restarts a camera that iOS 6 has started and that sends no picture, for as long as it stays that way. Time in which
+ * the ISP has no buffer to fill does not count. */
+static void *watch_thread_fn(void *arg) {
+    H6Device *dev = (H6Device *)arg;
+    while (!dev->rl_stop) {
+        usleep(H6_WATCH_MS * 1000);
+        for (int c = 0; c < H6_NUM_STREAMS && !dev->rl_stop; c++) {
+            H6Stream *st = dev->streams[c] ? (H6Stream *)p_CMBaseObjectGetDerivedStorage(dev->streams[c]) : NULL;
+            if (!st || !st->started) {
+                continue;
+            }
+            pthread_mutex_lock(&st->control);
+            pthread_mutex_lock(&st->lock);
+            bool waiting = !st->running; /* the last restart failed */
+            for (int i = 0; i < H6_NUM_SLOTS; i++) {
+                waiting |= st->slots[i].in_isp != 0;
+            }
+            if (st->good_frames != st->seen_frames || !waiting) {
+                st->seen_frames = st->good_frames;
+                st->quiet_ms = 0;
+            } else {
+                st->quiet_ms += H6_WATCH_MS;
+            }
+            bool restart = st->started && st->quiet_ms >= H6_QUIET_MS;
+            pthread_mutex_unlock(&st->lock);
+            if (restart) {
+                stream_restart(st);
+            }
+            pthread_mutex_unlock(&st->control);
+        }
+    }
+    return NULL;
+}
+
+static OSStatus h6_stream_start(FigCaptureStreamRef streamRef) {
+    H6Stream *st = (H6Stream *)p_CMBaseObjectGetDerivedStorage(streamRef);
+    if (!st || !st->dev) {
+        return kFigBaseObjectError_InvalidParameter;
+    }
+
+    h6log("[h6isp] === StreamStart ch=%u fmtIdx=%d alt=%ux%u ===\n", st->channel, st->format_index, st->alt_w,
+          st->alt_h);
+
+    pthread_mutex_lock(&st->control);
+    pthread_mutex_lock(&st->lock);
+    if (st->started || !st->dev) {
+        int started = st->started;
+        pthread_mutex_unlock(&st->lock);
+        pthread_mutex_unlock(&st->control);
+        h6log("[h6isp] StreamStart ch=%u already running\n", st->channel);
+        return started ? 0 : kFigBaseObjectError_InvalidParameter;
+    }
+
+    int idx = st->format_index;
+    if (idx < 0 || idx >= st->num_formats) {
+        idx = 0;
+    }
+    H6FormatDesc *fmt = &st->formats[idx];
+
+    uint32_t out_w = (st->alt_w > 0 && st->alt_h > 0) ? ((st->alt_w + 1u) & ~1u) : fmt->width;
+    uint32_t out_h = (st->alt_w > 0 && st->alt_h > 0) ? ((st->alt_h + 1u) & ~1u) : fmt->height;
+    /* Cap rear 4:3 high-res still format (3264x2448) to 1024x768 (native FES output) so
+     * 8x NV12+BGRA ring slots stay within 32-bit mediaserverd memory & avoid SIF overflow. */
+    if (st->channel == 0 && out_w > 1920) {
+        h6log("[h6isp] clamping ch=0 out %ux%u -> 1024x768 (binned mode)\n", out_w, out_h);
+        out_w = 1024;
+        out_h = 768;
+    }
+    uint32_t out_pf = st->color_range_set ? (st->color_range_full ? PIXFMT_420F : PIXFMT_420V) : fmt->pixfmt;
+
+    st->rear_target = 0;
+    st->ae_locked = 0;
+    st->preview_w = out_w;
+    st->preview_h = out_h;
+    bool photo = st->channel == 0 && out_w == 640 && out_h == 480;
+    int slots = photo ? 4 : H6_NUM_SLOTS;
+    if (photo) {
+        out_w = CAMERA_PHOTO_WIDTH;
+        out_h = CAMERA_PHOTO_HEIGHT;
+    }
+    st->out_w = out_w;
+    st->out_h = out_h;
+    st->out_pixfmt = out_pf;
+    st->focus_frames = 0;
+    st->focus_position = -1;
+    st->settle_frames = 0;
+    st->frame_count = 0;
+    st->focus_window_changed = false;
+    st->still_pending = 0;
+    st->quiet_ms = 0;
+    st->flash_wait = 0;
+    st->last_luma = 255; /* not measured yet: assume there is light */
+
+    if (st->active_fmt_desc) {
+        p_CFRelease(st->active_fmt_desc);
+        st->active_fmt_desc = NULL;
+    }
+
+    /* Allocate CVPixelBuffer (IOSurface NV12) ring slots BEFORE SetOutputFormat so
+     * we can read the exact CoreVideo/IOSurface plane strides and match them in 0x0b01. */
+    CFMutableDictionaryRef pb_attrs = dict_create();
+    CFMutableDictionaryRef io_props = dict_create();
+    dict_set_i32(pb_attrs, *p_kCVPixelBufferWidthKey, (int32_t)out_w);
+    dict_set_i32(pb_attrs, *p_kCVPixelBufferHeightKey, (int32_t)out_h);
+    dict_set_i32(pb_attrs, *p_kCVPixelBufferPixelFormatTypeKey, (int32_t)out_pf);
+    dict_set_i32(pb_attrs, *p_kCVPixelBufferBytesPerRowAlignmentKey, 64);
+    p_CFDictionarySetValue(pb_attrs, *p_kCVPixelBufferIOSurfacePropertiesKey, io_props);
+
+    uint32_t stride_y = (out_w + 63u) & ~63u;
+    uint32_t stride_uv = stride_y;
+
+    for (int i = 0; i < slots; i++) {
+        CVPixelBufferRef pb = NULL;
+        OSStatus perr = p_CVPixelBufferCreate(NULL, out_w, out_h, out_pf, pb_attrs, &pb);
+        if (perr != 0 || !pb) {
+            h6log("[h6isp] FAIL: CVPixelBufferCreate[%d] %ux%u err=%d\n", i, out_w, out_h, (int)perr);
+            p_CFRelease(io_props);
+            p_CFRelease(pb_attrs);
+            for (int j = 0; j < i; j++) {
+                if (st->slots[j].pb) {
+                    p_CFRelease(st->slots[j].pb);
+                    st->slots[j].pb = NULL;
+                }
+                st->slots[j].surf = NULL;
+                st->slots[j].sid = 0;
+            }
+            pthread_mutex_unlock(&st->lock);
+            pthread_mutex_unlock(&st->control);
+            return perr ? perr : kFigBaseObjectError_AllocationFailed;
+        }
+        /* Attach colorimetry */
+        if (p_kCVImageBufferYCbCrMatrixKey) {
+            CFStringRef *mat = (out_h >= 720 && p_kCVImageBufferYCbCrMatrix_ITU_R_709_2)
+                                   ? p_kCVImageBufferYCbCrMatrix_ITU_R_709_2
+                                   : p_kCVImageBufferYCbCrMatrix_ITU_R_601_4;
+            if (mat && *mat) {
+                p_CVBufferSetAttachment(pb, *p_kCVImageBufferYCbCrMatrixKey, *mat, kCVAttachmentMode_ShouldPropagate);
+            }
+        }
+        if (p_kCVImageBufferColorPrimariesKey && p_kCVImageBufferColorPrimaries_ITU_R_709_2) {
+            p_CVBufferSetAttachment(pb, *p_kCVImageBufferColorPrimariesKey, *p_kCVImageBufferColorPrimaries_ITU_R_709_2,
+                                    kCVAttachmentMode_ShouldPropagate);
+        }
+        if (p_kCVImageBufferTransferFunctionKey && p_kCVImageBufferTransferFunction_ITU_R_709_2) {
+            p_CVBufferSetAttachment(pb, *p_kCVImageBufferTransferFunctionKey,
+                                    *p_kCVImageBufferTransferFunction_ITU_R_709_2, kCVAttachmentMode_ShouldPropagate);
+        }
+
+        IOSurfaceRef surf = p_CVPixelBufferGetIOSurface(pb);
+        uint32_t sid = surf ? p_IOSurfaceGetID(surf) : 0;
+        st->slots[i].stream = st;
+        st->slots[i].index = (uint32_t)i;
+        st->slots[i].pb = pb;
+        st->slots[i].surf = surf;
+        st->slots[i].sid = sid;
+        st->slots[i].bgra_pb = NULL;
+        st->slots[i].bgra_surf = NULL;
+        st->slots[i].in_isp = 0;
+
+        if (i == 0 && surf) {
+            size_t b0 = nv12_stride(surf, out_w, out_h, 0);
+            size_t b1 = nv12_stride(surf, out_w, out_h, 1);
+            if (b0 > 0) {
+                stride_y = (uint32_t)b0;
+            }
+            if (b1 > 0) {
+                stride_uv = (uint32_t)b1;
+            }
+            h6log("[h6isp] ch=%u slot[0] sid=%u %ux%u pf=0x%08x p0=%ux%u(bpr=%u) p1=%ux%u(bpr=%u)\n", st->channel, sid,
+                  out_w, out_h, out_pf, (unsigned)p_IOSurfaceGetWidthOfPlane(surf, 0),
+                  (unsigned)p_IOSurfaceGetHeightOfPlane(surf, 0), stride_y,
+                  (unsigned)p_IOSurfaceGetWidthOfPlane(surf, 1), (unsigned)p_IOSurfaceGetHeightOfPlane(surf, 1),
+                  stride_uv);
+        }
+    }
+    for (int i = 0; i < H6_NUM_SLOTS; i++) {
+        /* Allocate an independent BGRA preview buffer */
+        CFMutableDictionaryRef bgra_attrs = dict_create();
+        dict_set_i32(bgra_attrs, *p_kCVPixelBufferWidthKey, (int32_t)st->preview_w);
+        dict_set_i32(bgra_attrs, *p_kCVPixelBufferHeightKey, (int32_t)st->preview_h);
+        dict_set_i32(bgra_attrs, *p_kCVPixelBufferPixelFormatTypeKey, 0x42475241 /* 'BGRA' */);
+        dict_set_i32(bgra_attrs, *p_kCVPixelBufferBytesPerRowAlignmentKey, 64);
+        p_CFDictionarySetValue(bgra_attrs, *p_kCVPixelBufferIOSurfacePropertiesKey, io_props);
+        CVPixelBufferRef bpb = NULL;
+        if (p_CVPixelBufferCreate(NULL, st->preview_w, st->preview_h, 0x42475241, bgra_attrs, &bpb) == 0 && bpb) {
+            st->slots[i].bgra_pb = bpb;
+            st->slots[i].bgra_surf = p_CVPixelBufferGetIOSurface(bpb);
+        }
+        p_CFRelease(bgra_attrs);
+    }
+    p_CFRelease(io_props);
+    p_CFRelease(pb_attrs);
+
+    CVPixelBufferRef fd_pb = st->slots[0].bgra_pb ? st->slots[0].bgra_pb : st->slots[0].pb;
+    OSStatus err = p_CMVideoFormatDescriptionCreateForImageBuffer(NULL, fd_pb, &st->active_fmt_desc);
+    if (err != 0 || !st->active_fmt_desc) {
+        h6log("[h6isp] FAIL: CMVideoFormatDescriptionCreateForImageBuffer err=%d\n", (int)err);
+        pthread_mutex_unlock(&st->lock);
+        pthread_mutex_unlock(&st->control);
+        return err ? err : -1;
+    }
+
+    st->stride_y = stride_y;
+    st->stride_uv = stride_uv;
+    if (stream_open_locked(st) != 0) {
+        for (int i = 0; i < H6_NUM_SLOTS; i++) {
+            if (st->slots[i].pb) {
+                p_CFRelease(st->slots[i].pb);
+                st->slots[i].pb = NULL;
+            }
+            st->slots[i].surf = NULL;
+            st->slots[i].sid = 0;
+            st->slots[i].in_isp = 0;
+        }
+        pthread_mutex_unlock(&st->lock);
+        pthread_mutex_unlock(&st->control);
+        return -1;
+    }
+    st->started = 1;
+    pthread_mutex_unlock(&st->lock);
+    pthread_mutex_unlock(&st->control);
+
+    /* Post kFigCaptureStreamNotification_StreamStarted */
+    if (p_kFigCaptureStreamNotification_StreamStarted) {
+        p_CMNotificationCenterPostNotification(p_FigCaptureDeviceGetNotificationCenter(),
+                                               *p_kFigCaptureStreamNotification_StreamStarted, st->self_ref, NULL);
+        h6log("[h6isp] posted StreamStarted for ch=%u\n", st->channel);
+    }
+    return 0;
+}
+
+static OSStatus h6_stream_stop(FigCaptureStreamRef streamRef) {
+    H6Stream *st = (H6Stream *)p_CMBaseObjectGetDerivedStorage(streamRef);
+    if (!st || !st->dev) {
+        return kFigBaseObjectError_InvalidParameter;
+    }
+
+    h6log("[h6isp] === StreamStop ch=%u (frames=%u stills=%u) ===\n", st->channel, st->frame_count, st->still_count);
+
+    pthread_mutex_lock(&st->control);
+    pthread_mutex_lock(&st->lock);
+    if (!st->started) {
+        pthread_mutex_unlock(&st->lock);
+        pthread_mutex_unlock(&st->control);
+        return 0;
+    }
+    bool was_running = st->running;
+    st->started = 0;
+    st->running = 0;
+    st->still_pending = 0;
+    bool led = st->flash_wait || st->torch_level > 0.0f;
+    st->flash_wait = 0;
+    pthread_mutex_unlock(&st->lock);
+
+    if (was_running) {
+        stream_close(st, led);
+    }
 
     /* Brief drain for any in-flight async callbacks */
     usleep(30000);
@@ -1687,6 +1803,7 @@ static OSStatus h6_stream_stop(FigCaptureStreamRef streamRef) {
         st->slots[i].in_isp = 0;
     }
     pthread_mutex_unlock(&st->lock);
+    pthread_mutex_unlock(&st->control);
 
     if (p_kFigCaptureStreamNotification_StreamStopped) {
         p_CMNotificationCenterPostNotification(p_FigCaptureDeviceGetNotificationCenter(),
@@ -2154,7 +2271,7 @@ static OSStatus h6_stream_invalidate(CMBaseObjectRef obj) {
         return 0;
     }
     h6log("[h6isp] Stream[%u] Invalidate\n", st->channel);
-    if (st->running) {
+    if (st->started) {
         h6_stream_stop(obj);
     }
     return 0;
@@ -2166,7 +2283,7 @@ static void h6_stream_finalize(CMBaseObjectRef obj) {
         return;
     }
     h6log("[h6isp] Stream[%u] Finalize\n", st->channel);
-    if (st->running) {
+    if (st->started) {
         h6_stream_stop(obj);
     }
     if (st->active_fmt_desc) {
@@ -2196,6 +2313,7 @@ static void h6_stream_finalize(CMBaseObjectRef obj) {
         }
     }
     pthread_mutex_destroy(&st->lock);
+    pthread_mutex_destroy(&st->control);
 }
 
 static const CMBaseClass kH6StreamBaseClass = {
@@ -2284,6 +2402,7 @@ static OSStatus create_h6_stream(CFAllocatorRef alloc, H6Device *dev, uint32_t c
     st->ae_enabled = 1;
     st->awb_enabled = 1;
     pthread_mutex_init(&st->lock, NULL);
+    pthread_mutex_init(&st->control, NULL);
 
     if (init_stream_formats(st, channel) != 0) {
         p_CFRelease(sref);
@@ -2388,6 +2507,10 @@ static void h6_device_shutdown_isp(H6Device *dev) {
             p_CFRunLoopStop(dev->rl);
         }
         pthread_join(dev->rl_thread, NULL);
+        if (dev->watch_thread_started) {
+            pthread_join(dev->watch_thread, NULL);
+            dev->watch_thread_started = 0;
+        }
         dev->rl_thread_started = 0;
     }
 }

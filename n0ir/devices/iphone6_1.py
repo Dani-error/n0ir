@@ -35,10 +35,14 @@ KEYS = {
 }
 
 # Camera calibration files inside iOS 10's H6ISP plug-in: name, offset, size, SHA-256 (truncated). Which one is used
-# depends on the maker of the module (tools/models/iPhone6,1/camera.h).
+# depends on the sensor and the maker of the module (tools/models/iPhone6,1/camera.h).
 CAMERA_SETFILES = (
     ("IMX164_setfile_8121_01XX.bin", 0x6e000, 0x3438, "2c6b68c31f325065"),
     ("IMX164_setfile_8122_01XX.bin", 0x72000, 0x3438, "bf588024ee8df4af"),
+    ("IMX149_setfile_8721_01XX.bin", 0xdf000, 0x33d8, "56c60c632d77046b"),
+    ("IMX149_setfile_8723_01XX.bin", 0xe3000, 0x33d8, "93317047568626b2"),
+    ("OV9760_setfile_4413_02XX.bin", 0x110000, 0x38d0, "c5b0869baff010ed"),
+    ("OV9760_setfile_4441_02XX.bin", 0x114000, 0x38d0, "6929547bd5ca27a2"),
     ("OV9762_setfile_7151_01XX.bin", 0xef000, 0xa7f4, "50b41f31f462f2a4"),
     ("OV9762_setfile_7152_01XX.bin", 0xfa000, 0xa7f4, "969fdd8a4ba2299d"),
     ("OV9762_setfile_7153_01XX.bin", 0x105000, 0xa7f4, "6780aef57872b735"),

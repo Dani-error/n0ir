@@ -303,7 +303,7 @@ of MediaPlayer's `imageFromAlbumArtData:artworkInfo:`: it puts the pixels in row
 on iPhone6,1 all pixels of Apple's placeholder came out right. Confirmed in Music on iPhone6,1.
 
 **Cameras, 2026-12-27.** The driver reports IMX164 (rear, module 0x18) and OV9762 (front, module 0x20) on the test unit. Modes and calibration
-are in `tools/models/iPhone6,1/camera.h`. Units with IMX149 or OV9760 need theirs added.
+are in `tools/models/iPhone6,1/camera.h`. Units can also have IMX149 (rear) or OV9760 (front); see 2026-12-29 below.
 On the test unit the rear sensor's data link is unreliable: the ISP reports "MIPI error" for a while, then none, with the same settings.
 Without errors every start gave 30 frames in 2 s; with errors 0 to 30, and a stop can time out, after which the sensor may be missing for a
 while. Ruled out: sensor mode, pixel format, link frequency, CPU load, screen brightness. The owner reports that the
@@ -326,6 +326,12 @@ fifth of the frame and even purple in the rest, which is how the ISP draws missi
 driver's `ISP_deInit` ended with a timeout (`0xE00002D6`) and the camera was switched on again. `Frame done timeout! frameCount = -1`, the
 message known from iOS 10's kernel, was logged once as well. n0ir was not on the phone, so the fault is most likely in the camera, its
 connector or its supply. Which one was not tested; another camera module would show it.
+
+**Other sensors and a restart, 2026-12-29.** iOS 10.2.1's plug-in knows two rear sensors for iPhone6,1, IMX164 and IMX149, and two front
+ones, OV9762 and OV9760. `camera.h` now has the modes, crops and calibration files of all four, chosen by the sensor the driver reports. IMX149
+and OV9760 were not tried on a device. Under iOS 12 the tested unit's rear camera started to work when Camera stayed open for a while. So
+the plug-in now watches a camera that is on: after 3 s without a picture it turns the ISP off and on and starts the camera again, for as long
+as Camera is open. It does so on iPod7,1 as well.
 
 The front camera works: live picture, photos and their direction, checked by the owner on 2026-12-28. It needs no turning, unlike the one
 of iPod7,1. To check, once the rear camera gives pictures: its photos and the flash.

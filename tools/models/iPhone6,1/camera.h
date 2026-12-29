@@ -1,5 +1,6 @@
-/* iPhone6,1: the sensors IMX164 (rear, channel 0) and OV9762 (front, channel 1), for n0ir_h6isp.c, which includes this
- * after its H6ISPPreset. The sensors are what AppleH6CamIn reports (GetModuleParams) on an A1533.
+/* iPhone6,1: the sensors IMX164 or IMX149 (rear, channel 0) and OV9762 or OV9760 (front, channel 1), for n0ir_h6isp.c,
+ * which includes this after its H6ISPPreset. AppleH6CamIn reports which ones a unit has (GetModuleParams): IMX164 and
+ * OV9762 on the tested A1533. The other two follow iOS 10.2.1's plug-in and were not tried on a device.
  * Copyright (C) 2026  n0ir contributors
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #pragma once
@@ -19,11 +20,19 @@
 #define CAMERA_REAR_FOCAL    4.12
 #define CAMERA_FRONT_FOCAL   2.15
 
-/* Calibration files, by the module maker (mod_id >> 4); any other maker uses the first one,
- * as Apple's H6ISPSetfileSelector does. The sizes are the ones it passes on. */
-static const char *pick_setfile(uint32_t ch, uint16_t mod_id, uint32_t sf_variant, size_t *out_exact_len) {
+/* Calibration files, by sensor and module maker, as Apple's H6ISPSetfileSelector picks them: the maker is mod_id >> 4
+ * for IMX164 and OV9762, and mod_id itself for the other two. The sizes are the ones it passes on. A sensor that could
+ * not be read counts as the tested one. */
+static const char *pick_setfile(uint32_t ch, uint16_t sensor, uint16_t mod_id, size_t *out_exact_len) {
     uint8_t vendor = (uint8_t)(mod_id >> 4);
-    (void)sf_variant;
+    if (sensor == 0x0149) {
+        *out_exact_len = 0x33d8;
+        return mod_id == 3 ? "IMX149_setfile_8723_01XX.bin" : "IMX149_setfile_8721_01XX.bin";
+    }
+    if (sensor == 0x9760) {
+        *out_exact_len = 0x38d0;
+        return mod_id == 3 ? "OV9760_setfile_4413_02XX.bin" : "OV9760_setfile_4441_02XX.bin";
+    }
     if (ch == 0) {
         *out_exact_len = 0x3438;
         return vendor == 2 ? "IMX164_setfile_8122_01XX.bin" : "IMX164_setfile_8121_01XX.bin";
@@ -34,12 +43,14 @@ static const char *pick_setfile(uint32_t ch, uint16_t mod_id, uint32_t sf_varian
                          : "OV9762_setfile_7151_01XX.bin";
 }
 
-/* Modes and crops from h6ispOutputPreset_IMX164 / _OV9762 in iOS 10.2.1's own plug-in. */
-static void choose_isp_preset(uint32_t ch, uint32_t out_w, uint32_t out_h, H6ISPPreset *p) {
+/* Modes and crops from h6ispOutputPreset_IMX164 / _IMX149 / _OV9762 / _OV9760 in iOS 10.2.1's own plug-in. */
+static void choose_isp_preset(uint32_t ch, uint16_t sensor, uint32_t out_w, uint32_t out_h, H6ISPPreset *p) {
     int wide = out_w * 100 > out_h * 155; /* about 16:9 */
     memset(p, 0, sizeof(*p));
     if (ch == 0) {
-        if (wide) {
+        if (wide && sensor == 0x0149) {
+            preset_set(p, 1, 0, 0, 3072, 1728);
+        } else if (wide) {
             preset_set(p, 1, 0, 0, 3264, 1836);
         } else if (out_w > 1632) {
             preset_set(p, 0, 0, 0, 3264, 2448); /* full sensor */
@@ -47,7 +58,9 @@ static void choose_isp_preset(uint32_t ch, uint32_t out_w, uint32_t out_h, H6ISP
             preset_set(p, 2, 0, 0, 1632, 1224); /* binned 2x2 */
         }
     } else {
-        if (wide) {
+        if (wide && sensor == 0x9760) {
+            preset_set(p, 1, 0, 0, 1472, 828);
+        } else if (wide) {
             preset_set(p, 1, 0, 0, 1376, 776);
         } else {
             preset_set(p, 0, 0, 0, 1280, 960);
@@ -55,7 +68,7 @@ static void choose_isp_preset(uint32_t ch, uint32_t out_w, uint32_t out_h, H6ISP
     }
 }
 
-/* Neither sensor: turning the front one, as on iPod7,1, shows it upside down. */
+/* None: turning the front one (OV9762), as on iPod7,1, shows it upside down. */
 static int camera_needs_rotate180(uint32_t channel) {
     (void)channel;
     return 0;

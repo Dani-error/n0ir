@@ -32,12 +32,13 @@ iPhone 5s, 2013
 - Touch ID. It needs firmware signed for that one phone, too, and its driver is left out for deep sleep as well.
 - HDR photos, video stabilisation, and video above 720p.
 - USB accessories that use the phone as their host, such as a camera adapter. Their controller is the modem's.
-- Units with other parts: a TDK or USI radio module has no Bluetooth yet, and an IMX149 or OV9760 camera is not known to n0ir.
+- Units with a TDK or USI radio module: no Bluetooth yet.
 - What does not work [on any device](../../README.md#what-to-expect).
 
 ## Not confirmed yet
 
 - The rear camera: photos, video, panoramas and the flash. The tested unit's camera also fails under iOS 12
+- Units whose camera is an IMX149 (rear) or OV9760 (front)
 - The microphone and buttons of headphones with a cable, AirPlay
 - Bluetooth with anything other than AirPods
 - Syncing anything other than music, and iTunes on Windows

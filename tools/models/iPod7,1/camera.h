@@ -20,9 +20,9 @@
 
 /* Calibration files, by the module maker (mod_id >> 4); any other maker uses the first one,
  * as Apple's H6ISPSetfileSelector does. The sizes are the ones it passes on. */
-static const char *pick_setfile(uint32_t ch, uint16_t mod_id, uint32_t sf_variant, size_t *out_exact_len) {
+static const char *pick_setfile(uint32_t ch, uint16_t sensor, uint16_t mod_id, size_t *out_exact_len) {
     uint8_t vendor = (uint8_t)(mod_id >> 4);
-    (void)sf_variant;
+    (void)sensor;
     if (ch == 0) {
         *out_exact_len = 0xa2a0;
         return vendor == 2 ? "IMX229_setfile_8522_01XX.bin" : "IMX229_setfile_8521_01XX.bin";
@@ -32,8 +32,9 @@ static const char *pick_setfile(uint32_t ch, uint16_t mod_id, uint32_t sf_varian
 }
 
 /* Modes and crops from h6ispOutputPreset_IMX229 / _IMX190 in iOS 10.2.1's own plug-in. */
-static void choose_isp_preset(uint32_t ch, uint32_t out_w, uint32_t out_h, H6ISPPreset *p) {
+static void choose_isp_preset(uint32_t ch, uint16_t sensor, uint32_t out_w, uint32_t out_h, H6ISPPreset *p) {
     int wide = out_w * 100 > out_h * 155; /* about 16:9 */
+    (void)sensor;
     memset(p, 0, sizeof(*p));
     if (ch == 0) {
         if (wide) {
