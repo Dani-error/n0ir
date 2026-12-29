@@ -331,7 +331,9 @@ connector or its supply. Which one was not tested; another camera module would s
 ones, OV9762 and OV9760. `camera.h` now has the modes, crops and calibration files of all four, chosen by the sensor the driver reports. IMX149
 and OV9760 were not tried on a device. Under iOS 12 the tested unit's rear camera started to work when Camera stayed open for a while. So
 the plug-in now watches a camera that is on: after 3 s without a picture it turns the ISP off and on and starts the camera again, for as long
-as Camera is open. It does so on iPod7,1 as well.
+as Camera is open. On iPhone6,1 the restart ran about 20 times in the first minute and a half. Sometimes the ISP no longer answered and
+could not be switched on again at once; the next try, 3 s later, brought it back. The media service did not crash. The unit's rear camera
+sent no picture in that time. iPod7,1 has the same code, not tried there yet.
 
 The front camera works: live picture, photos and their direction, checked by the owner on 2026-12-28. It needs no turning, unlike the one
 of iPod7,1. To check, once the rear camera gives pictures: its photos and the flash.
