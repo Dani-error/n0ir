@@ -21,7 +21,7 @@ iPhone 5s, 2013
 - Location over Wi-Fi, tested with the tweak tlsfix
 - Finder: the device and its details, adding music
 - Battery level, read from the battery's own gauge, and charging
-- Deep sleep, waking with the Home button
+- Deep sleep, waking with the Home button. One night locked with the screen off took 3% of the battery at most
 - The passcode lock, Setup
 - Cydia and tweaks, and removing them again
 
@@ -44,7 +44,7 @@ iPhone 5s, 2013
 - Bluetooth with anything other than AirPods
 - Syncing anything other than music, and iTunes on Windows
 - Location without a tweak
-- How long the battery lasts with the screen off, and what happens when it reaches 0%
+- What happens when the battery reaches 0%
 
 ## Starting it
 

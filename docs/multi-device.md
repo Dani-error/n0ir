@@ -404,7 +404,12 @@ With entries hidden in the device tree, so that their drivers do not load:
 | Only the Touch ID sensor | Slept 9 times in 6 minutes, 0.8 seconds each; the kernel gives `baseband` as the reason |
 | The Touch ID sensor, modem and `usb-ehci0`: `n0ir boot` | Slept for 2 minutes 39 seconds and woke with Home |
 
-Open: how much battery a night takes. Each sleep also comes at least 30 seconds late, because `UserEventAgent` does not
+**One night, 2026-12-28 to 29.** Unplugged and locked from about 23:50 to 9:54, no restart and no new crash report. The kernel's clock,
+which stops in sleep, ran for 22 minutes of those 10 hours (`gIOLastWakeAbsTime`), so the phone slept 96% of the time. A charger prevents
+idle sleep, so it was on battery for all but those 22 minutes at most. The gauge's raw level was 97 before, while charging, and 97 after,
+at 4237 mV and -24 mA. It could have reached 100 before it was unplugged, so the night took 3 points at most.
+
+Open: each sleep comes at least 30 seconds late, because `UserEventAgent` does not
 answer in time (`PM notification timeout`).
 
 ### Later, or never
