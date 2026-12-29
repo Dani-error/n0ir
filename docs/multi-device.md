@@ -335,7 +335,8 @@ as Camera is open. On iPhone6,1 the restart ran about 20 times in the first minu
 after the next power-on it stayed off. The plug-in then closes the driver and tries again at once. The media service did not crash. After the 21st
 restart the rear camera sent pictures: a steady live picture, focus, and a clean 3264x2448 photo. About 1,300 pictures later most of the
 live picture turned pink, as under iOS 12, and then none came. The second restart after that brought the camera back. So the restart helps
-this unit, but does not remove its fault. iPod7,1 has the same code, not tried there yet.
+this unit, but does not remove its fault. On iPod7,1, with the same code, the cameras,
+a photo with flash and a video work, and the restart was never needed.
 
 **AirPlay, 2026-12-29.** iPhone6,1 finds the receivers and connects to them, but playback stops at once. The log of iOS 6's own AirPlay
 plug-in shows the reason: it asks for a pairing of its time (`/pair-setup`). A Mac with a current macOS answers `403 Forbidden`, an Apple TV
