@@ -688,6 +688,40 @@ class TestSources(unittest.TestCase):
                 download.assert_not_called()
 
 
+class TestDrive(unittest.TestCase):
+    """The check for drives that damage iOS 6's files, such as NTFS ones."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = tmp.name
+        home = mock.patch.dict(os.environ, {"N0IR_HOME": os.path.join(tmp.name, "not", "made", "yet")})
+        home.start()
+        self.addCleanup(home.stop)
+
+    def test_a_good_drive_passes_and_stays_clean(self):
+        self.assertEqual(install.lost_by(self.folder, case=False), [])
+        with mock.patch("n0ir.sources.portable", return_value=False):
+            install.check_drive()
+        self.assertEqual(os.listdir(self.folder), [])
+
+    def test_permissions_that_are_ignored(self):
+        with mock.patch("os.chmod"):                        # NTFS on Linux: no error, and no effect
+            self.assertEqual(install.lost_by(self.folder, case=False), ["file permissions"])
+            with self.assertRaisesRegex(N0irError, "does not keep file permissions.*NTFS"):
+                install.check_drive()
+        self.assertEqual(os.listdir(self.folder), [])
+
+    def test_no_symlinks(self):
+        with mock.patch("os.symlink", side_effect=PermissionError(1, "Operation not permitted")):
+            self.assertEqual(install.lost_by(self.folder, case=False), ["symlinks"])
+
+    def test_a_folder_that_cannot_be_written(self):
+        with mock.patch("tempfile.TemporaryDirectory", side_effect=PermissionError(13, "Permission denied")):
+            with self.assertRaisesRegex(N0irError, "cannot write to .*Permission denied"):
+                install.check_drive()
+
+
 class TestChoices(unittest.TestCase):
     @quiet
     def test_the_jailbreak_is_asked_once_and_off_by_default(self):

@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import os
 import shutil
+import stat
 import sys
 import tarfile
 import tempfile
@@ -100,6 +101,47 @@ def check_computer() -> None:
     missing = [n for n in ("clang", "make", "xxd", "ssh-keygen", "git", "perl", *(() if sys.platform == "darwin" else ("cmake",))) if not shutil.which(n)]
     if missing:
         raise N0irError(f"missing: {', '.join(missing)}. " + toolchain.hint("xcode-select --install", toolchain.DEBIAN))
+    check_drive()
+
+
+def lost_by(folder: str, *, case: bool) -> list[str]:
+    """What the file system of `folder` does not keep of iOS 6's files. `case`: also try names that differ only in case."""
+    lost = []
+    with tempfile.TemporaryDirectory(prefix=".check-", dir=folder) as tmp:
+        file, link = os.path.join(tmp, "file"), os.path.join(tmp, "link")
+        with open(file, "wb"):
+            pass
+        try:
+            for mode in (0o4755, 0o644, 0o600):
+                os.chmod(file, mode)
+                if stat.S_IMODE(os.stat(file).st_mode) != mode:
+                    raise OSError
+        except OSError:
+            lost.append("file permissions")
+        try:
+            os.symlink("file", link)
+            if os.readlink(link) != "file":
+                raise OSError
+        except OSError:
+            lost.append("symlinks")
+        if case and os.path.exists(os.path.join(tmp, "FILE")):
+            lost.append("names that differ only in case")
+    return lost
+
+
+def check_drive() -> None:
+    """Stop before iOS 6's files are unpacked to a drive that damages them, which shows only when iOS 6 does not start."""
+    folder = sources.home()
+    while not os.path.isdir(folder):
+        folder = os.path.dirname(folder)
+    try:
+        lost = lost_by(folder, case=sources.portable())     # a Mac reads them from the mounted image
+    except OSError as exc:
+        raise N0irError(f"cannot write to {folder}: {exc.strerror}") from exc
+    if lost:
+        drive = "a Mac drive (APFS)" if sys.platform == "darwin" else "a Linux drive, such as ext4"
+        raise N0irError(f"the drive of {sources.home()} does not keep {', '.join(lost)}, so iOS 6 would not start. "
+                        f"NTFS, exFAT and FAT drives are like this. Move n0ir to {drive}")
 
 
 def _replace(new: str, old: str) -> None:

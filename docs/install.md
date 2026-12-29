@@ -32,7 +32,7 @@ which no distribution packages.
 - **Use a PC that runs Linux directly.** WSL and virtual machines are untested. They put a virtual layer in front of USB, and checkm8
   needs exact timing.
 - **Keep n0ir on a Linux file system**, such as ext4. NTFS, exFAT and FAT do not work, and neither does `/mnt/c` in WSL. n0ir needs Linux
-  file permissions, symlinks and names that differ only in case.
+  file permissions, symlinks and names that differ only in case, and stops if the drive does not keep them.
 - **Over SSH, run n0ir as root.** Ubuntu lets whoever is logged in at the PC itself use the device in DFU mode, but not over SSH.
 - **A live session forgets everything at power-off**, including the files `n0ir boot` needs. Its disk is also in memory, so space runs
   out quickly.
