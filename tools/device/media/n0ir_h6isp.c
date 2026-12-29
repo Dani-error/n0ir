@@ -620,8 +620,14 @@ static int isp_ensure_powered_locked(H6Device *dev) {
         }
     }
 
-    kr = p_IOConnectCallScalarMethod(dev->conn, 10, NULL, 0, NULL, NULL);
-    h6log("[h6isp] sel 10 (ISP_PowerOnCamera #1): kr=0x%08x\n", (uint32_t)kr);
+    /* Busy: the ISP is still shutting down, after a stop that it did not answer. */
+    int waited = 0;
+    while ((kr = p_IOConnectCallScalarMethod(dev->conn, 10, NULL, 0, NULL, NULL)) == (kern_return_t)0xe00002d5 &&
+           waited < 2500) {
+        usleep(100000);
+        waited += 100;
+    }
+    h6log("[h6isp] sel 10 (ISP_PowerOnCamera #1): kr=0x%08x after %d ms\n", (uint32_t)kr, waited);
 
     /* Only load firmware if sel 10 failed (e.g. 0xe00002e4 kIOReturnNotReady on cold boot).
      * When firmware is already cached in AppleH6CamIn, sel 10 returns 0 and starts async
